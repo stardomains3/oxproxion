@@ -46,6 +46,9 @@ class SharedPreferencesHelper(context: Context) {
         const val NOTI_ACTION_COPY = "copy"
         const val NOTI_ACTION_OPEN = "open"
         const val NOTI_ACTION_DISMISS = "dismiss"
+        // In companion object:
+        private const val KEY_AUTO_READER_MODE_ON_RESPONSE = "auto_reader_mode_on_response"
+
         private const val KEY_VOICE_INPUT_MODEL = "voice_input_model"
         private const val KEY_VOICE_INPUT_PROVIDER = "voice_input_provider" // "lan", "cloud", "off"
         private const val KEY_THEME_MODE = "theme_mode"
@@ -388,6 +391,13 @@ class SharedPreferencesHelper(context: Context) {
     fun getChatMemoryCount(): Int {
         return mainPrefs.getInt(KEY_CHAT_MEMORY_COUNT, Int.MAX_VALUE) // Default to All messages
     }
+    // --- Auto Reader Mode (on new AI message) ---
+    fun getAutoReaderModeOnResponse(): Boolean =
+        mainPrefs.getBoolean(KEY_AUTO_READER_MODE_ON_RESPONSE, false)
+
+    fun saveAutoReaderModeOnResponse(enabled: Boolean) =
+        mainPrefs.edit { putBoolean(KEY_AUTO_READER_MODE_ON_RESPONSE, enabled) }
+
     fun saveDisableWebSearchAfterSend(enabled: Boolean) {
         mainPrefs.edit { putBoolean(KEY_DISABLE_WEB_SEARCH_AFTER_SEND, enabled) }
     }

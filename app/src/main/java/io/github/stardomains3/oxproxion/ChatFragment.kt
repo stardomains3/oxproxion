@@ -1053,8 +1053,22 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
                     }
                 }
             }
-            if (!isAwaiting) {// && sharedPreferencesHelper.getStreamingPreference()) {
+            if (!isAwaiting){ //&& sharedPreferencesHelper.getStreamingPreference()) {
                 chatAdapter.finalizeStreaming()
+                // NEW: Auto reader mode on fresh, non-tool, non-error assistant messages
+
+
+                if (sharedPreferencesHelper.getAutoReaderModeOnResponse() && !isReadingMode && !pendingReaderMode) {
+                    val messages = viewModel.chatMessages.value
+                    if (!messages.isNullOrEmpty()) {
+                        val lastMessage = messages.last()
+                        val isError = (lastMessage.content as? JsonPrimitive)
+                            ?.content?.startsWith("**Error:**") == true
+                        if (isFocusableAiMessage(lastMessage) && !isError ) {
+                            toggleReadingMode(messages.size - 1)
+                        }
+                    }
+                }
             }
             sendChatButton.isEnabled = true
             val materialButton = sendChatButton
@@ -1701,7 +1715,9 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
                         val systemMessage = sharedPreferencesHelper.getSelectedSystemMessage().prompt
                             .trim().takeIf { it.isNotBlank() }
 
-                        if (sharedPreferencesHelper.getPreferFullscreenChat() && !isReadingMode) {
+                        if (sharedPreferencesHelper.getAutoReaderModeOnResponse()) {
+                            // Reader mode will trigger when the response arrives — don't enter it on send
+                        } else if (sharedPreferencesHelper.getPreferFullscreenChat() && !isReadingMode) {
                             toggleReadingMode()
                         }
 
@@ -2074,7 +2090,9 @@ $cleanContent
                     attachmentPreviewContainer.visibility = View.GONE
                     pendingFiles.clear()
                     updateAttachmentButton()
-                    if (sharedPreferencesHelper.getPreferFullscreenChat() && !isReadingMode) {
+                    if (sharedPreferencesHelper.getAutoReaderModeOnResponse()) {
+                        // Reader mode will trigger when the response arrives — don't enter it on send
+                    } else if (sharedPreferencesHelper.getPreferFullscreenChat() && !isReadingMode) {
                         toggleReadingMode()
                     }
                 }

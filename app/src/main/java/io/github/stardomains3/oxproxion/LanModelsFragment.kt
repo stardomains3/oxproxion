@@ -74,7 +74,7 @@ class LanModelsFragment : Fragment() {
 
         // CANCEL BEFORE BACK
         toolbar.setNavigationOnClickListener {
-            viewModel.cancelCurrentRequest()
+            viewModel.cancelLanModelsFetch()
             parentFragmentManager.popBackStack()
         }
 
@@ -222,6 +222,6 @@ class LanModelsFragment : Fragment() {
 
     override fun onDestroyView() {
         super.onDestroyView()
-        viewModel.cancelCurrentRequest()
+        viewModel.cancelLanModelsFetch()
     }
 }

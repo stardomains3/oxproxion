@@ -1,0 +1,2 @@
+- For Android 17, network calls can do Encrypted Client Hello (ECH) if the server supports it.
+- New option in Display settings to auto show singular reader mode on message received.

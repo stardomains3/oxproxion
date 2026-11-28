@@ -25,6 +25,7 @@ class DisplaySettingsFragment : Fragment(R.layout.fragment_settings_display) {
     private lateinit var amoledSwitch: MaterialSwitch
     private lateinit var aiColorButton: MaterialButton      // <-- add
     private lateinit var userColorButton: MaterialButton
+
     private lateinit var aiTextColorButton: MaterialButton
     private lateinit var userTextColorButton: MaterialButton
     private val DEFAULT_AI_DAY = 0xFFFFFFFF.toInt()
@@ -35,6 +36,7 @@ class DisplaySettingsFragment : Fragment(R.layout.fragment_settings_display) {
         super.onViewCreated(view, savedInstanceState)
 
         val toolbar = view.findViewById<MaterialToolbar>(R.id.toolbar)
+        val autoReaderModeSwitch = view.findViewById<MaterialSwitch>(R.id.autoReaderModeSwitch)
         toolbar.setNavigationOnClickListener { parentFragmentManager.popBackStack() }
         aiColorButton = view.findViewById(R.id.aiColorButton)
         userColorButton = view.findViewById(R.id.userColorButton)
@@ -81,6 +83,10 @@ class DisplaySettingsFragment : Fragment(R.layout.fragment_settings_display) {
         preferFullscreenChatSwitch.isChecked = prefs.getPreferFullscreenChat()
         floatingTranscribeSwitch.isChecked = prefs.getFloatingTranscribeEnabled()
         keepScreenOnSwitch.isChecked = prefs.getKeepScreenOnPreference()
+        // ---- Load state (with existing loads) ----
+        autoReaderModeSwitch.isChecked = prefs.getAutoReaderModeOnResponse()
+// Old toggle is disabled while the new one owns reader mode
+        preferFullscreenChatSwitch.isEnabled = !autoReaderModeSwitch.isChecked
 
         aiColorButton.setOnClickListener {
             val ctx = requireContext()
@@ -99,6 +105,17 @@ class DisplaySettingsFragment : Fragment(R.layout.fragment_settings_display) {
         userDefaultButton.setOnClickListener {
             prefs.resetUserBubbleColor(requireContext())
             //updateColorSwatches()
+        }
+        // ---- Auto Reader Mode on New Message ----
+        autoReaderModeSwitch.setOnCheckedChangeListener { _, isChecked ->
+            prefs.saveAutoReaderModeOnResponse(isChecked)
+            if (isChecked) {
+                // New mode owns reader-mode-on-send behavior: turn off & disable the old one
+                preferFullscreenChatSwitch.isChecked = false
+                preferFullscreenChatSwitch.isEnabled = false
+            } else {
+                preferFullscreenChatSwitch.isEnabled = true
+            }
         }
         aiTextColorButton.setOnClickListener {
             val ctx = requireContext()
@@ -204,7 +221,8 @@ class DisplaySettingsFragment : Fragment(R.layout.fragment_settings_display) {
             R.id.floatingTranscribeSwitch,
             R.id.keepScreenOnSwitch,
             R.id.autoBackSwitch,
-            R.id.amoledSwitch
+            R.id.amoledSwitch,
+            R.id.autoReaderModeSwitch
             //   R.id.readingFocusDimSwitch
         )
         // updateColorSwatches()
