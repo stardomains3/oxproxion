@@ -1,0 +1,3 @@
+<resources>
+    <attr name="customSpeechButtonBg" format="color" />
+</resources>

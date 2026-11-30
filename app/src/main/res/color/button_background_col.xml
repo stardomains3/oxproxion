@@ -1,28 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- button_background_col.xml -->
 <selector xmlns:android="http://schemas.android.com/apk/res/android">
-<!-- Disabled state -->
-<item android:state_enabled="false"  android:color="#242424"/> <!-- Grayed out when disabled -->
+    <!-- Disabled state -->
+    <item android:state_enabled="false"  android:color="?attr/customSpeechButtonBg"/> <!-- Grayed out when disabled -->
 
-<!-- Pressed state (only when enabled) -->
-<item android:state_pressed="true" android:state_enabled="true" android:color="@color/pressed_color"/>
+    <!-- Pressed state (only when enabled) -->
+    <item android:state_pressed="true" android:state_enabled="true" android:color="@color/pressed_color"/>
 
-<!-- Focused state (only when enabled) -->
-<item android:state_focused="true" android:state_enabled="true" android:color="@color/focused_color"/>
+    <!-- Focused state (only when enabled) -->
+    <item android:state_focused="true" android:state_enabled="true" android:color="@color/focused_color"/>
 
-<!-- Selected state (only when enabled) -->
-<item android:state_selected="true" android:state_enabled="true" android:color="#4e2519" />
+    <!-- Selected state (only when enabled)411c0a -->
+    <item android:state_selected="true" android:state_enabled="true" android:color="#4e2519" />
 
-<!-- Default state (enabled but none of the above) -->
-<item android:state_enabled="true" android:color="?attr/colorSurfaceVariant"/>
+    <!-- Default state (enabled but none of the above) -->
+    <item android:state_enabled="true" android:color="?attr/customSpeechButtonBg"/>
 
-<!-- Fallback default (shouldn't normally be needed) -->
-<item android:color="?attr/colorSurfaceVariant"/>
+    <!-- Fallback default (shouldn't normally be needed) -->
+    <item android:color="?attr/customSpeechButtonBg"/>
 </selector>
-    <!-- 4D = 30 % alpha 10 % → #1A
-20 % → #33
-40 % → #66
-50 % → #80
-60 % → #99
-70 % → #B3
-80 % → #CC  -->

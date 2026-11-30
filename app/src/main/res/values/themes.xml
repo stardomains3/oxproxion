@@ -13,14 +13,11 @@
         <item name="android:colorControlNormal">#686868</item>
         <item name="colorOutline">#888888</item>
         <item name="colorSurfaceVariant">#F5F5F5</item>
-
-
-
+        <item name="customSpeechButtonBg">#FFFFFF</item>
         <item name="android:statusBarColor">@android:color/white</item>
         <item name="android:navigationBarColor">@android:color/white</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowLightNavigationBar">true</item>
-
         <item name="materialAlertDialogTheme">@style/CustomMaterialAlertDialogTheme</item>
     </style>
 

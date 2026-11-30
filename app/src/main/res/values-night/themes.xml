@@ -10,12 +10,11 @@
         <item name="android:colorControlNormal">#C2C2C2</item>
         <item name="colorOutline">#686868</item>
         <item name="colorSurfaceVariant">#121212</item>
-
+        <item name="customSpeechButtonBg">#000000</item>
         <item name="android:statusBarColor">?attr/colorSurface</item>
         <item name="android:navigationBarColor">?attr/colorSurface</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowLightNavigationBar">false</item>
-
         <item name="materialAlertDialogTheme">@style/CustomMaterialAlertDialogTheme</item>
     </style>
     <style name="ThemeOverlay.Oxproxion.Amoled" parent="">
