@@ -60,6 +60,11 @@ class LanModelsFragment : Fragment() {
 
         val toolbar = view.findViewById<MaterialToolbar>(R.id.toolbar)
         val provider = viewModel.getCurrentLanProvider()
+        val supportsLoadUnload = when (provider) {
+            "llama_cpp" -> true
+            "omlx" -> true          // load/unload works via /v1 regardless of admin key
+            else -> false
+        }
         val title = when (provider) {
             "lm_studio" -> "LM Studio Models"
             "llama_cpp" -> "llama.cpp Models"
@@ -92,20 +97,12 @@ class LanModelsFragment : Fragment() {
         recyclerView = view.findViewById(R.id.recyclerViewLanModels)
         recyclerView.layoutManager = LinearLayoutManager(context)
 
-        // Pass provider to adapter to determine eject button visibility
-        val isLlamaCpp = provider == "llama_cpp"
         adapter = LanModelsAdapter(
             models = emptyList(),
-            isLlamaCppProvider = isLlamaCpp,
-            onItemClicked = { model ->
-                addModel(model)
-            },
-            onEjectClicked = if (isLlamaCpp) { model ->
-                unloadModel(model)
-            } else null,
-            onLoadClicked = if (isLlamaCpp) { model ->
-                loadModel(model)
-            } else null
+            supportsLoadUnload = supportsLoadUnload,
+            onItemClicked = { model -> addModel(model) },
+            onEjectClicked = if (supportsLoadUnload) { model -> unloadModel(model) } else null,
+            onLoadClicked = if (supportsLoadUnload) { model -> loadModel(model) } else null
         )
         recyclerView.adapter = adapter
 
@@ -178,7 +175,7 @@ class LanModelsFragment : Fragment() {
         viewLifecycleOwner.lifecycleScope.launch {
             try {
                 Toast.makeText(context, "Loading model, please wait...", Toast.LENGTH_SHORT).show()
-                val success = viewModel.loadLlamaCppModel(model)
+                val success = viewModel.loadLanModel(model)
                 if (success) {
                     Toast.makeText(context, "Loaded model: ${model.apiIdentifier}", Toast.LENGTH_SHORT).show()
 
@@ -202,7 +199,7 @@ class LanModelsFragment : Fragment() {
 
         viewLifecycleOwner.lifecycleScope.launch {
             try {
-                val success = viewModel.unloadLlamaCppModel(model)
+                val success = viewModel.unloadLanModel(model)
                 if (success) {
                     Toast.makeText(context, "Unloaded model: ${model.apiIdentifier}", Toast.LENGTH_SHORT).show()
 

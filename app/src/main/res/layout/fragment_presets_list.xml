@@ -15,6 +15,7 @@
         android:layout_height="?attr/actionBarSize"
         android:background="?attr/colorSurface"
         app:navigationIcon="@drawable/is_backarrow"
+        app:navigationIconTint="?attr/colorOnSurfaceVariant"
         app:title="Presets"
         app:titleTextColor="?android:attr/textColorPrimary" >
 
@@ -52,7 +53,9 @@
         android:layout_margin="16dp"
         android:contentDescription="Add Preset"
         android:src="@drawable/ic_addmod"
-        app:backgroundTint="?attr/colorPrimary"
-        app:tint="?attr/colorOnPrimary" />
+        app:backgroundTint="#767676"
+        app:tint="?attr/colorSurfaceVariant"
+        app:layout_behavior="com.google.android.material.behavior.HideBottomViewOnScrollBehavior"
+        />
 
 </LinearLayout>

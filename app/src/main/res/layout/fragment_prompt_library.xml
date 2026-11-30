@@ -16,6 +16,7 @@
         app:title="Prompt Library"
         app:titleTextColor="?android:attr/textColorPrimary"
         android:background="?attr/colorSurface"
+        app:navigationIconTint="?attr/colorOnSurfaceVariant"
         app:navigationIcon="@drawable/is_backarrow"
         app:menu="@menu/prompt_library_menu" />
 
@@ -38,8 +39,8 @@
             android:layout_gravity="bottom|end"
             android:layout_margin="16dp"
             android:src="@drawable/ic_addmod"
-            app:backgroundTint="?attr/colorPrimary"
-            app:tint="?attr/colorOnPrimary"
+            app:backgroundTint="#767676"
+            app:tint="?attr/colorSurfaceVariant"
             android:contentDescription="Add new prompt"
             app:layout_behavior="com.google.android.material.behavior.HideBottomViewOnScrollBehavior"/>
 

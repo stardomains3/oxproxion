@@ -132,6 +132,7 @@ import javax.net.ssl.SSLException
 import javax.net.ssl.X509TrustManager
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.coroutines.resume
+import kotlin.text.contains
 import kotlin.text.toLong
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -1513,8 +1514,25 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 )
             ),
-
             Tool(
+                type = "function",
+                function = FunctionTool(
+                    name = "web_search",
+                    description = "Search the web using the oMLX server's configured web search provider. Returns titles, URLs, snippets, and page excerpts. Use for current events, facts, or anything requiring up-to-date information.",
+                    parameters = buildJsonObject {
+                        put("type", "object")
+                        putJsonObject("properties") {
+                            putJsonObject("query") {
+                                put("type", "string")
+                                put("description", "The search query. Be specific and concise.")
+                            }
+                        }
+                        putJsonArray("required") { add(JsonPrimitive("query")) }
+                    }
+                )
+            ),
+
+                    Tool(
                 type = "function",
                 function = FunctionTool(
                     name = "open_app",
@@ -2099,31 +2117,39 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             ),
             // Add more tools here as your app grows – the filtering logic below stays the same!
         )
-
-        // Handle prefs for enabling/disabling tools
         val hasStoredPrefs = sharedPreferencesHelper.hasEnabledToolsStored()
+        val isLan = activeModelIsLan()
+        val lanProvider = sharedPreferencesHelper.getLanProvider()
 
-// First use: enable everything (including server tools)
-        if (!hasStoredPrefs) {
-            return if (activeModelIsLan()) {
-                allTools.filter { it.function != null }  // LAN: function tools only
+        // ---- ONE place decides which tools don't apply right now ----
+        val excluded = buildSet {
+            if (isLan) {
+                // Server tools are OpenRouter-specific — LAN servers reject/ignore them
+                add("openrouter:web_fetch")
+                add("openrouter:datetime")
+                // web_search runs on the oMLX server; other LAN providers don't have it
+                if (lanProvider != LAN_PROVIDER_OMLX) add("web_search")
             } else {
-                allTools
+                // web_search is LAN-only (it hits the Mac, not Brave directly)
+                add("web_search")
             }
+        }
+        // ------------------------------------------------------------
+
+        // First use: enable everything applicable (including server tools)
+        if (!hasStoredPrefs) {
+            return allTools.filter { it.key() !in excluded }
         }
 
-// Otherwise, load and filter by user's explicit choices
+        // Otherwise, load and filter by user's explicit choices AND applicability
         val enabledToolNames = sharedPreferencesHelper.getEnabledTools()
-        val filtered = allTools.filter { tool ->
-            when {
-                tool.function != null -> tool.function.name in enabledToolNames
-                else -> tool.type in enabledToolNames  // server tools keyed by "openrouter:web_fetch"
-            }
-        }
-// Never send server tools to LAN endpoints
-        return if (activeModelIsLan()) filtered.filter { it.function != null } else filtered
+        return allTools
+            .filter { it.key() in enabledToolNames }
+            .filter { it.key() !in excluded }
 
     }
+    /** Stable key for filtering: function tools by name, server tools by type. */
+    private fun Tool.key(): String = function?.name ?: type
     private suspend fun handleToolCalls(
         toolCalls: List<ToolCall>,
         thinkingMessage: FlexibleMessage?
@@ -2292,6 +2318,19 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     } catch (e: Exception) {
                         "Error in open_app: ${e.localizedMessage}"
+                    }
+                }
+                "web_search" -> {
+                    try {
+                        val arguments = json.decodeFromString<JsonObject>(toolCall.function.arguments)
+                        val query = arguments["query"]?.jsonPrimitive?.content
+                        if (query.isNullOrBlank()) {
+                            "Error: No search query provided."
+                        } else {
+                            searchViaOmlxWebSearch(query)
+                        }
+                    } catch (e: Exception) {
+                        "Error: Failed to search – ${e.message}"
                     }
                 }
 
@@ -3056,6 +3095,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+
     private fun buildLocationResult(location: Location): String {
         val plusCode = OpenLocationCode.encode(location.latitude, location.longitude)
         val lat = location.latitude.toString()
@@ -3121,6 +3161,97 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             "Error during conversion: ${e.message}"
         }
     }
+    /**
+     * Web search via the oMLX server's configured search provider (Brave/SearXNG/DDGS —
+     * whatever is set in oMLX settings). The server holds the API key; the app needs none.
+     */
+    private suspend fun searchViaOmlxWebSearch(query: String): String = withContext(Dispatchers.IO) {
+        val lanEndpoint = sharedPreferencesHelper.getLanEndpoint()
+            ?: return@withContext "Error: LAN endpoint not configured."
+        val lanProvider = sharedPreferencesHelper.getLanProvider()
+        if (lanProvider != LAN_PROVIDER_OMLX) {
+            return@withContext "Error: Web search is only available when the LAN provider is oMLX."
+        }
+
+        try {
+            val response = lanHttpClient.post("$lanEndpoint/v1/web/search") {
+                header("Authorization", lanAuthHeaderValue())
+                contentType(ContentType.Application.Json)
+                setBody(buildJsonObject {
+                    put("query", JsonPrimitive(query))
+                    put("max_results", 5)
+                })
+            }
+
+            if (!response.status.isSuccess()) {
+                val errorBody = try { response.bodyAsText() } catch (_: Exception) { "No details" }
+                return@withContext "Web search failed: ${response.status} - $errorBody"
+            }
+
+            val body = response.body<JsonObject>()
+            if (body["ok"]?.jsonPrimitive?.booleanOrNull != true) {
+                return@withContext "Web search failed: server returned ok=false or unexpected response."
+            }
+
+            val results = body["results"]?.jsonArray
+            if (results.isNullOrEmpty()) {
+                return@withContext "No results found for: $query"
+            }
+
+            // Budget: 5 results, ~1200 chars of content each = ~6k chars worst case,
+            // comfortably under the model's context alongside a conversation.
+            val perResultContentLimit = 1200
+
+            val sb = StringBuilder()
+            sb.appendLine("## Web Search Results for: \"$query\" (provider: ${body["provider"]?.jsonPrimitive?.content ?: "unknown"})")
+            sb.appendLine()
+
+            results.forEachIndexed { index, element ->
+                val r = element.jsonObject
+                val title = r["title"]?.jsonPrimitive?.content ?: "Untitled"
+                val url = r["url"]?.jsonPrimitive?.content ?: ""
+                // Snippets come back with HTML tags (<strong> etc.) — strip so the
+                // model doesn't echo markup into its answer
+                val snippet = stripSimpleHtml(r["snippet"]?.jsonPrimitive?.contentOrNull ?: "")
+
+                sb.appendLine("### ${index + 1}. $title")
+                sb.appendLine("URL: $url")
+                if (snippet.isNotBlank()) sb.appendLine("Summary: $snippet")
+
+                val contentError = r["content_error"]?.jsonPrimitive?.contentOrNull
+                if (!contentError.isNullOrBlank()) {
+                    sb.appendLine("Full content unavailable: $contentError")
+                } else {
+                    val content = stripSimpleHtml(r["content"]?.jsonPrimitive?.contentOrNull ?: "")
+                    if (content.isNotBlank()) {
+                        val truncatedNote = if (r["content_truncated"]?.jsonPrimitive?.booleanOrNull == true) {
+                            "\n[...content truncated by server]"
+                        } else if (content.length > perResultContentLimit) {
+                            "\n[...content truncated: ${content.length} chars total. Ask again if you need more.]"
+                        } else ""
+                        sb.appendLine(content.take(perResultContentLimit) + truncatedNote)
+                    }
+                }
+                sb.appendLine()
+            }
+
+            sb.toString()
+        } catch (e: Exception) {
+            "Error: Web search failed – ${e.message}"
+        }
+    }
+
+    /** Minimal HTML tag stripper for search snippets/content (no Jsoup dependency needed). */
+    private fun stripSimpleHtml(s: String): String =
+        s.replace(Regex("<[^>]+>"), "")
+            .replace("&amp;", "&")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+            .replace(Regex("\\s+"), " ")   // collapse whitespace — page dumps have tons of it
+            .trim()
+
     private suspend fun editFileViaSaf(filepath: String, newContent: String, mimeType: String?): String {
         return withContext(Dispatchers.IO) {
             // 1. Security Checks
@@ -3750,15 +3881,71 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
             val isReasoningModel = isReasoningModel(_activeChatModel.value)
             val lanProvider = sharedPreferencesHelper.getLanProvider()
-            val llamaCppKwargs = if (
-                isReasoningModel && (
+
+            // --- Canonical reasoning state (shared by all providers) ---
+            val reasoningOn = _isReasoningEnabled.value == true
+            val advancedOn = sharedPreferencesHelper.getAdvancedReasoningEnabled()
+            val storedEffort = sharedPreferencesHelper.getReasoningEffort()
+            val effort = if (advancedOn) storedEffort else "default"
+            // "none" effort = explicit off, same as the reasoning toggle being off
+            val thinkingOff = !reasoningOn || effort == "none"
+
+            // Canonical -> server vocabulary (servers accept low/medium/high)
+            fun mapEffort(e: String): String = when (e) {
+                "minimal" -> "low"
+                "max", "xhigh" -> "high"
+                else -> e
+            }
+
+            // --- llama.cpp family: template kwargs ---
+            // oMLX/Inkling: the template reads reasoning_effort directly from
+            // chat_template_kwargs; "none" is the native zero-effort value. We send it
+            // explicitly so it works even if the server-side enable_thinking mapping
+            // (PR #5506) is absent or stale. Top-level "off" is NOT sent for oMLX —
+            // it raises in the template and gets retried as "low".
+            val llamaCppKwargs = if (isReasoningModel && (
                         lanProvider == LAN_PROVIDER_LLAMA_CPP ||
                                 lanProvider == LAN_PROVIDER_OMLX ||
                                 lanProvider == LAN_PROVIDER_MLX_LM
-                        )
-            ) {
-                mapOf("enable_thinking" to JsonPrimitive(_isReasoningEnabled.value == true))
+                        )) {
+                buildMap<String, JsonElement> {
+                    put("enable_thinking", JsonPrimitive(!thinkingOff))
+                    if (lanProvider == LAN_PROVIDER_OMLX) {
+                        when {
+                            thinkingOff -> put("reasoning_effort", JsonPrimitive("none"))
+                            effort != "default" -> put("reasoning_effort", JsonPrimitive(mapEffort(effort)))
+                        }
+                    }
+                }
             } else null
+
+            // --- Top-level reasoning_effort, per provider ---
+            val reasoningEffortParam: String? = when (lanProvider) {
+                LAN_PROVIDER_OLLAMA ->
+                    if (thinkingOff) "none"
+                    else if (effort == "default") "medium"
+                    else mapEffort(effort)
+                // oMLX: effort travels in chat_template_kwargs (above). Never send "off"
+                // top-level — oMLX merges it into the template where it raises → "low".
+                LAN_PROVIDER_OMLX ->
+                    when {
+                        thinkingOff -> null
+                        effort == "default" -> null
+                        else -> mapEffort(effort)
+                    }
+                // llama.cpp / mlx_lm: only send when user picked a concrete level
+                LAN_PROVIDER_LLAMA_CPP, LAN_PROVIDER_MLX_LM ->
+                    if (!thinkingOff && effort != "default") mapEffort(effort) else null
+                else -> null
+            }
+
+            // --- Nativ + oMLX: top-level boolean (harmless where unread) ---
+            val nativThinking = if (isReasoningModel && (
+                        lanProvider == LAN_PROVIDER_NATIV || lanProvider == LAN_PROVIDER_OMLX
+                        )) {
+                !thinkingOff
+            } else null
+
 
             val chatRequest = ChatRequest(
                 model = modelForRequest,
@@ -3766,27 +3953,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 stream = true,
                 max_tokens = maxTokens,
                 think = null, // NOT supported on /v1/chat/completions (Responses API only)
-                enableThinking = if (isReasoningModel && lanProvider == LAN_PROVIDER_NATIV) {
-                    _isReasoningEnabled.value
-                } else null,
-                // Ollama OpenAI-compatible endpoint: reasoning_effort is the only
-                // thinking control on /v1/chat/completions. "none" disables thinking;
-                // otherwise send the user's effort level (or "medium" as default).
-                reasoningEffort = if (lanProvider == LAN_PROVIDER_OLLAMA) {
-                    if (_isReasoningEnabled.value == true) {
-                        if (sharedPreferencesHelper.getAdvancedReasoningEnabled()) {
-                            // Map to Ollama's supported set: none/low/medium/high
-                            when (sharedPreferencesHelper.getReasoningEffort()) {
-                                "low", "medium", "high" -> sharedPreferencesHelper.getReasoningEffort()
-                                "minimal" -> "low"
-                                "default" -> "medium"   // Ollama has no "default" — medium is the sensible stand-in
-                                else -> "high"          // max, xhigh, anything unknown
-                            }
-                        } else "medium"
-                    } else "none"
-                } else null
-                ,
-
+                enableThinking = nativThinking,
+                reasoningEffort = reasoningEffortParam,
                 chatTemplateKwargs = llamaCppKwargs,
                 tools = if (_isToolsEnabled.value == true) buildTools() else null,
                 toolChoice = if (_isToolsEnabled.value == true) "auto" else null,
@@ -4443,14 +4611,63 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 val isReasoningModel = isReasoningModel(_activeChatModel.value)
                 val lanProvider = sharedPreferencesHelper.getLanProvider()
 
-                val llamaCppKwargs = if (
-                    isReasoningModel && (
+                // --- Canonical reasoning state (shared by all providers) ---
+                val reasoningOn = _isReasoningEnabled.value == true
+                val advancedOn = sharedPreferencesHelper.getAdvancedReasoningEnabled()
+                val storedEffort = sharedPreferencesHelper.getReasoningEffort()
+                val effort = if (advancedOn) storedEffort else "default"
+// "none" effort = explicit off, same as the reasoning toggle being off
+                val thinkingOff = !reasoningOn || effort == "none"
+
+                // Canonical -> server vocabulary (servers accept low/medium/high)
+                fun mapEffort(e: String): String = when (e) {
+                    "minimal" -> "low"
+                    "max", "xhigh" -> "high"
+                    else -> e
+                }
+
+
+                val llamaCppKwargs = if (isReasoningModel && (
                             lanProvider == LAN_PROVIDER_LLAMA_CPP ||
                                     lanProvider == LAN_PROVIDER_OMLX ||
                                     lanProvider == LAN_PROVIDER_MLX_LM
-                            )
-                ) {
-                    mapOf("enable_thinking" to JsonPrimitive(_isReasoningEnabled.value == true))
+                            )) {
+                    buildMap<String, JsonElement> {
+                        put("enable_thinking", JsonPrimitive(!thinkingOff))
+                        if (lanProvider == LAN_PROVIDER_OMLX) {
+                            when {
+                                thinkingOff -> put("reasoning_effort", JsonPrimitive("none"))
+                                effort != "default" -> put("reasoning_effort", JsonPrimitive(mapEffort(effort)))
+                            }
+                        }
+                    }
+                } else null
+
+// --- Top-level reasoning_effort, per provider ---
+                val reasoningEffortParam: String? = when (lanProvider) {
+                    LAN_PROVIDER_OLLAMA ->
+                        if (thinkingOff) "none"
+                        else if (effort == "default") "medium"
+                        else mapEffort(effort)
+                    // oMLX: effort travels in chat_template_kwargs (above). Never send "off"
+                    // top-level — oMLX merges it into the template where it raises → "low".
+                    LAN_PROVIDER_OMLX ->
+                        when {
+                            thinkingOff -> null
+                            effort == "default" -> null
+                            else -> mapEffort(effort)
+                        }
+                    // llama.cpp / mlx_lm: only send when user picked a concrete level
+                    LAN_PROVIDER_LLAMA_CPP, LAN_PROVIDER_MLX_LM ->
+                        if (!thinkingOff && effort != "default") mapEffort(effort) else null
+                    else -> null
+                }
+
+// --- Nativ + oMLX: top-level boolean (harmless where unread) ---
+                val nativThinking = if (isReasoningModel && (
+                            lanProvider == LAN_PROVIDER_NATIV || lanProvider == LAN_PROVIDER_OMLX
+                            )) {
+                    !thinkingOff
                 } else null
 
 
@@ -4460,25 +4677,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     think = null, // NOT supported on /v1/chat/completions (Responses API only)
                     // Ollama OpenAI-compatible endpoint: reasoning_effort is the only
                     // thinking control on /v1/chat/completions.
-                    reasoningEffort = if (lanProvider == LAN_PROVIDER_OLLAMA) {
-                        if (_isReasoningEnabled.value == true) {
-                            if (sharedPreferencesHelper.getAdvancedReasoningEnabled()) {
-                                // Map to Ollama's supported set: none/low/medium/high
-                                when (sharedPreferencesHelper.getReasoningEffort()) {
-                                    "low", "medium", "high" -> sharedPreferencesHelper.getReasoningEffort()
-                                    "minimal" -> "low"
-                                    "default" -> "medium"   // Ollama has no "default" — medium is the sensible stand-in
-                                    else -> "high"          // max, xhigh, anything unknown
-                                }
-                            } else "medium"
-                        } else "none"
-                    } else null
-                    ,
-
-                    // NEW: Nativ (mlx-vlm) — top-level toggle
-                    enableThinking = if (isReasoningModel && lanProvider == LAN_PROVIDER_NATIV) {
-                        _isReasoningEnabled.value
-                    } else null,
+                    reasoningEffort = reasoningEffortParam,
+                    enableThinking = nativThinking,
                     chatTemplateKwargs = llamaCppKwargs,
                     max_tokens = maxTokens,
                     tools = if (_isToolsEnabled.value == true) buildTools() else null,
@@ -6582,54 +6782,139 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun fetchoMLXModels(): List<LlmModel> = withTimeout(10000.milliseconds) {
-        withContext(Dispatchers.IO) { // Fixed typo: Dispatchers
+        withContext(Dispatchers.IO) {
             val lanEndpoint = sharedPreferencesHelper.getLanEndpoint()
             if (lanEndpoint.isNullOrBlank()) {
                 throw IllegalStateException("LAN endpoint not configured. Please set it in settings.")
             }
-            try {
-                val response = lanHttpClient.get("$lanEndpoint/v1/models") {
-                    timeout { requestTimeoutMillis = 10000 }
-                    header("Authorization", lanAuthHeaderValue())
-                }
 
-                if (!response.status.isSuccess()) {
-                    throw Exception("Server returned ${response.status}: ${response.status.description}") // Fixed typo: description
-                }
+            val adminKey = sharedPreferencesHelper.getLanAdminKey()
 
-                val responseBody = response.body<JsonObject>()
-                val modelsArray = responseBody["data"]?.jsonArray ?: return@withContext emptyList()
-
-                modelsArray.mapNotNull { modelJson ->
-                    try {
-                        val modelObj = modelJson.jsonObject
-                        // The ID is the name of the model in this API
-                        val name = modelObj["id"]?.jsonPrimitive?.content ?: return@mapNotNull null
-
-                        // NOTE: The server response does NOT contain a 'status' or 'description' field.
-                        // We cannot determine "isLoaded" from this specific JSON response.
-                        //val isLoaded = true
-                        //val description = ""
-
-                        LlmModel(
-                            displayName = name, // Since there's no description, just use the name
-                            apiIdentifier = name,
-                            isVisionCapable = false,
-                            isImageGenerationCapable = false,
-                            isReasoningCapable = false,
-                            created = System.currentTimeMillis() / 1000,
-                            isFree = true, // Based on your JSON keys like "qwen3-30b-a3b:free"
-                            isLANModel = true
-                        )
-                    } catch (e: Exception) {
-                        null
+            // --- 1. Preferred: admin endpoint (loaded state + sizes), needs admin key ---
+            if (adminKey.isNotBlank()) {
+                try {
+                    val response = lanHttpClient.get("$lanEndpoint/admin/api/models") {
+                        timeout { requestTimeoutMillis = 10000 }
+                        header("Authorization", "Bearer $adminKey")
                     }
-                }.sortedBy { it.displayName.lowercase() }
-            } catch (e: Exception) {
-                throw e
+                    if (response.status.isSuccess()) {
+                        val modelsArray = response.body<JsonObject>()["models"]?.jsonArray
+                            ?: return@withContext emptyList()
+
+                        return@withContext modelsArray.mapNotNull { modelJson ->
+                            try {
+                                val m = modelJson.jsonObject
+                                val id = m["id"]?.jsonPrimitive?.content ?: return@mapNotNull null
+                                val displayName = m["display_name"]?.jsonPrimitive?.content ?: id
+                                val loaded = m["loaded"]?.jsonPrimitive?.booleanOrNull ?: false
+                                val sizeStr = m["estimated_size_formatted"]?.jsonPrimitive?.contentOrNull
+                                val engineType = m["engine_type"]?.jsonPrimitive?.contentOrNull ?: ""
+                                val thinking = m["thinking_modes"]?.jsonArray?.isNotEmpty() == true
+
+                                LlmModel(
+                                    displayName = if (!sizeStr.isNullOrBlank()) "$displayName ($sizeStr)" else displayName,
+                                    apiIdentifier = id,
+                                    isVisionCapable = engineType.contains("vlm", ignoreCase = true),
+                                    isImageGenerationCapable = false,
+                                    isReasoningCapable = thinking,
+                                    created = System.currentTimeMillis() / 1000,
+                                    isFree = true,
+                                    isLANModel = true,
+                                    isLoaded = loaded
+                                )
+                            } catch (e: Exception) { null }
+                        }.sortedBy { it.displayName.lowercase() }
+                    }
+                    // Key set but rejected (401/403) → fall through to /v1/models
+                } catch (e: TimeoutCancellationException) {
+                    throw e   // dead server — don't double-wait on the fallback
+                } catch (_: Exception) { /* fall through to /v1/models */ }
             }
+
+            // --- 2. Fallback: OpenAI-compatible listing (no load state) ---
+            val response = lanHttpClient.get("$lanEndpoint/v1/models") {
+                timeout { requestTimeoutMillis = 10000 }
+                header("Authorization", lanAuthHeaderValue())
+            }
+            if (!response.status.isSuccess()) {
+                throw Exception("Server returned ${response.status}: ${response.status.description}")
+            }
+
+            val modelsArray = response.body<JsonObject>()["data"]?.jsonArray
+                ?: return@withContext emptyList()
+
+            modelsArray.mapNotNull { modelJson ->
+                try {
+                    val m = modelJson.jsonObject
+                    val id = m["id"]?.jsonPrimitive?.content ?: return@mapNotNull null
+                    LlmModel(
+                        displayName = id,
+                        apiIdentifier = id,
+                        isVisionCapable = false,
+                        isImageGenerationCapable = false,
+                        isReasoningCapable = false,
+                        created = System.currentTimeMillis() / 1000,
+                        isFree = true,
+                        isLANModel = true,
+                        isLoaded = false   // unknown in this listing
+                    )
+                } catch (e: Exception) { null }
+            }.sortedBy { it.displayName.lowercase() }
         }
     }
+    // Model IDs can contain "/" (repo paths) — URL-encode the path segment
+    private fun encodeModelId(id: String): String =
+        java.net.URLEncoder.encode(id, "UTF-8")
+
+    suspend fun loadOmlxModel(model: LlmModel): Boolean = withContext(Dispatchers.IO) {
+        val lanEndpoint = sharedPreferencesHelper.getLanEndpoint()
+            ?: throw IllegalStateException("LAN endpoint not configured.")
+        val response = lanHttpClient.post(
+            "$lanEndpoint/v1/models/${encodeModelId(model.apiIdentifier)}/load"
+        ) {
+            contentType(ContentType.Application.Json)
+            header("Authorization", lanAuthHeaderValue())   // main LAN key / placeholder fallback
+        }
+        if (!response.status.isSuccess()) {
+            val errorBody = try { response.bodyAsText() } catch (_: Exception) { "Unknown error" }
+            throw Exception("Failed to load model: ${response.status} - $errorBody")
+        }
+        true
+    }
+
+    suspend fun unloadOmlxModel(model: LlmModel): Boolean = withContext(Dispatchers.IO) {
+        val lanEndpoint = sharedPreferencesHelper.getLanEndpoint()
+            ?: throw IllegalStateException("LAN endpoint not configured.")
+        val response = lanHttpClient.post(
+            "$lanEndpoint/v1/models/${encodeModelId(model.apiIdentifier)}/unload"
+        ) {
+            contentType(ContentType.Application.Json)
+            header("Authorization", lanAuthHeaderValue())
+        }
+        // 400 "Model not loaded" → already unloaded; treat as success
+        if (response.status.value == 400) return@withContext true
+        if (!response.status.isSuccess()) {
+            val errorBody = try { response.bodyAsText() } catch (_: Exception) { "Unknown error" }
+            throw Exception("Failed to unload model: ${response.status} - $errorBody")
+        }
+        true
+    }
+
+    /** Dispatcher so the Fragment doesn't care which provider supports what. */
+    suspend fun loadLanModel(model: LlmModel): Boolean = when (getCurrentLanProvider()) {
+        "llama_cpp" -> loadLlamaCppModel(model)
+        "omlx" -> loadOmlxModel(model)
+        else -> false
+    }
+
+    suspend fun unloadLanModel(model: LlmModel): Boolean = when (getCurrentLanProvider()) {
+        "llama_cpp" -> unloadLlamaCppModel(model)
+        "omlx" -> unloadOmlxModel(model)
+        else -> false
+    }
+
+    fun hasOmlxAdminKey(): Boolean = sharedPreferencesHelper.getLanAdminKey().isNotBlank()
+
     // NEW: Hermes Agent models fetch - uses OpenAI-compatible API
     private suspend fun fetchHermesAgentModels(): List<LlmModel> = withTimeout(10000.milliseconds) {
         withContext(Dispatchers.IO) {

@@ -16,6 +16,7 @@
         android:background="?attr/colorSurface"
         app:menu="@menu/bottom_sheet_model_picker_menu"
         app:navigationIcon="@drawable/is_backarrow"
+        app:navigationIconTint="?attr/colorOnSurfaceVariant"
         app:title="Your Models"
         app:titleTextColor="?android:attr/textColorPrimary" />
 
@@ -241,9 +242,10 @@
             android:layout_height="wrap_content"
             android:layout_gravity="bottom|end"
             android:layout_margin="16dp"
+            app:srcCompat="@drawable/ic_addmod"
+            app:backgroundTint="#767676"
+            app:tint="?attr/colorSurfaceVariant"
             android:contentDescription="Add Model"
-            android:src="@drawable/ic_addmod"
-            app:backgroundTint="@color/chestnut"
             app:layout_behavior="com.google.android.material.behavior.HideBottomViewOnScrollBehavior" />
 
     </androidx.coordinatorlayout.widget.CoordinatorLayout>

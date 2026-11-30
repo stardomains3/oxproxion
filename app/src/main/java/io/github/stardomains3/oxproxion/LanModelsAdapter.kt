@@ -12,7 +12,7 @@ import androidx.recyclerview.widget.RecyclerView
 
 class LanModelsAdapter(
     private var models: List<LlmModel>,
-    private val isLlamaCppProvider: Boolean,
+    private val supportsLoadUnload: Boolean,   // was isLlamaCppProvider
     private val onItemClicked: (LlmModel) -> Unit,
     private val onEjectClicked: ((LlmModel) -> Unit)? = null,
     private val onLoadClicked: ((LlmModel) -> Unit)? = null
@@ -65,8 +65,8 @@ class LanModelsAdapter(
         holder.progressBar.isVisible = isActivelyLoading
 
         // Hide both action buttons if it is actively loading
-        holder.ejectButton.isVisible = isLlamaCppProvider && model.isLoaded && !isActivelyLoading && onEjectClicked != null
-        holder.loadButton.isVisible = isLlamaCppProvider && !model.isLoaded && !isActivelyLoading && onLoadClicked != null
+        holder.ejectButton.isVisible = supportsLoadUnload && model.isLoaded && !isActivelyLoading && onEjectClicked != null
+        holder.loadButton.isVisible = supportsLoadUnload && !model.isLoaded && !isActivelyLoading && onLoadClicked != null
 
         holder.ejectButton.setOnClickListener {
             onEjectClicked?.invoke(model)

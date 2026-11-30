@@ -111,6 +111,19 @@ class ToolsFragment : Fragment(R.layout.fragment_tools) {
                 true
             }
         }
+        val lanProvider = sharedPreferencesHelper.getLanProvider()
+        val activeModelId = sharedPreferencesHelper.getPreferenceModelnew()
+        val activeIsLan = activeModelId?.let { id ->
+            sharedPreferencesHelper.getCustomModels().any { it.apiIdentifier == id && it.isLANModel }
+        } ?: false
+
+        allItems = allItems.filter { item ->
+            when {
+                item.name.startsWith("openrouter:") -> !activeIsLan
+                item.name == "web_search" -> activeIsLan && lanProvider == SharedPreferencesHelper.LAN_PROVIDER_OMLX
+                else -> true
+            }
+        }
 
 
         // Check Permissions

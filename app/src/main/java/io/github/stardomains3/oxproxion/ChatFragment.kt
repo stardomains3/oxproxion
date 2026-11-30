@@ -149,7 +149,7 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
 
     private var originalRvPaddingTop = -1
     private var toolApprovalDialog: AlertDialog? = null
-
+    private var sawAwaitingResponse:Boolean  = false
 
     private var originalRvPaddingBottom = -1
 
@@ -1025,6 +1025,9 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
         }
 
         viewModel.isAwaitingResponse.observe(viewLifecycleOwner) { isAwaiting ->
+            if (isAwaiting) {
+                sawAwaitingResponse = true          // a real request started this session
+            }
             // If the request chain died (stop button, timeout) while the
 // approval dialog was open, close the orphaned dialog.
             if (!isAwaiting && toolApprovalDialog != null) {
@@ -1058,17 +1061,30 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
                 // NEW: Auto reader mode on fresh, non-tool, non-error assistant messages
 
 
-                if (sharedPreferencesHelper.getAutoReaderModeOnResponse() && !isReadingMode && !pendingReaderMode) {
+                if (sawAwaitingResponse &&
+                    sharedPreferencesHelper.getAutoReaderModeOnResponse() &&
+                    !pendingReaderMode
+                ) {
                     val messages = viewModel.chatMessages.value
                     if (!messages.isNullOrEmpty()) {
                         val lastMessage = messages.last()
                         val isError = (lastMessage.content as? JsonPrimitive)
                             ?.content?.startsWith("**Error:**") == true
-                        if (isFocusableAiMessage(lastMessage) && !isError ) {
-                            toggleReadingMode(messages.size - 1)
+                        if (isFocusableAiMessage(lastMessage) && !isError) {
+                            val lastPos = messages.size - 1
+                            if (isReadingMode) {
+                                // A previous background response already put us in
+                                // reader mode — refocus on the NEW latest response
+                                readerFocusPosition = lastPos
+                                chatAdapter.setReaderFocus(lastPos)
+                                centerFocusedItem(lastPos)
+                            } else {
+                                toggleReadingMode(lastPos)
+                            }
                         }
                     }
                 }
+                sawAwaitingResponse = false
             }
             sendChatButton.isEnabled = true
             val materialButton = sendChatButton

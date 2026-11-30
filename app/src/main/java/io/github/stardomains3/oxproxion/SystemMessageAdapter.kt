@@ -13,7 +13,8 @@ class SystemMessageAdapter(
     private val systemMessages: MutableList<SystemMessage>,
     var selectedMessage: SystemMessage,
     private val onItemClick: (SystemMessage) -> Unit,
-    private val onMenuClick: (View, SystemMessage) -> Unit
+    private val onMenuClick: (View, SystemMessage) -> Unit,
+    private val onExpandToggle: (Int) -> Unit = {}
 ) : RecyclerView.Adapter<SystemMessageAdapter.ViewHolder>() {
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
@@ -48,12 +49,14 @@ class SystemMessageAdapter(
         holder.expandIcon.isFocusable = true
 
         // Chevron click: Toggle expand/collapse ONLY (no selection/pop)
-        // Chevron click: Toggle expand/collapse ONLY (no selection/pop)
         holder.expandIcon.setOnClickListener {
             val currentPos = holder.bindingAdapterPosition
             if (currentPos != RecyclerView.NO_POSITION) {
                 systemMessage.isExpanded = !systemMessage.isExpanded
                 notifyItemChanged(currentPos)
+                if (systemMessage.isExpanded) {
+                    onExpandToggle(currentPos)
+                }
             }
         }
 

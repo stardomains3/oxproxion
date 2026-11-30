@@ -5,16 +5,19 @@
     <item
         android:id="@+id/action_import"
         android:title="Import"
+        app:iconTint="?attr/colorOnSurfaceVariant"
         android:icon="@drawable/ic_import"
         app:showAsAction="ifRoom" />
     <item
         android:id="@+id/action_export"
         android:title="Export"
+        app:iconTint="?attr/colorOnSurfaceVariant"
         android:icon="@drawable/ic_export"
         app:showAsAction="ifRoom" />
     <item
         android:id="@+id/action_search"
         android:title="Search"
+        app:iconTint="?attr/colorOnSurfaceVariant"
         android:icon="@drawable/ic_search"
         app:showAsAction="always|collapseActionView"
         app:actionViewClass="androidx.appcompat.widget.SearchView" />

@@ -4,6 +4,7 @@
     <item
         android:id="@+id/action_save_system_message"
         android:title="Save"
+        app:iconTint="?attr/colorOnSurfaceVariant"
         android:icon="@drawable/ic_savechat"
         app:showAsAction="ifRoom" />
 </menu>

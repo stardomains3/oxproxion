@@ -65,6 +65,11 @@ class PresetsListFragment : Fragment() {
                     }
                     .setNegativeButton("Cancel", null)
                     .show()
+            },
+            onExpandToggle = { position ->
+                recycler.post {
+                    recycler.smoothScrollToPosition(position)
+                }
             }
         )
 

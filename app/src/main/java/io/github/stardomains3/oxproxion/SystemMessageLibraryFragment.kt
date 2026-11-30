@@ -188,6 +188,7 @@ class SystemMessageLibraryFragment : Fragment() {
 
     private fun setupRecyclerView(view: View) {
         val selectedMessage = sharedPreferencesHelper.getSelectedSystemMessage()
+        val recyclerView = view.findViewById<RecyclerView>(R.id.system_message_recycler_view)
         systemMessageAdapter = SystemMessageAdapter(systemMessages, selectedMessage,
             onItemClick = { systemMessage ->
                 sharedPreferencesHelper.saveSelectedSystemMessage(systemMessage)
@@ -197,9 +198,14 @@ class SystemMessageLibraryFragment : Fragment() {
             },
             onMenuClick = { anchorView, systemMessage ->
                 showPopupMenu(anchorView, systemMessage)
+            },
+            onExpandToggle = { position ->
+                recyclerView.post {
+                    recyclerView.smoothScrollToPosition(position)
+                }
             }
         )
-        val recyclerView = view.findViewById<RecyclerView>(R.id.system_message_recycler_view)
+
         recyclerView.apply {
             layoutManager = LinearLayoutManager(context)
             adapter = systemMessageAdapter

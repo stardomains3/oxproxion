@@ -5,15 +5,18 @@
         android:id="@+id/action_decrease_font"
         android:icon="@drawable/ic_minus"
         android:title="Decrease Font"
+        app:iconTint="?attr/colorOnSurfaceVariant"
         app:showAsAction="always" />
     <item
         android:id="@+id/action_increase_font"
         android:icon="@drawable/ic_plus"
+        app:iconTint="?attr/colorOnSurfaceVariant"
         android:title="Increase Font"
         app:showAsAction="always" />
     <item
         android:id="@+id/action_print"
         android:icon="@drawable/ic_print"
+        app:iconTint="?attr/colorOnSurfaceVariant"
         android:title="Print"
         app:showAsAction="always" />
 </menu>

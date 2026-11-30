@@ -15,6 +15,7 @@
         android:layout_height="?attr/actionBarSize"
         android:background="?attr/colorSurface"
         app:navigationIcon="@drawable/is_backarrow"
+        app:navigationIconTint="?attr/colorOnSurfaceVariant"
         app:menu="@menu/saved_chats_menu"
         app:title="Saved Chats"
         app:titleTextColor="?android:attr/textColorPrimary" />

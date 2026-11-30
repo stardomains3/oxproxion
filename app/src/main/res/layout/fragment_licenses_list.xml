@@ -16,6 +16,7 @@
         app:title="Third-Party Licenses"
         app:titleTextColor="@android:color/white"
         android:background="#1C1C1E"
+        app:navigationIconTint="?attr/colorOnSurfaceVariant"
         app:navigationIcon="@drawable/is_backarrow" />
 
     <androidx.recyclerview.widget.RecyclerView

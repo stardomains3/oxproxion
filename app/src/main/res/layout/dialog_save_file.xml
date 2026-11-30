@@ -4,6 +4,7 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="vertical"
+    android:background="@drawable/rounded_dialog_bg"
     android:padding="24dp">
 
     <com.google.android.material.textfield.TextInputLayout
@@ -11,6 +12,9 @@
         android:layout_height="wrap_content"
         android:hint="File Name"
         app:endIconMode="clear_text"
+        app:boxStrokeColor="?android:attr/textColorPrimary"
+        app:hintTextColor="?android:attr/textColorPrimary"
+        android:textColor="?android:attr/textColorPrimary"
         style="@style/Widget.Material3.TextInputLayout.OutlinedBox">
 
         <com.google.android.material.textfield.TextInputEditText
@@ -19,6 +23,7 @@
             android:layout_height="wrap_content"
             android:inputType="text"
             android:maxLines="1"
+            android:textColor="?android:attr/textColorPrimary"
             android:singleLine="true" />
     </com.google.android.material.textfield.TextInputLayout>
 
@@ -26,6 +31,9 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="16dp"
+        app:boxStrokeColor="?android:attr/textColorPrimary"
+        app:hintTextColor="?android:attr/textColorPrimary"
+        android:textColor="?android:attr/textColorPrimary"
         android:hint="File Extension (No period)"
         app:endIconMode="clear_text"
         app:helperText="e.g., js, kt, html, py, txt"
@@ -37,6 +45,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:inputType="text"
+            android:textColor="?android:attr/textColorPrimary"
             android:maxLines="1"
             android:singleLine="true"
             />

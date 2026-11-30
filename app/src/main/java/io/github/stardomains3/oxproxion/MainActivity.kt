@@ -32,27 +32,42 @@ class MainActivity : AppCompatActivity() {
         }
     }
     override fun onCreate(savedInstanceState: Bundle?) {
-
         /* ------------------------------------------------------ */
-        /* 0. Theme setup — MUST run before super.onCreate()      */
+        /* 0. Night mode setup — MUST run before super.onCreate() */
         /* ------------------------------------------------------ */
 
+        val savedTheme = prefs.getThemeMode()
 
-        // Night mode (move it here from ChatFragment's global-layout hack)
-        when (prefs.getThemeMode()) {
-            SharedPreferencesHelper.THEME_LIGHT -> AppCompatDelegate.MODE_NIGHT_NO
-            SharedPreferencesHelper.THEME_DARK  -> AppCompatDelegate.MODE_NIGHT_YES
-            else -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
-        }.let { AppCompatDelegate.setDefaultNightMode(it) }
+        val nightMode = when (savedTheme) {
+            SharedPreferencesHelper.THEME_LIGHT ->
+                AppCompatDelegate.MODE_NIGHT_NO
 
-        // AMOLED overlay
-        val isDark = (resources.configuration.uiMode and
-                Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+            SharedPreferencesHelper.THEME_DARK ->
+                AppCompatDelegate.MODE_NIGHT_YES
+
+            else ->
+                AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
+        }
+
+        AppCompatDelegate.setDefaultNightMode(nightMode)
+        delegate.localNightMode = nightMode
+
+        super.onCreate(savedInstanceState)
+        // Apply AMOLED overlay AFTER AppCompat finishes its night-mode theme pass,
+        // and BEFORE setContentView() / fragment view inflation.
+        val isDark = when (savedTheme) {
+            SharedPreferencesHelper.THEME_DARK -> true
+            SharedPreferencesHelper.THEME_LIGHT -> false
+            else -> {
+                (resources.configuration.uiMode and
+                        Configuration.UI_MODE_NIGHT_MASK) ==
+                        Configuration.UI_MODE_NIGHT_YES
+            }
+        }
+
         if (isDark && prefs.isAmoledModeEnabled()) {
             theme.applyStyle(R.style.ThemeOverlay_Oxproxion_Amoled, true)
         }
-
-        super.onCreate(savedInstanceState)
 // Full-document render for WebView-based PDF printing (printButton)
         android.webkit.WebView.enableSlowWholeDocumentDraw()
         /* ------------------------------------------------------ */

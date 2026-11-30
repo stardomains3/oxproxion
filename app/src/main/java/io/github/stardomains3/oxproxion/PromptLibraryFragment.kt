@@ -181,6 +181,11 @@ class PromptLibraryFragment : Fragment() {
             ,
             onMenuClick = { anchorView, prompt ->
                 showPopupMenu(anchorView, prompt)
+            },
+            onExpandToggle = { position ->
+                recyclerView.post {
+                    recyclerView.smoothScrollToPosition(position)
+                }
             }
         )
 

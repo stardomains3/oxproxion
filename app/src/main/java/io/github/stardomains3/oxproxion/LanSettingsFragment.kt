@@ -37,6 +37,10 @@ class LanSettingsFragment : Fragment(R.layout.fragment_settings_lan) {
         val tlsSection = view.findViewById<View>(R.id.tlsSection)
         val tlsSwitch = view.findViewById<MaterialSwitch>(R.id.insecureLanTlsSwitch)
         val btnSave = view.findViewById<MaterialButton>(R.id.button_save_lan)
+        val editTextAdminKey = view.findViewById<TextInputEditText>(R.id.edit_text_omlx_admin_key)
+        val adminKeyLabel = view.findViewById<View>(R.id.omlxAdminKeyLabel)
+        val adminKeyHint = view.findViewById<View>(R.id.omlxAdminKeyHint)
+        val adminKeyLayout = view.findViewById<View>(R.id.omlxAdminKeyInputLayout)
 
         // ---- Load current values ----
         val initialUrl = prefs.getLanEndpoint().orEmpty().trim()
@@ -58,6 +62,18 @@ class LanSettingsFragment : Fragment(R.layout.fragment_settings_lan) {
         )
         val initialRadioId = providerToRadio[prefs.getLanProvider()] ?: -1
         if (initialRadioId != -1) radioGroup.check(initialRadioId)
+        val initialAdminKey = prefs.getLanAdminKey()
+        editTextAdminKey.setText(initialAdminKey)
+
+        fun updateAdminKeyVisibility(checkedId: Int) {
+            val show = checkedId == R.id.radio_olmx
+            adminKeyLabel.visibility = if (show) View.VISIBLE else View.GONE
+            adminKeyHint.visibility = if (show) View.VISIBLE else View.GONE
+            adminKeyLayout.visibility = if (show) View.VISIBLE else View.GONE
+        }
+        updateAdminKeyVisibility(radioGroup.checkedRadioButtonId)
+
+        radioGroup.setOnCheckedChangeListener { _, checkedId -> updateAdminKeyVisibility(checkedId) }
 // ---- https detection: pulse + scroll to the TLS toggle ----
 // Only fire on the transition to https so it doesn't re-trigger
 // while the user keeps typing in the URL field.
@@ -124,6 +140,7 @@ class LanSettingsFragment : Fragment(R.layout.fragment_settings_lan) {
                         else -> SharedPreferencesHelper.LAN_PROVIDER_OLLAMA
                     }
                     prefs.setLanProvider(provider)
+                    prefs.setLanAdminKey(editTextAdminKey.text?.toString()?.trim().orEmpty())
 
                     // Rebuild the HTTP clients so the new TLS setting takes effect
                     viewModel.refreshHttpClient()
@@ -137,9 +154,10 @@ class LanSettingsFragment : Fragment(R.layout.fragment_settings_lan) {
         styleAllSwitches(view, R.id.insecureLanTlsSwitch)
         // ---- Unsaved changes check ----
         fun hasUnsavedChanges(): Boolean {
+            val currentAdminKey = editTextAdminKey.text?.toString()?.trim().orEmpty()
             val currentUrl = editTextUrl.text?.toString()?.trim().orEmpty()
             val currentApiKey = editTextApiKey.text?.toString()?.trim().orEmpty()
-            return currentUrl != initialUrl ||
+            return currentAdminKey != initialAdminKey || currentUrl != initialUrl ||
                     currentApiKey != initialApiKey ||
                     tlsSwitch.isChecked != initialTls ||
                     radioGroup.checkedRadioButtonId != initialRadioId

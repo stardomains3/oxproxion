@@ -17,6 +17,7 @@
         app:title="Inference Parameters"
         app:titleTextColor="?android:attr/textColorPrimary"
         android:background="?attr/colorSurface"
+        app:navigationIconTint="?attr/colorOnSurfaceVariant"
         app:navigationIcon="@drawable/is_backarrow" />
 
     <ScrollView

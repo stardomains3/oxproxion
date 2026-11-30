@@ -35,6 +35,7 @@ class SharedPreferencesHelper(context: Context) {
     }
     companion object {
         private const val KEY_TOOL_APPROVAL = "tool_approval_enabled"
+        private const val PREF_LAN_ADMIN_KEY = "lan_admin_key"
         private const val PREF_ALLOW_INSECURE_LAN_TLS = "allow_insecure_lan_tls"
         private const val KEY_WATERMARK_STT_ENABLED = "watermark_stt_enabled"
         private const val KEY_READING_FOCUS_DIM_ENABLED = "reading_focus_dim_enabled"
@@ -250,6 +251,11 @@ class SharedPreferencesHelper(context: Context) {
 
     fun saveModelListSchemaVersion(version: Int) {
         mainPrefs.edit { putInt(KEY_MODEL_LIST_SCHEMA_VERSION, version) }
+    }
+    fun getLanAdminKey(): String = mainPrefs.getString(PREF_LAN_ADMIN_KEY, "")?.trim() ?: ""
+
+    fun setLanAdminKey(key: String) {
+        mainPrefs.edit { putString(PREF_LAN_ADMIN_KEY, key.trim()) }
     }
     fun getFloatingTranscribeEnabled(): Boolean =
         mainPrefs.getBoolean(KEY_FLOATING_TRANSCRIBE_ENABLED, false)

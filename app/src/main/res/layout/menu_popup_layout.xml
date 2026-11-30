@@ -8,14 +8,18 @@
 
     <TextView
         android:id="@+id/menu_edit"
-        style="?android:attr/listMenuViewStyle"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:drawablePadding="8dp"
+        android:background="?attr/selectableItemBackground"
+        android:clickable="true"
+        android:focusable="true"
+        android:drawablePadding="12dp"
         android:gravity="center_vertical"
         android:padding="16dp"
         android:text="Edit"
-        app:drawableStartCompat="@drawable/ic_edit" />
+        android:textColor="?attr/colorOnSurface"
+        app:drawableStartCompat="@drawable/ic_edit"
+        app:drawableTint="?attr/colorOnSurfaceVariant" />
 
     <View
         android:layout_width="match_parent"
@@ -24,13 +28,17 @@
 
     <TextView
         android:id="@+id/menu_delete"
-        style="?android:attr/listMenuViewStyle"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:drawablePadding="8dp"
+        android:background="?attr/selectableItemBackground"
+        android:clickable="true"
+        android:focusable="true"
+        android:drawablePadding="12dp"
         android:gravity="center_vertical"
         android:padding="16dp"
         android:text="Delete"
-        app:drawableStartCompat="@drawable/ic_new_chat" />
+        android:textColor="?attr/colorError"
+        app:drawableStartCompat="@drawable/ic_new_chat"
+        app:drawableTint="?attr/colorError" />
 
 </LinearLayout>

@@ -12,7 +12,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:text="Save OpenRouter API Key"
-        android:textColor="#C2C2C2"
+        android:textColor="?android:attr/textColorPrimary"
         android:textAppearance="?attr/textAppearanceHeadline6"
 
         android:layout_marginBottom="16dp" />
@@ -21,11 +21,9 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:hint="Enter Key"
-        app:boxStrokeColor="#C2C2C2"
-        app:hintTextColor="#C2C2C2"
+        app:boxStrokeColor="?android:attr/textColorPrimary"
+        app:hintTextColor="?android:attr/textColorPrimary"
         android:id="@+id/edit_text_lay"
-
-
         app:boxBackgroundMode="outline">
 
         <com.google.android.material.textfield.TextInputEditText
@@ -36,7 +34,7 @@
             android:inputType="textCapSentences"
 
 
-            android:textColor="#ffffff"
+            android:textColor="?android:attr/textColorPrimary"
 
             android:singleLine="true" />
     </com.google.android.material.textfield.TextInputLayout>
@@ -47,14 +45,13 @@
         android:orientation="horizontal"
         android:gravity="end"
         android:layout_marginTop="24dp">
-        \
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/button_cancelapi"
             style="@style/Widget.MaterialComponents.Button.TextButton"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:textColor="#C2C2C2"
+            android:textColor="?android:attr/textColorPrimary"
             android:text="Cancel" />
 
         <com.google.android.material.button.MaterialButton
@@ -62,7 +59,7 @@
             style="@style/Widget.MaterialComponents.Button.TextButton"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:textColor="#C2C2C2"
+            android:textColor="?android:attr/textColorPrimary"
             android:layout_marginStart="8dp"
             android:text="Save" />
     </LinearLayout>

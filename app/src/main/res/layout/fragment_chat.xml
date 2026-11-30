@@ -35,7 +35,7 @@
                 android:insetBottom="0dp"
                 android:insetLeft="1dp"
                 android:insetRight="1dp"
-                app:iconTint="#A8A8A8"
+                app:iconTint="?attr/colorOnSurfaceVariant"
                 app:backgroundTint="@color/button_background_col"
                 app:layout_constraintStart_toStartOf="parent"
                 app:layout_constraintTop_toTopOf="parent" />
@@ -53,7 +53,7 @@
                 app:iconGravity="textStart"
                 app:iconPadding="0dp"
                 app:iconSize="24dp"
-                app:iconTint="#A8A8A8"
+                app:iconTint="?attr/colorOnSurfaceVariant"
                 android:insetLeft="0dp"
                 android:insetTop="0dp"
                 android:insetRight="0dp"
@@ -76,7 +76,7 @@
                 app:iconGravity="textStart"
                 app:iconPadding="0dp"
                 app:iconSize="24dp"
-                app:iconTint="#A8A8A8"
+                app:iconTint="?attr/colorOnSurfaceVariant"
                 android:insetLeft="0dp"
                 android:insetTop="0dp"
                 android:insetRight="0dp"
@@ -100,7 +100,7 @@
                 app:iconGravity="textStart"
                 app:iconPadding="0dp"
                 app:iconSize="24dp"
-                app:iconTint="#A8A8A8"
+                app:iconTint="?attr/colorOnSurfaceVariant"
                 android:insetLeft="0dp"
                 android:insetTop="0dp"
                 android:insetRight="0dp"
@@ -148,7 +148,7 @@
                 app:iconGravity="textStart"
                 app:iconPadding="0dp"
                 app:iconSize="24dp"
-                app:iconTint="#A8A8A8"
+                app:iconTint="?attr/colorOnSurfaceVariant"
                 android:insetLeft="0dp"
                 android:insetTop="0dp"
                 android:insetRight="0dp"
@@ -173,7 +173,7 @@
                 android:insetBottom="0dp"
                 android:insetLeft="0dp"
                 android:insetRight="0dp"
-                app:iconTint="#A8A8A8"
+                app:iconTint="?attr/colorOnSurfaceVariant"
                 app:backgroundTint="@color/button_background_col"
                 app:layout_constraintEnd_toEndOf="parent"
                 app:layout_constraintTop_toTopOf="parent" />
@@ -191,7 +191,7 @@
                 app:iconGravity="textStart"
                 app:iconPadding="0dp"
                 app:iconSize="24dp"
-                app:iconTint="#A8A8A8"
+                app:iconTint="?attr/colorOnSurfaceVariant"
                 android:layout_marginBottom="2dp"
                 android:insetLeft="0dp"
                 android:insetTop="0dp"
@@ -212,7 +212,7 @@
             app:iconGravity="textStart"
             app:iconPadding="0dp"
             app:iconSize="24dp"
-            app:iconTint="#A8A8A8"
+            app:iconTint="?attr/colorOnSurfaceVariant"
             android:insetLeft="0dp"
             android:insetTop="0dp"
             android:insetRight="0dp"
@@ -247,7 +247,7 @@
                     android:insetBottom="0dp"
                     android:insetLeft="0dp"
                     android:insetRight="0dp"
-                    app:iconTint="#A8A8A8"
+                    app:iconTint="?attr/colorOnSurfaceVariant"
                     app:backgroundTint="@color/button_background_col"/>
 
                 <com.google.android.material.button.MaterialButton
@@ -264,7 +264,7 @@
                     android:insetBottom="0dp"
                     android:insetLeft="0dp"
                     android:insetRight="0dp"
-                    app:iconTint="#A8A8A8"
+                    app:iconTint="?attr/colorOnSurfaceVariant"
                     app:backgroundTint="@color/button_background_col"/>
 
 
@@ -300,7 +300,7 @@
                     android:insetBottom="0dp"
                     android:insetLeft="0dp"
                     android:insetRight="0dp"
-                    app:iconTint="#A8A8A8"
+                    app:iconTint="?attr/colorOnSurfaceVariant"
                     app:backgroundTint="@color/button_background_col"/>
 
                 <com.google.android.material.button.MaterialButton
@@ -317,7 +317,7 @@
                     android:insetBottom="0dp"
                     android:insetLeft="0dp"
                     android:insetRight="0dp"
-                    app:iconTint="#A8A8A8"
+                    app:iconTint="?attr/colorOnSurfaceVariant"
                     app:backgroundTint="@color/button_background_col"/>
 
                 <com.google.android.material.button.MaterialButton
@@ -333,7 +333,7 @@
                     android:insetBottom="0dp"
                     android:insetLeft="0dp"
                     android:insetRight="0dp"
-                    app:iconTint="#A8A8A8"
+                    app:iconTint="?attr/colorOnSurfaceVariant"
                     app:backgroundTint="@color/button_background_col"/>
 
             </LinearLayout>
@@ -416,7 +416,7 @@
                             android:insetBottom="0dp"
                             android:insetLeft="0dp"
                             android:insetRight="0dp"
-                            app:iconTint="#A8A8A8"
+                            app:iconTint="?attr/colorOnSurfaceVariant"
                             app:backgroundTint="@color/button_background_col"/>
                         <com.google.android.material.button.MaterialButton
                             android:id="@+id/webSearchButton"
@@ -432,7 +432,7 @@
                             android:insetBottom="0dp"
                             android:insetLeft="0dp"
                             android:insetRight="0dp"
-                            app:iconTint="#A8A8A8"
+                            app:iconTint="?attr/colorOnSurfaceVariant"
                             app:backgroundTint="@color/button_background_col"/>
                         <com.google.android.material.button.MaterialButton
                             android:id="@+id/magicCorrectButton"
@@ -448,7 +448,7 @@
                             android:insetBottom="0dp"
                             android:insetLeft="0dp"
                             android:insetRight="0dp"
-                            app:iconTint="#A8A8A8"
+                            app:iconTint="?attr/colorOnSurfaceVariant"
                             app:backgroundTint="@color/button_background_col"
                             android:visibility="gone" />
 
@@ -500,7 +500,7 @@
                             android:insetBottom="0dp"
                             android:insetLeft="0dp"
                             android:insetRight="0dp"
-                            app:iconTint="#A8A8A8"
+                            app:iconTint="?attr/colorOnSurfaceVariant"
                             app:backgroundTint="@color/button_background_col"/>
 
 
@@ -518,7 +518,7 @@
                             android:layout_marginEnd="14dp"
                             android:insetLeft="0dp"
                             android:insetRight="0dp"
-                            app:iconTint="#A8A8A8"
+                            app:iconTint="?attr/colorOnSurfaceVariant"
                             app:backgroundTint="@color/button_background_col"/>
 
                         <com.google.android.material.button.MaterialButton
@@ -530,7 +530,7 @@
                             app:iconSize="28dp"
                             app:iconGravity="textStart"
                             app:cornerRadius="24dp"
-                            app:iconTint="#A8A8A8"
+                            app:iconTint="?attr/colorOnSurfaceVariant"
                             android:layout_marginEnd="14dp"
                             app:backgroundTint="@color/button_background_col"
                             android:insetTop="0dp"
@@ -551,7 +551,7 @@
                             android:insetBottom="0dp"
                             android:insetLeft="0dp"
                             android:insetRight="0dp"
-                            app:iconTint="#A8A8A8"
+                            app:iconTint="?attr/colorOnSurfaceVariant"
                             app:backgroundTint="@color/button_background_col"/>
 
                     </LinearLayout>
@@ -580,7 +580,7 @@
                             android:insetBottom="0dp"
                             android:insetLeft="0dp"
                             android:insetRight="0dp"
-                            app:iconTint="#A8A8A8"
+                            app:iconTint="?attr/colorOnSurfaceVariant"
                             app:backgroundTint="@color/button_background_col" />
                         <com.google.android.material.button.MaterialButton
                             android:id="@+id/saveMarkdownFileButton"
@@ -596,7 +596,7 @@
                             android:insetBottom="0dp"
                             android:insetLeft="0dp"
                             android:insetRight="0dp"
-                            app:iconTint="#A8A8A8"
+                            app:iconTint="?attr/colorOnSurfaceVariant"
                             app:backgroundTint="@color/button_background_col"/>
                         <com.google.android.material.button.MaterialButton
                             android:id="@+id/saveHtmlButton"
@@ -612,7 +612,7 @@
                             android:insetBottom="0dp"
                             android:insetLeft="0dp"
                             android:insetRight="0dp"
-                            app:iconTint="#A8A8A8"
+                            app:iconTint="?attr/colorOnSurfaceVariant"
                             app:backgroundTint="@color/button_background_col"/>
                         <com.google.android.material.button.MaterialButton
                             android:id="@+id/saveEpubButton"
@@ -628,7 +628,7 @@
                             android:insetBottom="0dp"
                             android:insetLeft="0dp"
                             android:insetRight="0dp"
-                            app:iconTint="#A8A8A8"
+                            app:iconTint="?attr/colorOnSurfaceVariant"
                             app:backgroundTint="@color/button_background_col"/>
                         <com.google.android.material.button.MaterialButton
                             android:id="@+id/printButton"
@@ -644,7 +644,7 @@
                             android:insetBottom="0dp"
                             android:insetLeft="0dp"
                             android:insetRight="0dp"
-                            app:iconTint="#A8A8A8"
+                            app:iconTint="?attr/colorOnSurfaceVariant"
                             app:backgroundTint="@color/button_background_col"/>
                         <com.google.android.material.button.MaterialButton
                             android:id="@+id/pdfChatButton"
@@ -659,7 +659,7 @@
                             android:insetBottom="0dp"
                             android:insetLeft="0dp"
                             android:insetRight="0dp"
-                            app:iconTint="#A8A8A8"
+                            app:iconTint="?attr/colorOnSurfaceVariant"
                             app:backgroundTint="@color/button_background_col"/>
                     </LinearLayout>
                 </LinearLayout>
@@ -728,7 +728,7 @@
                     app:iconGravity="textStart"
                     app:iconPadding="0dp"
                     app:iconSize="24dp"
-                    app:iconTint="#A8A8A8"
+                    app:iconTint="?attr/colorOnSurfaceVariant"
                     android:insetLeft="0dp"
                     android:insetTop="0dp"
                     android:insetRight="0dp"
@@ -750,7 +750,7 @@
                     android:insetLeft="0dp"
                     android:layout_gravity="center_horizontal"
                     android:insetRight="0dp"
-                    app:iconTint="#A8A8A8"
+                    app:iconTint="?attr/colorOnSurfaceVariant"
                     android:alpha="0.5"
                     app:backgroundTint="@color/button_background_col"
                     android:visibility="gone" />
@@ -772,7 +772,7 @@
                     android:insetBottom="0dp"
                     android:insetLeft="0dp"
                     android:insetRight="0dp"
-                    app:iconTint="#A8A8A8"
+                    app:iconTint="?attr/colorOnSurfaceVariant"
                     app:backgroundTint="@color/button_background_col"
                     android:visibility="gone" />
 
@@ -793,7 +793,7 @@
                     android:insetLeft="0dp"
                     android:insetRight="0dp"
                     android:visibility="gone"
-                    app:iconTint="#A8A8A8"
+                    app:iconTint="?attr/colorOnSurfaceVariant"
                     app:backgroundTint="@color/button_background_col" />
 
             </LinearLayout>
@@ -820,7 +820,7 @@
                     android:insetBottom="0dp"
                     android:insetLeft="0dp"
                     android:insetRight="0dp"
-                    app:iconTint="#A8A8A8"
+                    app:iconTint="?attr/colorOnSurfaceVariant"
                     app:backgroundTint="@color/button_background_col"
                     android:contentDescription="Increase font" />
                 <com.google.android.material.button.MaterialButton
@@ -835,7 +835,7 @@
                     android:insetBottom="0dp"
                     android:insetLeft="0dp"
                     android:insetRight="0dp"
-                    app:iconTint="#A8A8A8"
+                    app:iconTint="?attr/colorOnSurfaceVariant"
                     app:backgroundTint="@color/button_background_col"
                     android:contentDescription="Decrease font" />
 
@@ -852,7 +852,7 @@
                     android:insetBottom="0dp"
                     android:insetLeft="0dp"
                     android:insetRight="0dp"
-                    app:iconTint="#A8A8A8"
+                    app:iconTint="?attr/colorOnSurfaceVariant"
                     app:backgroundTint="@color/button_background_col"
                     android:contentDescription="Done" />
             </LinearLayout>
@@ -900,7 +900,7 @@
                     app:cornerRadius="24dp"
                     app:iconGravity="textStart"
                     app:backgroundTint="@color/button_background_col"
-                    app:iconTint="#A8A8A8"
+                    app:iconTint="?attr/colorOnSurfaceVariant"
                     android:layout_marginBottom="2dp"
                     android:visibility="gone"
                     android:insetTop="0dp"
@@ -919,7 +919,7 @@
                     app:iconGravity="textStart"
                     app:iconPadding="0dp"
                     app:iconSize="24dp"
-                    app:iconTint="#A8A8A8"
+                    app:iconTint="?attr/colorOnSurfaceVariant"
                     android:layout_marginBottom="2dp"
                     android:insetLeft="0dp"
                     android:insetTop="0dp"
@@ -941,7 +941,7 @@
                     android:insetLeft="0dp"
                     android:insetRight="0dp"
                     android:visibility="visible"
-                    app:iconTint="#A8A8A8"
+                    app:iconTint="?attr/colorOnSurfaceVariant"
                     app:backgroundTint="@color/button_background_col" />
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/clearButton"
@@ -958,7 +958,7 @@
                     android:insetLeft="0dp"
                     android:insetRight="0dp"
                     android:visibility="visible"
-                    app:iconTint="#A8A8A8"
+                    app:iconTint="?attr/colorOnSurfaceVariant"
                     app:backgroundTint="@color/button_background_col" />
 
                 <com.google.android.material.button.MaterialButton
@@ -975,7 +975,7 @@
                     android:insetBottom="0dp"
                     android:insetLeft="0dp"
                     android:insetRight="0dp"
-                    app:iconTint="#A8A8A8"
+                    app:iconTint="?attr/colorOnSurfaceVariant"
                     app:backgroundTint="@color/button_background_col" />
 
             </LinearLayout>
@@ -1042,7 +1042,7 @@
                         app:iconGravity="textStart"
                         app:iconPadding="0dp"
                         app:iconSize="32dp"
-                        app:iconTint="#A8A8A8"
+                        app:iconTint="?attr/colorOnSurfaceVariant"
                         android:insetLeft="0dp"
                         android:insetTop="0dp"
                         android:insetRight="0dp"
@@ -1106,7 +1106,7 @@
                     android:insetBottom="0dp"
                     android:insetLeft="0dp"
                     android:insetRight="0dp"
-                    app:iconTint="#A8A8A8"
+                    app:iconTint="?attr/colorOnSurfaceVariant"
                     app:backgroundTint="@color/button_background_col" />
 
                 <com.google.android.material.button.MaterialButton
@@ -1118,7 +1118,6 @@
                     app:iconGravity="textStart"
                     app:iconSize="28dp"
                     app:cornerRadius="24dp"
-
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
                     android:insetLeft="0dp"
@@ -1136,14 +1135,18 @@
         android:layout_gravity="top|end"
         android:layout_marginTop="120dp"
         android:layout_marginEnd="16dp"
-        android:alpha="0.8"
+        android:alpha="0.6"
         android:elevation="8dp"
         android:visibility="gone"
-        app:backgroundTint="#6D2E0F"
+        android:outlineAmbientShadowColor="@android:color/transparent"
+        android:outlineSpotShadowColor="@android:color/transparent"
+        app:iconTint="?attr/colorOnSurfaceVariant"
+        android:backgroundTint="@android:color/transparent"
+        app:strokeColor="?attr/colorOnSurfaceVariant"
+        app:strokeWidth="1dp"
         app:cornerRadius="28dp"
         app:icon="@drawable/ic_imm"
         app:iconSize="20dp"
-        app:iconTint="#FFFFFF"
         app:iconGravity="textStart"
         android:insetTop="0dp"
         android:insetBottom="0dp"

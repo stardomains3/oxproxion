@@ -16,6 +16,7 @@
         app:title="Edit Preset"
         app:titleTextColor="?android:attr/textColorPrimary"
         android:background="?attr/colorSurface"
+        app:navigationIconTint="?attr/colorOnSurfaceVariant"
         app:navigationIcon="@drawable/is_backarrow"
         app:menu="@menu/add_edit_preset_menu" />
 

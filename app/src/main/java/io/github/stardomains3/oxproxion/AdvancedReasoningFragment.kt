@@ -1,5 +1,6 @@
 package io.github.stardomains3.oxproxion
 
+
 import android.content.res.ColorStateList
 import android.graphics.PorterDuff
 import android.os.Bundle
@@ -13,11 +14,15 @@ import com.google.android.material.button.MaterialButton
 import com.google.android.material.button.MaterialButtonToggleGroup
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.textfield.TextInputEditText
+import kotlin.toString
 
 class AdvancedReasoningFragment : Fragment(R.layout.fragment_advanced_reasoning) {
 
     private lateinit var sharedPreferencesHelper: SharedPreferencesHelper
     private val viewModel: ChatViewModel by activityViewModels()
+    // Fixed set for LAN servers (canonical values; request code maps per provider)
+    private val lanEfforts = listOf("none", "low", "medium", "high")
+
     private lateinit var effortGroup: MaterialButtonToggleGroup
     private lateinit var includeSwitch: MaterialSwitch
     private lateinit var maxTokensEdit: TextInputEditText
@@ -74,9 +79,16 @@ class AdvancedReasoningFragment : Fragment(R.layout.fragment_advanced_reasoning)
 
         // ---- Build dynamic effort buttons from the active model's capabilities ----
         val modelId = viewModel.activeChatModel.value
+        val isLan = viewModel.isLanModel(modelId)
         val model = viewModel.getOpenRouterModelById(modelId)
-        val efforts = model?.reasoningEfforts?.takeIf { it.isNotEmpty() } ?: fallbackEfforts
+
+        val efforts = when {
+            isLan -> lanEfforts
+            model?.reasoningEfforts?.isNotEmpty() == true -> model.reasoningEfforts
+            else -> fallbackEfforts
+        }
         buildEffortButtons(efforts, model?.reasoningDefaultEffort)
+
 
         effortGroup.addOnButtonCheckedListener { _, checkedId, isChecked ->
             if (isChecked) {
@@ -172,28 +184,13 @@ class AdvancedReasoningFragment : Fragment(R.layout.fragment_advanced_reasoning)
         }
     }
 
-    /**
-     * Single source of truth for control enablement. Every state change
-     * (toolbar toggle, token text, fragment open) funnels through here.
-     *
-     * Effort buttons require ALL of:
-     *  - Advanced Reasoning toggle ON
-     *  - No max reasoning tokens set (a token value overrides effort)
-     *  - The active model actually uses effort (OpenRouter models, or Ollama LAN;
-     *    other LAN providers only use a thinking on/off boolean)
-     */
     private fun updateControlsEnabled() {
         val advancedOn = sharedPreferencesHelper.getAdvancedReasoningEnabled()
 
         val maxTokens = sharedPreferencesHelper.getReasoningMaxTokens()
         val effortAllowedByTokens = maxTokens == null || maxTokens <= 0
 
-        val modelId = viewModel.activeChatModel.value
-        val isLan = viewModel.isLanModel(modelId)
-        val provider = viewModel.getCurrentLanProvider()
-        val effortRelevant = !(isLan && provider != SharedPreferencesHelper.LAN_PROVIDER_OLLAMA)
-
-        val effortEnabled = advancedOn && effortAllowedByTokens && effortRelevant
+        val effortEnabled = advancedOn && effortAllowedByTokens   // ← no more effortRelevant
 
         effortGroup.isEnabled = effortEnabled
         for (i in 0 until effortGroup.childCount) {
@@ -205,9 +202,6 @@ class AdvancedReasoningFragment : Fragment(R.layout.fragment_advanced_reasoning)
         includeSwitch.isEnabled = advancedOn
         includeSwitch.isClickable = advancedOn
         maxTokensEdit.isEnabled = advancedOn
-        view?.findViewById<android.widget.TextView>(R.id.effortLabel)?.text =
-            if (effortRelevant) "Effort Level:"
-            else "Effort Level (not used by this LAN provider):"
-
     }
+
 }

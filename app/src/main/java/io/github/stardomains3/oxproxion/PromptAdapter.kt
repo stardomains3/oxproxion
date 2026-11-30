@@ -12,7 +12,8 @@ class PromptAdapter(
     private val prompts: MutableList<Prompt>,
     private val onItemClick: (Prompt) -> Unit,
     private val onCopyClick: (Prompt) -> Unit,
-    private val onMenuClick: (View, Prompt) -> Unit
+    private val onMenuClick: (View, Prompt) -> Unit,
+    private val onExpandToggle: (Int) -> Unit = {}
 ) : RecyclerView.Adapter<PromptAdapter.ViewHolder>() {
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
@@ -33,6 +34,9 @@ class PromptAdapter(
             if (currentPos != RecyclerView.NO_POSITION) {
                 prompt.isExpanded = !prompt.isExpanded
                 notifyItemChanged(currentPos)
+                if (prompt.isExpanded) {
+                    onExpandToggle(currentPos)
+                }
             }
         }
 

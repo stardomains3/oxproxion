@@ -40,6 +40,13 @@ data class ToolItem(
                 isEnabled = "openrouter:datetime" in enabledSet
             ),
             ToolItem(
+                name = "web_search",
+                displayName = "Web Search (oMLX Server)",
+                description = "Searches the web via the oMLX server's configured search provider (Brave/SearXNG/etc.). Uses the Mac's API key — nothing needed on this device. Only available when the LAN server type is oMLX. Returns titles, URLs, snippets, and page excerpts.",
+                isEnabled = "web_search" in enabledSet
+            ),
+
+            ToolItem(
                 name = "brave_search",
                 displayName = "Brave Web Search",
                 description = "AI-optimized web search returning extracted page content (text, tables, code). Customizable: freshness (day/week/month/year/date range), result count (1-50), context size (1K-32K tokens), relevance threshold (strict/balanced/lenient), and SafeSearch.",

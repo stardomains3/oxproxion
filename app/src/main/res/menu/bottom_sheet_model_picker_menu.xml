@@ -5,11 +5,13 @@
         android:id="@+id/action_lan_models"
         android:title="LAN Models"
         android:icon="@drawable/ic_lan"
+        app:iconTint="?attr/colorOnSurfaceVariant"
         app:showAsAction="always" />
     <!-- Existing OpenRouter item -->
     <item
         android:id="@+id/action_open_router_models"
         android:title="OpenRouter Models"
+        app:iconTint="?attr/colorOnSurfaceVariant"
         android:icon="@drawable/ic_cloudnew"
         app:showAsAction="always" />
 
@@ -17,6 +19,7 @@
     <item
         android:id="@+id/action_search"
         android:title="Search"
+        app:iconTint="?attr/colorOnSurfaceVariant"
         android:icon="@drawable/ic_search"
     app:showAsAction="always|collapseActionView"
     app:actionViewClass="androidx.appcompat.widget.SearchView" />
