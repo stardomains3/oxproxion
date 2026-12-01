@@ -37,9 +37,21 @@
                 android:orientation="vertical"
                 android:padding="16dp">
 
-                <!-- 1. LAN Settings -->
+                <!-- ============ 1. LAN Settings ============ -->
+                <com.google.android.material.textview.MaterialTextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="LAN"
+                    android:textColor="?android:attr/textColorSecondary"
+                    android:textSize="12sp"
+                    android:letterSpacing="0.1"
+                    android:textStyle="bold"
+                    android:paddingStart="4dp"
+                    android:layout_marginBottom="4dp" />
+
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/lanButton"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:text="LAN Settings"
@@ -54,12 +66,24 @@
                     app:strokeWidth="1dp"
                     app:backgroundTint="?attr/colorSurface" />
 
-                <!-- 2. Request Timeout -->
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/timeoutButton"
+                <!-- ============ 2. Request Timeout ============ -->
+                <com.google.android.material.textview.MaterialTextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp"
+                    android:text="REQUEST TIMEOUT"
+                    android:textColor="?android:attr/textColorSecondary"
+                    android:textSize="12sp"
+                    android:letterSpacing="0.1"
+                    android:textStyle="bold"
+                    android:paddingStart="4dp"
+                    android:layout_marginTop="16dp"
+                    android:layout_marginBottom="4dp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/timeoutButton"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
                     android:text="Request Timeout"
                     app:icon="@drawable/ic_timeout"
                     app:iconSize="24dp"
@@ -79,12 +103,25 @@
                     android:layout_marginBottom="16dp"
                     android:background="#1A000000" />
 
-                <!-- 3. OpenRouter API Key -->
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/apiKeyButton"
+                <!-- ============ 3. OpenRouter API Key ============ -->
+                <com.google.android.material.textview.MaterialTextView
+                    android:id="@+id/orApiKeyLabel"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="OpenRouter API Key"
+                    android:text="OPENROUTER API KEY"
+                    android:textColor="?android:attr/textColorSecondary"
+                    android:textSize="12sp"
+                    android:letterSpacing="0.1"
+                    android:textStyle="bold"
+                    android:paddingStart="4dp"
+                    android:layout_marginBottom="4dp" />
+                <!-- NEW: OAuth Authorize -->
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/orAuthorizeButton"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Authorize with OpenRouter"
                     app:icon="@drawable/ic_key"
                     app:iconSize="24dp"
                     app:iconTint="#A8A8A8"
@@ -96,23 +133,105 @@
                     app:strokeWidth="1dp"
                     app:backgroundTint="?attr/colorSurface" />
 
-                <!-- 4. Brave Search API Key -->
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/braveApiKeyButton"
+                <!-- NEW: OR separator -->
+                <com.google.android.material.textview.MaterialTextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:text="OR"
+                    android:gravity="center"
+                    android:textColor="?android:attr/textColorSecondary"
+                    android:textSize="12sp"
+                    android:letterSpacing="0.1"
+                    android:layout_marginTop="8dp"
+                    android:layout_marginBottom="8dp" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal">
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/apiKeyButton"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="Set"
+                        app:icon="@drawable/ic_key"
+                        app:iconSize="24dp"
+                        app:iconTint="#A8A8A8"
+                        app:iconTintMode="src_in"
+                        app:iconGravity="textStart"
+                        app:iconPadding="12dp"
+                        android:textColor="?android:attr/textColorPrimary"
+                        app:strokeColor="@color/chestnut"
+                        app:strokeWidth="1dp"
+                        app:backgroundTint="?attr/colorSurface" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/apiKeyClearButton"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:layout_marginStart="8dp"
+                        android:text="Clear"
+                        android:textColor="?android:attr/textColorPrimary"
+                        app:strokeColor="@color/chestnut"
+                        app:strokeWidth="1dp"
+                        app:backgroundTint="?attr/colorSurface" />
+                </LinearLayout>
+
+                <!-- ============ 4. Brave Search API Key ============ -->
+                <com.google.android.material.textview.MaterialTextView
+                    android:id="@+id/braveApiKeyLabel"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="BRAVE SEARCH API KEY"
+                    android:textColor="?android:attr/textColorSecondary"
+                    android:textSize="12sp"
+                    android:letterSpacing="0.1"
+                    android:textStyle="bold"
+                    android:paddingStart="4dp"
                     android:layout_marginTop="12dp"
-                    android:text="Brave Search API Key"
-                    app:icon="@drawable/ic_key"
-                    app:iconSize="24dp"
-                    app:iconTint="#A8A8A8"
-                    app:iconTintMode="src_in"
-                    app:iconGravity="textStart"
-                    app:iconPadding="12dp"
-                    android:textColor="?android:attr/textColorPrimary"
-                    app:strokeColor="@color/chestnut"
-                    app:strokeWidth="1dp"
-                    app:backgroundTint="?attr/colorSurface" />
+                    android:layout_marginBottom="4dp" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal">
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/braveApiKeyButton"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="Set"
+                        app:icon="@drawable/ic_key"
+                        app:iconSize="24dp"
+                        app:iconTint="#A8A8A8"
+                        app:iconTintMode="src_in"
+                        app:iconGravity="textStart"
+                        app:iconPadding="12dp"
+                        android:textColor="?android:attr/textColorPrimary"
+                        app:strokeColor="@color/chestnut"
+                        app:strokeWidth="1dp"
+                        app:backgroundTint="?attr/colorSurface" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/braveApiKeyClearButton"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:layout_marginStart="8dp"
+                        android:text="Clear"
+                        android:textColor="?android:attr/textColorPrimary"
+                        app:strokeColor="@color/chestnut"
+                        app:strokeWidth="1dp"
+                        app:backgroundTint="?attr/colorSurface" />
+                </LinearLayout>
 
                 <View
                     android:layout_width="match_parent"
@@ -121,9 +240,21 @@
                     android:layout_marginBottom="16dp"
                     android:background="#1A000000" />
 
-                <!-- 5. Check Remaining Credits -->
+                <!-- ============ 5. Check Remaining Credits ============ -->
+                <com.google.android.material.textview.MaterialTextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="ACCOUNT"
+                    android:textColor="?android:attr/textColorSecondary"
+                    android:textSize="12sp"
+                    android:letterSpacing="0.1"
+                    android:textStyle="bold"
+                    android:paddingStart="4dp"
+                    android:layout_marginBottom="4dp" />
+
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/creditsButton"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:text="Check Remaining Credits"

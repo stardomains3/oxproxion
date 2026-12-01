@@ -6,6 +6,7 @@ import android.graphics.PorterDuff
 import android.os.Bundle
 import android.view.View
 import android.widget.LinearLayout
+import androidx.core.content.ContextCompat
 import androidx.core.graphics.toColorInt
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.activityViewModels
@@ -14,7 +15,6 @@ import com.google.android.material.button.MaterialButton
 import com.google.android.material.button.MaterialButtonToggleGroup
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.textfield.TextInputEditText
-import kotlin.toString
 
 class AdvancedReasoningFragment : Fragment(R.layout.fragment_advanced_reasoning) {
 
@@ -159,14 +159,19 @@ class AdvancedReasoningFragment : Fragment(R.layout.fragment_advanced_reasoning)
             val button = MaterialButton(
                 requireContext(), null,
                 com.google.android.material.R.attr.materialButtonOutlinedStyle
-            )
-            button.id = View.generateViewId()
-            button.text = label
-            // Full-width buttons (toggle group is a LinearLayout subclass)
-            button.layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
+            ).apply {
+                id = View.generateViewId()
+                text = label
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+
+                // Apply backgroundTint and strokeColor
+                backgroundTintList = ContextCompat.getColorStateList(requireContext(), R.color.toggle_background_selector)
+                strokeColor = ContextCompat.getColorStateList(requireContext(), R.color.chestnut)
+            }
+
             effortButtonMap[button.id] = value
             effortGroup.addView(button)
         }

@@ -1,0 +1,3 @@
+- More theme improvements.
+- Can now clear the OpenRouter and Brave API keys in settings.
+- Option to authorize the app through OpenRouter instead of entering an API key manually.

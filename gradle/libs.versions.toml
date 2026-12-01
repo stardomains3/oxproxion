@@ -31,6 +31,7 @@ biometric = "1.1.0"
 commonmark = "0.33.0"
 documentfile = "1.1.0"
 soniccolorpicker = "1.2.4"
+browser = "1.10.0"
 
 [libraries]
 openlocationcode = { group = "com.google.openlocationcode", name = "openlocationcode", version.ref = "openlocationcode" }
@@ -87,6 +88,7 @@ commonmark-gfm-tables = { group = "org.commonmark", name = "commonmark-ext-gfm-t
 commonmark-gfm-strikethrough = { group = "org.commonmark", name = "commonmark-ext-gfm-strikethrough", version.ref = "commonmark" }
 androidx-documentfile = { group = "androidx.documentfile", name = "documentfile", version.ref = "documentfile" }
 soniccolorpicker = { group = "com.github.orbitalsonic", name = "SonicColorPicker", version.ref = "soniccolorpicker" }
+androidx-browser = { group = "androidx.browser", name = "browser", version.ref = "browser" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

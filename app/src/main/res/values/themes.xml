@@ -29,8 +29,6 @@
     <style name="CustomMaterialAlertDialogTheme" parent="ThemeOverlay.MaterialComponents.MaterialAlertDialog">
         <item name="android:backgroundDimAmount">0.6</item>
         <item name="shapeAppearanceMediumComponent">@style/ff</item>
-        <item name="android:textColorPrimary">#121212</item>
-        <item name="colorPrimary">#222f3d</item>
         <item name="materialAlertDialogTitleTextStyle">@style/CustomDialogTitleText</item>
         <item name="materialAlertDialogBodyTextStyle">@style/CustomDialogBodyText</item>
         <item name="android:colorAccent">@color/your_orange_color</item>
@@ -42,21 +40,17 @@
     </style>
 
     <style name="CustomDialogTheme" parent="ThemeOverlay.Material3.Dialog.Alert">
-        <item name="colorSurface">#F5F5F5</item> <item name="android:background">#F5F5F5</item>
         <item name="android:backgroundDimAmount">0.6</item>
-        <item name="android:textColorPrimary">#121212</item>
-        <item name="colorPrimary">#222f3d</item>
         <item name="materialAlertDialogTitleTextStyle">@style/CustomDialogTitleText</item>
         <item name="materialAlertDialogBodyTextStyle">@style/CustomDialogBodyText</item>
     </style>
 
     <style name="CustomDialogBodyText" parent="TextAppearance.Material3.BodyMedium">
         <item name="android:textSize">16sp</item>
-        <item name="android:textColor">#333333</item> </style>
+    </style>
 
     <style name="CustomDialogTitleText" parent="MaterialAlertDialog.Material3.Title.Text">
         <item name="android:textSize">24sp</item>
-        <item name="android:textColor">#121212</item>
         <item name="android:textStyle">bold</item>
     </style>
 
@@ -68,7 +62,7 @@
         <item name="android:windowIsTranslucent">false</item>
         <item name="android:windowContentOverlay">@null</item>
         <item name="colorAccent">@color/your_orange_color</item>
-        <item name="colorPrimary">#222f3d</item>
+
     </style>
 
     <style name="MyEditTextTheme" parent="ThemeOverlay.AppCompat.Light">

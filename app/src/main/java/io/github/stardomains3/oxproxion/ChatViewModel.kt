@@ -71,10 +71,12 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -174,7 +176,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     data class PendingToolApproval(val toolCalls: List<ToolCall>)
     private val _pendingToolApproval = MutableLiveData<Event<PendingToolApproval>>()
     val pendingToolApproval: LiveData<Event<PendingToolApproval>> = _pendingToolApproval
-
+    private val _oauthEvents = Channel<Boolean>(Channel.BUFFERED)
+    val oauthEvents = _oauthEvents.receiveAsFlow()
     private var approvalDeferred: CompletableDeferred<Boolean>? = null
     private val _errorMessage = MutableLiveData<String?>()
     val errorMessage: LiveData<String?> = _errorMessage
@@ -8068,6 +8071,21 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     fun denyPendingTools() {
         approvalDeferred?.complete(false)
         approvalDeferred = null
+    }
+    fun startOpenRouterOAuth(onLaunchUrl: (Uri) -> Boolean) {
+        OpenRouterOAuthManager.startFlow(
+            scope = viewModelScope,
+            onLaunchUrl = onLaunchUrl
+        ) { key ->
+            if (key.isNullOrBlank()) {
+                _oauthEvents.trySend(false)
+            } else {
+                SharedPreferencesHelper(getApplication())
+                    .saveApiKey(SharedPreferencesHelper.ALIAS_OPENROUTER, key)
+                refreshApiKey()
+                _oauthEvents.trySend(true)
+            }
+        }
     }
     /**
      * Trust-all TLS configuration, applied ONLY when the user has explicitly opted in

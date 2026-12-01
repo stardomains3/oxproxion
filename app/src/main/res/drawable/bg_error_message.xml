@@ -2,7 +2,7 @@
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
     android:shape="rectangle">
     <!-- Copy any existing properties from bg_ai_message.xml, e.g., corner radius and solid color -->
-    <solid android:color="#2C2C2C" /> <!-- e.g., #333333 for dark theme -->
+    <solid android:color="?attr/colorSurfaceVariant" /> <!-- e.g., #333333 for dark theme -->
     <corners android:radius="16dp" /> <!-- Adjust to match your existing bubble -->
 
     <!-- Add the outline (stroke) -->

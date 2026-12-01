@@ -34,6 +34,8 @@ class SharedPreferencesHelper(context: Context) {
         this.timeoutListener = listener
     }
     companion object {
+        const val ALIAS_OPENROUTER = "openrouter_api_key"
+        const val ALIAS_BRAVE = "brave_search_api_key"
         private const val KEY_TOOL_APPROVAL = "tool_approval_enabled"
         private const val PREF_LAN_ADMIN_KEY = "lan_admin_key"
         private const val PREF_ALLOW_INSECURE_LAN_TLS = "allow_insecure_lan_tls"
@@ -145,6 +147,10 @@ class SharedPreferencesHelper(context: Context) {
         private const val KEY_NOTI_ENABLED = "noti_enabled"
         private const val KEY_EXT_ENABLED = "ext_enabled"
         private const val KEY_EXT_ENABLED2 = "ext_enabled2"
+        const val REQ_API_KEY_CHANGED = "api_key_changed"
+        const val REQ_OAUTH_RESULT = "oauth_result"
+        // in the REQ_OAUTH_RESULT bundle: "key" = String? (null/absent = failed/cancelled)
+        const val EXTRA_OAUTH_KEY = "key"
         private const val KEY_REASONING_ENABLED = "reasoning_enabled"
         private const val KEY_INFO_BAR_DISMISSED = "info_bar_dismissed"
         private const val KEY_SORT_ORDER = "sort_order"
@@ -594,6 +600,16 @@ class SharedPreferencesHelper(context: Context) {
     fun setAmoledModeEnabled(enabled: Boolean) = mainPrefs.edit {
         putBoolean(KEY_AMOLED_MODE_ENABLED, enabled)
     }
+    fun clearApiKey(alias: String) {
+        apiKeysPrefs.edit {
+            remove("${alias}_encrypted")
+            remove("${alias}_iv")
+        }
+    }
+
+    fun hasApiKey(alias: String): Boolean =
+        apiKeysPrefs.contains("${alias}_encrypted") &&
+                !apiKeysPrefs.getString("${alias}_iv", "").isNullOrBlank()
     fun saveNotiActionSlot1(value: String) {
         mainPrefs.edit { putString("noti_action_slot1", value) }
     }

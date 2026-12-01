@@ -3,6 +3,9 @@
     android:shape="rectangle">
     <!-- Set the background color to match your app's theme (e.g., a dark color based on your layout's colors like #C2C2C2 or #ffffff). Adjust as needed. -->
     <solid android:color="?attr/colorSurfaceVariant" /> <!-- Example: Dark background; change to your preferred color -->
+    <stroke
+        android:width="2dp"
+        android:color="@color/chestnut" />
     <!-- Define the corner radius for rounding -->
     <corners android:radius="16dp" /> <!-- Adjust the radius (e.g., 8dp, 12dp, 20dp) for more/less rounding -->
 </shape>
