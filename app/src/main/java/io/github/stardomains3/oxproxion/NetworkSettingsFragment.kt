@@ -88,7 +88,7 @@ class NetworkSettingsFragment : Fragment(R.layout.fragment_settings_network) {
                 return@setOnClickListener
             }
 
-            MaterialAlertDialogBuilder(requireContext())
+            val dialog = MaterialAlertDialogBuilder(requireContext())
                 .setTitle("Clear OpenRouter API Key")
                 .setMessage("Remove the saved OpenRouter API key from this device?")
                 .setPositiveButton("Clear") { _, _ ->
@@ -97,7 +97,11 @@ class NetworkSettingsFragment : Fragment(R.layout.fragment_settings_network) {
                     Toast.makeText(requireContext(), "OpenRouter API key cleared.", Toast.LENGTH_SHORT).show()
                 }
                 .setNegativeButton("Cancel", null)
-                .show()
+                .create()
+
+            dialog.show()
+            dialog.window?.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg_red)
+
         }
 
         braveSetButton.setOnClickListener {
@@ -112,7 +116,7 @@ class NetworkSettingsFragment : Fragment(R.layout.fragment_settings_network) {
                 return@setOnClickListener
             }
 
-            MaterialAlertDialogBuilder(requireContext())
+            val dialog = MaterialAlertDialogBuilder(requireContext())
                 .setTitle("Clear Brave API Key")
                 .setMessage("Remove the saved Brave Search API key from this device?")
                 .setPositiveButton("Clear") { _, _ ->
@@ -121,7 +125,11 @@ class NetworkSettingsFragment : Fragment(R.layout.fragment_settings_network) {
                     Toast.makeText(requireContext(), "Brave API key cleared.", Toast.LENGTH_SHORT).show()
                 }
                 .setNegativeButton("Cancel", null)
-                .show()
+                .create()
+
+            dialog.show()
+            dialog.window?.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg_red)
+
         }
 // ---- OAuth Authorize ----
         orAuthorizeButton.setOnClickListener {

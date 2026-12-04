@@ -56,7 +56,7 @@ class PresetsListFragment : Fragment() {
                     .commit()
             },
             onItemDelete = { preset ->
-                MaterialAlertDialogBuilder(requireContext())
+                val dialog = MaterialAlertDialogBuilder(requireContext())
                     .setMessage("Delete \"${preset.title}\"?")
                     .setPositiveButton("Delete") { _, _ ->
                         repository.deleteById(preset.id)
@@ -64,7 +64,10 @@ class PresetsListFragment : Fragment() {
                         Toast.makeText(requireContext(), "Preset deleted", Toast.LENGTH_SHORT).show()
                     }
                     .setNegativeButton("Cancel", null)
-                    .show()
+                    .create()
+
+                dialog.show()
+                dialog.window?.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg_red)
             },
             onExpandToggle = { position ->
                 recycler.post {

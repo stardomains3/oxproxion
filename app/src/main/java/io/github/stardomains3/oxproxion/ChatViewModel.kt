@@ -6556,6 +6556,16 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             _customModelsUpdated.postValue(Event(Unit))
         }
     }
+    fun updateCustomModel(old: LlmModel, new: LlmModel) {
+        val customModels = sharedPreferencesHelper.getCustomModels().toMutableList()
+        val index = customModels.indexOfFirst { it.apiIdentifier.equals(old.apiIdentifier, ignoreCase = true) }
+        if (index != -1) {
+            customModels[index] = new
+            sharedPreferencesHelper.saveCustomModels(customModels)
+            _customModelsUpdated.postValue(Event(Unit))
+        }
+    }
+
 
     fun saveOpenRouterModels(models: List<LlmModel>) {
         sharedPreferencesHelper.saveOpenRouterModels(models)
@@ -6762,17 +6772,21 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 modelsArray.mapNotNull { modelJson ->
                     try {
                         val modelObj = modelJson.jsonObject
-                        val name = modelObj["id"]?.jsonPrimitive?.content ?: return@mapNotNull null
+                        val id = modelObj["id"]?.jsonPrimitive?.content ?: return@mapNotNull null
+                        val loaded = modelObj["loaded"]?.jsonPrimitive?.booleanOrNull ?: false
 
                         LlmModel(
-                            displayName = name,
-                            apiIdentifier = name,
+                            // Full-path IDs (e.g. /Users/.../mlx-community/gemma-...) display
+                            // ugly — take the last path segment. Repo IDs just lose nothing.
+                            displayName = id.substringAfterLast("/"),
+                            apiIdentifier = id,
                             isVisionCapable = false,
                             isImageGenerationCapable = false,
                             isReasoningCapable = false,
                             created = System.currentTimeMillis() / 1000,
                             isFree = true,
-                            isLANModel = true
+                            isLANModel = true,
+                            isLoaded = loaded
                         )
                     } catch (e: Exception) {
                         null
@@ -6783,6 +6797,41 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }
+    /** Nativ: unload ALL slots (text + STT). Confirmed server behavior. */
+    suspend fun unloadAllNativModels(): Boolean = unloadNativModel()
+    /**
+     * Nativ: unload ALL resident slots (text generation + STT + anything else).
+     * POST /unload takes no model parameter — confirmed it clears every slot.
+     * Only call this for the toolbar "Unload All" action, never per-item.
+     */
+    suspend fun unloadNativModel(): Boolean = withContext(Dispatchers.IO) {
+        val lanEndpoint = sharedPreferencesHelper.getLanEndpoint()
+            ?: throw IllegalStateException("LAN endpoint not configured.")
+        val response = lanHttpClient.post("$lanEndpoint/unload") {
+            header("Authorization", lanAuthHeaderValue())
+        }
+        if (!response.status.isSuccess()) {
+            val errorBody = try { response.bodyAsText() } catch (_: Exception) { "Unknown error" }
+            throw Exception("Failed to unload model: ${response.status} - $errorBody")
+        }
+        true
+    }
+    /** Nativ: hot-swap the text model. POST /v1/models/load {"model": id}. Confirmed working. */
+    suspend fun loadNativModel(model: LlmModel): Boolean = withContext(Dispatchers.IO) {
+        val lanEndpoint = sharedPreferencesHelper.getLanEndpoint()
+            ?: throw IllegalStateException("LAN endpoint not configured.")
+        val response = lanHttpClient.post("$lanEndpoint/v1/models/load") {
+            contentType(ContentType.Application.Json)
+            header("Authorization", lanAuthHeaderValue())
+            setBody(mapOf("model" to model.apiIdentifier))
+        }
+        if (!response.status.isSuccess()) {
+            val errorBody = try { response.bodyAsText() } catch (_: Exception) { "Unknown error" }
+            throw Exception("Failed to load model: ${response.status} - $errorBody")
+        }
+        true
+    }
+
 
     private suspend fun fetchoMLXModels(): List<LlmModel> = withTimeout(10000.milliseconds) {
         withContext(Dispatchers.IO) {
@@ -6811,15 +6860,17 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                 val displayName = m["display_name"]?.jsonPrimitive?.content ?: id
                                 val loaded = m["loaded"]?.jsonPrimitive?.booleanOrNull ?: false
                                 val sizeStr = m["estimated_size_formatted"]?.jsonPrimitive?.contentOrNull
-                                val engineType = m["engine_type"]?.jsonPrimitive?.contentOrNull ?: ""
-                                val thinking = m["thinking_modes"]?.jsonArray?.isNotEmpty() == true
+                               // val engineType = m["engine_type"]?.jsonPrimitive?.contentOrNull ?: ""
+                                //val thinking = m["thinking_modes"]?.jsonArray?.isNotEmpty() == true
 
                                 LlmModel(
                                     displayName = if (!sizeStr.isNullOrBlank()) "$displayName ($sizeStr)" else displayName,
                                     apiIdentifier = id,
-                                    isVisionCapable = engineType.contains("vlm", ignoreCase = true),
+                                   // isVisionCapable = engineType.contains("vlm", ignoreCase = true),
+                                    isVisionCapable = false,
                                     isImageGenerationCapable = false,
-                                    isReasoningCapable = thinking,
+                                   // isReasoningCapable = thinking,
+                                    isReasoningCapable = false,
                                     created = System.currentTimeMillis() / 1000,
                                     isFree = true,
                                     isLANModel = true,
@@ -6944,21 +6995,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         val modelObj = modelJson.jsonObject
                         val id = modelObj["id"]?.jsonPrimitive?.content ?: return@mapNotNull null
 
-                        // Hermes Agent models - detect capabilities from model name
-                        val isVisionCapable = id.contains("vision", ignoreCase = true) ||
-                                id.contains("vl", ignoreCase = true)
-                        val isReasoningCapable = id.contains("reason", ignoreCase = true) ||
-                                id.contains("thinking", ignoreCase = true) ||
-                                id.contains("r1", ignoreCase = true)
-
                         LlmModel(
                             displayName = id,
                             apiIdentifier = id,
-                            isVisionCapable = isVisionCapable,
-                            isImageGenerationCapable = false, // Hermes Agent doesn't typically do image generation
-                            isReasoningCapable = isReasoningCapable,
+                            isVisionCapable = false,
+                            isImageGenerationCapable = false,
+                            isReasoningCapable = false,
                             created = System.currentTimeMillis() / 1000,
-                            isFree = true, // Local models are always free
+                            isFree = true,
                             isLANModel = true
                         )
                     } catch (e: Exception) {

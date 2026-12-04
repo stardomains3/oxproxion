@@ -67,10 +67,12 @@ class DisplaySettingsFragment : Fragment(R.layout.fragment_settings_display) {
         amoledSwitch = view.findViewById<MaterialSwitch>(R.id.amoledSwitch).apply {
             isChecked = prefs.isAmoledModeEnabled()
             setOnCheckedChangeListener { _, isChecked ->
+                if (isChecked == prefs.isAmoledModeEnabled()) return@setOnCheckedChangeListener
                 prefs.setAmoledModeEnabled(isChecked)
-                requireActivity().recreate() // re-apply theme everywhere
+                requireActivity().recreate()
             }
         }
+
 //val readingFocusDimSwitch = view.findViewById<MaterialSwitch>(R.id.readingFocusDimSwitch)
 
 
@@ -156,7 +158,7 @@ class DisplaySettingsFragment : Fragment(R.layout.fragment_settings_display) {
                 }
                 if (AppCompatDelegate.getDefaultNightMode() != appMode) {
                     AppCompatDelegate.setDefaultNightMode(appMode)
-                    requireActivity().recreate()
+                        // excise   requireActivity().recreate()
                 }
             }
         }

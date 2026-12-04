@@ -1758,35 +1758,28 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
                     .show()
             },
             onDeleteMessage = { position ->
-                // NEW: Confirmation dialog (similar to edit/redo)
-                MaterialAlertDialogBuilder(requireContext())
+                val dialog = MaterialAlertDialogBuilder(requireContext())
                     .setTitle("Delete this message?")
                     .setMessage("This will remove the message and all following responses from the chat. This action cannot be undone.\n\nProceed?")
                     .setNegativeButton("Cancel") { dialog, _ ->
                         dialog.dismiss()
                     }
                     .setPositiveButton("Delete") { _, _ ->
-                        // Call ViewModel to delete (removes message + after)
                         viewModel.deleteMessageAt(position)
-
-                        // UI polish: Hide menu (if open), optional scroll to bottom
                         hideMenu()
                         chatRecyclerView.post {
                             if (chatAdapter.itemCount > 0) {
                                 layoutManager.scrollToPosition(chatAdapter.itemCount - 1)
                             }
                         }
-
-                        // Optional: Notification update
-                        /*if (ForegroundService.isRunningForeground && sharedPreferencesHelper.getNotiPreference()) {
-                            val apiIdentifier = viewModel.activeChatModel.value ?: "Unknown Model"
-                            val displayName = viewModel.getModelDisplayName(apiIdentifier)
-                            ForegroundService.updateNotificationStatusSilently(displayName, "Message deleted.")
-                        }*/
                     }
                     .setCancelable(true)
-                    .show()
-            },
+                    .create()
+
+                dialog.show()
+                dialog.window?.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg_red)
+            }
+            ,
             onEditAssistantMessage = { position, currentRawText ->
                 val editFragment = EditMessageFragment.newInstance(position, currentRawText)
                 parentFragmentManager.beginTransaction()
@@ -2218,7 +2211,7 @@ $cleanContent
                 return@setOnClickListener
             }
 
-            MaterialAlertDialogBuilder(requireContext())
+            val dialog =  MaterialAlertDialogBuilder(requireContext())
                 .setTitle("Start New Chat?")
                 .setMessage("Are you sure you want to clear the current conversation? This action cannot be undone.")
                 .setNegativeButton("Cancel") { dialog, which ->
@@ -2246,7 +2239,9 @@ $cleanContent
                     updateAttachmentButton()
                     chatAdapter.clearCache()
                 }
-                .show()
+                .create()
+            dialog.show()
+            dialog.window?.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg_red)
         }
         centerWatermarkIcon.setOnTouchListener { v, event ->
             val isFeatureEnabled = sharedPreferencesHelper.getWatermarkSttEnabled()

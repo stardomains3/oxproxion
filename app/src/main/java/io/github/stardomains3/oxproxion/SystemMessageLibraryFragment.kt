@@ -449,17 +449,19 @@ class SystemMessageLibraryFragment : Fragment() {
 
 
     private fun showDeleteConfirmationDialog(systemMessage: SystemMessage) {
-        // MaterialAlertDialogBuilder(requireContext(), R.style.MyCustomAlertDialogTheme)
-        MaterialAlertDialogBuilder(requireContext())
-            // AlertDialog.Builder(requireContext())
+        val dialog = MaterialAlertDialogBuilder(requireContext())
             .setTitle("Delete System Message")
             .setMessage("Are you sure you want to delete this system message?")
             .setPositiveButton("Delete") { _, _ ->
                 deleteSystemMessage(systemMessage)
             }
             .setNegativeButton("Cancel", null)
-            .show()
+            .create()
+
+        dialog.show()
+        dialog.window?.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg_red)
     }
+
     private fun deleteSystemMessage(systemMessage: SystemMessage) {
         val customMessages = sharedPreferencesHelper.getCustomSystemMessages().toMutableList()
 

@@ -43,6 +43,16 @@
             tools:text="Llama 3 8B Instruct" />
     </LinearLayout>
 
+    <!-- NEW: Status icon (nativ mode — loaded/unloaded indicator, non-interactive) -->
+    <ImageView
+        android:id="@+id/iconLoadStatus"
+        android:layout_width="24dp"
+        android:layout_height="24dp"
+        android:layout_marginEnd="8dp"
+        android:contentDescription="Load status"
+        android:visibility="gone"
+        tools:srcCompat="@drawable/ic_loadedmodel" />
+
     <!-- Eject button -->
     <ImageButton
         android:id="@+id/btnEject"

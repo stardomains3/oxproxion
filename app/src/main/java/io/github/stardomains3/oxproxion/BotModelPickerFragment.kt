@@ -294,13 +294,17 @@ class BotModelPickerFragment : Fragment() {
     }
 
     private fun showDeleteConfirmationDialog(model: LlmModel) {
-        MaterialAlertDialogBuilder(requireContext())
+        val dialog = MaterialAlertDialogBuilder(requireContext())
             .setTitle("Delete Model")
             .setMessage("Are you sure you want to delete '${model.displayName}'?")
             .setPositiveButton("Delete") { _, _ -> deleteModel(model) }
             .setNegativeButton("Cancel", null)
-            .show()
+            .create()
+
+        dialog.show()
+        dialog.window?.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg_red)
     }
+
 
     private fun addModel(model: LlmModel) {
         if (models.any { it.apiIdentifier.equals(model.apiIdentifier, ignoreCase = true) }) {

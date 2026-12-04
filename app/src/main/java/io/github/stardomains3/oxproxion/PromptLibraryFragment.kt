@@ -338,13 +338,17 @@ class PromptLibraryFragment : Fragment() {
     }
 
     private fun showDeleteConfirmationDialog(prompt: Prompt) {
-        MaterialAlertDialogBuilder(requireContext())
+        val dialog = MaterialAlertDialogBuilder(requireContext())
             .setTitle("Delete Prompt")
             .setMessage("Are you sure you want to delete this prompt?")
             .setPositiveButton("Delete") { _, _ -> deletePrompt(prompt) }
             .setNegativeButton("Cancel", null)
-            .show()
+            .create()
+
+        dialog.show()
+        dialog.window?.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg_red)
     }
+
 
     private fun deletePrompt(prompt: Prompt) {
         val customPrompts = sharedPreferencesHelper.getCustomPrompts().toMutableList()
