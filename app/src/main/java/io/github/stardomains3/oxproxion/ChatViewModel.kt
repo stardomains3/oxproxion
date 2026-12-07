@@ -5462,11 +5462,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             )
         } else {
             Triple(
-                "google/gemma-4-26b-a4b-it",
+                sharedPreferencesHelper.getUtilityModelOrDefault(),   // was "google/gemma-4-26b-a4b-it"
                 "https://openrouter.ai/api/v1/chat/completions",
                 activeChatApiKey
             )
         }
+
 
         // 3. Determine if the current model is a reasoning model
         // We need this to decide if we should pass kwargs
@@ -5825,8 +5826,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
             requestUrl = "https://openrouter.ai/api/v1/chat/completions"
             requestKey = sharedPreferencesHelper.getApiKeyFromPrefs("openrouter_api_key")
-            modelToUse = _activeChatModel.value ?: return null
+            modelToUse = sharedPreferencesHelper.getUtilityModelOrDefault()   // was _activeChatModel.value
         }
+
 
         // SHARED singleton client — no per-call construction
         val client = if (isLanModel) lanHttpClient else httpClient
@@ -5946,8 +5948,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
             requestUrl = "https://openrouter.ai/api/v1/chat/completions"
             requestKey = sharedPreferencesHelper.getApiKeyFromPrefs("openrouter_api_key")
-            modelToUse = "google/gemma-4-26b-a4b-it" // Hardcoded model
+            modelToUse = sharedPreferencesHelper.getUtilityModelOrDefault()   // was hardcoded gemma
         }
+
 
         // 2. Use the SHARED singleton client — no per-call construction
         val client = if (isLanModel) lanHttpClient else httpClient
@@ -8131,6 +8134,19 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }
+    /**
+     * Model used for background utility calls (AI Fix, Correct Text, Suggested Title).
+     * LAN chats always use the active LAN model; OpenRouter chats use the
+     * user-configured utility model (Settings → AI Behavior), defaulting to gemma.
+     */
+    private fun resolveUtilityModel(): String {
+        return if (activeModelIsLan()) {
+            _activeChatModel.value ?: SharedPreferencesHelper.DEFAULT_UTILITY_MODEL
+        } else {
+            sharedPreferencesHelper.getUtilityModelOrDefault()
+        }
+    }
+
     /**
      * Trust-all TLS configuration, applied ONLY when the user has explicitly opted in
      * via settings. Off by default — standard certificate validation is used otherwise.

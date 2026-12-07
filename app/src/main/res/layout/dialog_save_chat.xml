@@ -36,16 +36,37 @@
             android:singleLine="true" />
     </com.google.android.material.textfield.TextInputLayout>
 
-    <com.google.android.material.button.MaterialButton
-        android:id="@+id/button_suggest_title"
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="Suggest Title (AI)"
         android:layout_marginTop="8dp"
-        app:iconTint="?attr/colorOnSurfaceVariant"
-        android:textColor="?android:attr/textColorPrimary"
-        style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-        app:icon="@drawable/ic_auto" />
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/button_suggest_title"
+            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Suggest Title (AI)"
+            android:textColor="?android:attr/textColorPrimary"
+            app:icon="@drawable/ic_auto"
+            app:iconTint="?attr/colorOnSurfaceVariant" />
+
+        <ImageButton
+            android:id="@+id/button_suggest_title_info"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_marginStart="4dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="Title suggestion model info"
+            android:padding="12dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_info"
+            app:tint="?attr/colorOnSurfaceVariant" />
+    </LinearLayout>
+
 
     <!-- NEW: Save as new chat checkbox -->
     <CheckBox

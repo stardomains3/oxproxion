@@ -184,17 +184,22 @@ class DisplaySettingsFragment : Fragment(R.layout.fragment_settings_display) {
             }
         }
         view.findViewById<View>(R.id.themeInfoIcon).setOnClickListener {
-            MaterialAlertDialogBuilder(requireContext())
+            val dialog = MaterialAlertDialogBuilder(requireContext())
                 .setTitle("About theme changes")
                 .setMessage(
                     "Switching theme or AMOLED restarts the screen. " +
                             "Best done when:\n\n" +
-                            "• No message is incoming\n" +
+                            "• No message isincoming\n" +
                             "• TTS is not playing\n" +
                             "• No tool approval is pending"
                 )
                 .setPositiveButton("Got it", null)
-                .show()
+                .create()
+
+            dialog.show()
+
+            // The correct method name for Window is setBackgroundDrawableResource
+            dialog.window?.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg)
         }
 
 

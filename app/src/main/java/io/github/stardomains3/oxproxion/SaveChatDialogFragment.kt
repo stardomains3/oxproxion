@@ -8,7 +8,8 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.CheckBox
 import android.widget.TextView
-
+import android.widget.ImageButton
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.setFragmentResult
 import androidx.lifecycle.ViewModelProvider
@@ -38,6 +39,7 @@ class SaveChatDialogFragment : DialogFragment() {
             setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             setGravity(Gravity.TOP or Gravity.CENTER_HORIZONTAL)
         }
+        val buttonSuggestTitleInfo = view.findViewById<ImageButton>(R.id.button_suggest_title_info)
         val editTextTitle = view.findViewById<TextInputEditText>(R.id.edit_text_title)
         val buttonSave = view.findViewById<MaterialButton>(R.id.button_save)
         val buttonCancel = view.findViewById<MaterialButton>(R.id.button_cancel)
@@ -74,6 +76,31 @@ class SaveChatDialogFragment : DialogFragment() {
             } else {
                 editTextTitle.error = "Title cannot be empty"
             }
+        }
+        buttonSuggestTitleInfo.setOnClickListener {
+            val targetDescription = if (chatViewModel.activeModelIsLan()) {
+                val activeModel = chatViewModel.getActiveLlmModel()
+                val modelLabel = activeModel?.displayName
+                    ?: activeModel?.apiIdentifier
+                    ?: chatViewModel.activeChatModel.value
+                    ?: "Not configured"
+                "LAN: $modelLabel"
+            } else {
+                val prefs = SharedPreferencesHelper(requireContext())
+                "OpenRouter: ${prefs.getUtilityModelOrDefault()}"
+            }
+
+            val dialog = MaterialAlertDialogBuilder(requireContext())
+                .setTitle("Title Suggestion Model")
+                .setMessage(
+                    "Uses the following model to generate a 1–8 word title from an excerpt of your chat:\n\n" +
+                            targetDescription
+                )
+                .setPositiveButton("Got it", null)
+                .create()
+
+            dialog.show()
+            dialog.window?.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg)
         }
 
         buttonLlmSuggestName.setOnClickListener {

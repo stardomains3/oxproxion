@@ -2,11 +2,14 @@ package io.github.stardomains3.oxproxion
 
 import android.os.Bundle
 import android.view.View
+import android.widget.ImageButton
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.activityViewModels
 import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
+import com.google.android.material.textfield.TextInputEditText
 
 class AiBehaviorSettingsFragment : Fragment(R.layout.fragment_settings_ai_behavior) {
     private val viewModel: ChatViewModel by activityViewModels()
@@ -18,6 +21,8 @@ class AiBehaviorSettingsFragment : Fragment(R.layout.fragment_settings_ai_behavi
         toolbar.setNavigationOnClickListener { parentFragmentManager.popBackStack() }
 
         val prefs = SharedPreferencesHelper(requireContext())
+        val utilityModelInput = view.findViewById<TextInputEditText>(R.id.utilityModelInput)
+        val utilityModelInfoButton = view.findViewById<ImageButton>(R.id.utilityModelInfoButton)
         val toolApprovalSwitch = view.findViewById<MaterialSwitch>(R.id.toolApprovalSwitch)
         val inferenceParamsButton = view.findViewById<MaterialButton>(R.id.inferenceParamsButton)
         val chatMemoryButton = view.findViewById<MaterialButton>(R.id.chatMemoryButton)
@@ -40,6 +45,19 @@ class AiBehaviorSettingsFragment : Fragment(R.layout.fragment_settings_ai_behavi
                 .add(R.id.fragment_container, AdvancedReasoningFragment())
                 .addToBackStack(null)
                 .commit()
+        }
+        // Load current value (blank shows the hint = default gemma)
+        utilityModelInput.setText(prefs.getUtilityModel())
+
+// Save on focus loss (no save button needed)
+        utilityModelInput.setOnFocusChangeListener { _, hasFocus ->
+            if (!hasFocus) {
+                prefs.saveUtilityModel(utilityModelInput.text?.toString() ?: "")
+            }
+        }
+// Also save when leaving the screen
+        view.findViewById<View>(R.id.toolbar).setOnFocusChangeListener { _, _ ->
+            prefs.saveUtilityModel(utilityModelInput.text?.toString() ?: "")
         }
 
         // ---- Load current state ----
@@ -65,6 +83,28 @@ class AiBehaviorSettingsFragment : Fragment(R.layout.fragment_settings_ai_behavi
                 chatMemoryButton.text = if (count == Int.MAX_VALUE) "All messages" else "$count messages"
             }
             dialog.show(childFragmentManager, "ChatMemoryDialogFragment")
+        }
+        utilityModelInfoButton.setOnClickListener {
+            val current = prefs.getUtilityModelOrDefault()
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle("Utility Model")
+                .setMessage(
+                    "Sets the OpenRouter model used for background helper tasks:\n\n" +
+                            "• AI Fix (spelling/grammar correction)\n" +
+                            "• Suggested Chat Title\n\n" +
+                            "Enter the model's API identifier (e.g. google/gemma-4-26b-a4b-it). " +
+                            "Leave blank to use the default (google/gemma-4-26b-a4b-it).\n\n" +
+                            "Only applies when your chat's current model is an OpenRouter model. " +
+                            "Only use a model that can have its reasoning off. " +
+                            "LAN chats always use the current LAN model instead.\n\n" +
+                            "Currently using: $current"
+                )
+                .setPositiveButton("Got it", null)
+                .create()
+                .also { dialog ->
+                    dialog.show()
+                    dialog.window?.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg)
+                }
         }
 
 

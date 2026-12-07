@@ -130,6 +130,7 @@ import java.util.Locale
 import java.util.TimeZone
 import kotlin.math.abs
 import kotlin.time.Duration.Companion.milliseconds
+import androidx.core.view.isEmpty
 
 interface OnKeyboardShortcutListener {
     fun handleKeyDown(keyCode: Int, event: KeyEvent?): Boolean
@@ -557,9 +558,9 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
         chatInputContainer.setBackgroundResource(
             if (amoledBg) R.drawable.bg_rounded_lin_blacker else R.drawable.bg_rounded_lin
         )
-        headerContainer.setBackgroundResource(
+        /*headerContainer.setBackgroundResource(
             if (amoledBg) R.drawable.bg_rounded_frameamoled else R.drawable.bg_rounded_frame
-        )
+        )*/
 
         if (amoledBg) {
             // Sets the background to solid black
@@ -1690,7 +1691,7 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
             ttsAvailable,
             onEditMessage = { position, text ->
                 // Existing edit confirmation dialog (unchanged from previous)
-                MaterialAlertDialogBuilder(requireContext())
+                val dialog = MaterialAlertDialogBuilder(requireContext())
                     .setTitle("Edit this message?")
                     .setMessage("This will load the message into the prompt box for editing and remove it along with all following messages (AI responses and later prompts) from the chat history. This action cannot be undone.\n\nProceed?")
                     .setNegativeButton("Cancel") { dialog, _ ->
@@ -1712,12 +1713,14 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
                         chatEditText.showKeyboard()
                     }
                     .setCancelable(true)
-                    .show()
+                    .create()
+                dialog.show()
+                dialog.window?.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg)
             },
             // <-- NEW: Add this entire callback
             onRedoMessage = { position, originalContent ->
                 // Show confirmation dialog for redo
-                MaterialAlertDialogBuilder(requireContext())
+                val dialog =  MaterialAlertDialogBuilder(requireContext())
                     .setTitle("Resend this message?")
                     .setMessage("This will remove all following messages from the chat, then resend the prompt automatically to generate a new response. This action cannot be undone.\n\nProceed?")
                     .setNegativeButton("Cancel") { dialog, _ ->
@@ -1755,7 +1758,9 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
                         }
                     }
                     .setCancelable(true)
-                    .show()
+                    .create()
+                dialog.show()
+                dialog.window?.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg)
             },
             onDeleteMessage = { position ->
                 val dialog = MaterialAlertDialogBuilder(requireContext())
@@ -4313,26 +4318,28 @@ $cleanContent
 
     private fun centerFocusedItem(position: Int) {
         centerRetryJob?.cancel()
+        chatRecyclerView.alpha = 0f
         centerRetryJob = viewLifecycleOwner.lifecycleScope.launch {
-            // Up to ~10 attempts, 50ms apart = 0.5s max wait
-            repeat(10) {
+            repeat(20) {
                 if (tryCenter(position)) return@launch
-                delay(50.milliseconds)
+                delay(16.milliseconds)
             }
-            // Final attempt even if layout was slow
-            tryCenter(position)
+            if (!tryCenter(position)) {
+                chatRecyclerView.alpha = 1f
+            }
         }
     }
 
     private fun tryCenter(position: Int): Boolean {
-        if (chatRecyclerView.height == 0 || chatRecyclerView.childCount == 0) return false
+        if (chatRecyclerView.height == 0 || chatRecyclerView.isEmpty() || chatRecyclerView.isLayoutRequested) {
+            return false
+        }
 
         val vh = chatRecyclerView.findViewHolderForAdapterPosition(position)
-
         if (vh == null) {
-            // Force RecyclerView to lay out the target item so it gets bound
+            // Scroll off-screen item into view while alpha is still 0f so the top-aligned frame never renders
             layoutManager.scrollToPositionWithOffset(position, 0)
-            return false  // retry loop will call again after the scroll lands
+            return false
         }
 
         val rvH = chatRecyclerView.height
@@ -4349,8 +4356,13 @@ $cleanContent
         chatRecyclerView.clipToPadding = false
         chatRecyclerView.setPadding(0, pad, 0, pad)
         layoutManager.scrollToPositionWithOffset(position, 0)
+
+        chatRecyclerView.doOnPreDraw {
+            chatRecyclerView.alpha = 1f
+        }
         return true
     }
+
 
     private fun restoreRecyclerViewPadding() {
         if (originalRvPaddingTop != -1) {
@@ -4388,14 +4400,21 @@ $cleanContent
             controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
         }
         updateFloatingImmersiveVisibility()
-        chatAdapter.setReaderFocus(readerFocusPosition)
         if (readerFocusPosition != null) {
+            chatRecyclerView.alpha = 0f
+            chatAdapter.setReaderFocus(readerFocusPosition)
             centerFocusedItem(readerFocusPosition!!)
             installReaderDismissListener()
         } else {
-            restoreRecyclerViewPadding()
+            centerRetryJob?.cancel()
+            chatAdapter.setReaderFocus(null)
+            if (!isReadingMode) {
+                restoreRecyclerViewPadding()
+            }
+            chatRecyclerView.alpha = 1f
             removeReaderDismissListener()
         }
+
 
     }
     private fun centerFocusedItemold(position: Int) {
@@ -5027,6 +5046,7 @@ $cleanContent
     private fun stepReaderFocus(forward: Boolean) {
         val current = readerFocusPosition ?: return
         val next = findNearestAiBubble(current, forward) ?: return
+        chatRecyclerView.alpha = 0f
         readerFocusPosition = next
         chatAdapter.setReaderFocus(next)
         centerFocusedItem(next)
@@ -5037,10 +5057,12 @@ $cleanContent
         val indices = messages.indices.filter { isFocusableAiMessage(messages[it]) }
         if (indices.isEmpty()) return
         val target = if (toEnd) indices.last() else indices.first()
+        chatRecyclerView.alpha = 0f
         readerFocusPosition = target
         chatAdapter.setReaderFocus(target)
         centerFocusedItem(target)
     }
+
 
 
 

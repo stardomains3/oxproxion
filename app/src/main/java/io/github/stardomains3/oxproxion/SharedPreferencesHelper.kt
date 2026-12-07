@@ -151,6 +151,8 @@ class SharedPreferencesHelper(context: Context) {
         const val REQ_OAUTH_RESULT = "oauth_result"
         // in the REQ_OAUTH_RESULT bundle: "key" = String? (null/absent = failed/cancelled)
         const val EXTRA_OAUTH_KEY = "key"
+        private const val KEY_UTILITY_MODEL = "utility_model"  // OpenRouter helper model for AI Fix / Correct / Title
+        const val DEFAULT_UTILITY_MODEL = "google/gemma-4-26b-a4b-it"
         private const val KEY_REASONING_ENABLED = "reasoning_enabled"
         private const val KEY_INFO_BAR_DISMISSED = "info_bar_dismissed"
         private const val KEY_SORT_ORDER = "sort_order"
@@ -238,6 +240,21 @@ class SharedPreferencesHelper(context: Context) {
         } else {
             emptyList()
         }
+    }
+    // --- Utility model (AI Fix / Correct Text / Suggested Title) ---
+// Only used when the active chat model is an OpenRouter model.
+// LAN chats always use the active LAN model. Blank = default gemma.
+    fun getUtilityModel(): String =
+        mainPrefs.getString(KEY_UTILITY_MODEL, "")?.trim() ?: ""
+
+    fun saveUtilityModel(modelId: String) {
+        mainPrefs.edit { putString(KEY_UTILITY_MODEL, modelId.trim()) }
+    }
+
+    /** Resolved model: user's choice, or the gemma default if blank. */
+    fun getUtilityModelOrDefault(): String {
+        val stored = getUtilityModel()
+        return stored.ifBlank { DEFAULT_UTILITY_MODEL }
     }
     // --- Inference Parameter Methods ---
 
