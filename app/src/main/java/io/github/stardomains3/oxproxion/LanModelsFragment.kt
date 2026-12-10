@@ -73,6 +73,7 @@ class LanModelsFragment : Fragment() {
             "omlx" -> "oMLX Models"
             "hermes_agent" -> "Hermes Agent Model"
             "nativ" -> "Nativ Models"
+            "splash" -> "Splash Models"
             else -> "LAN Models"
         }
         toolbar.title = title
@@ -90,9 +91,10 @@ class LanModelsFragment : Fragment() {
                     checkLocalNetworkAndFetch()
                     true
                 }
+
                 R.id.action_unload_all -> {
                     if (provider == "nativ") {
-                        MaterialAlertDialogBuilder(requireContext())
+                        val dialog = MaterialAlertDialogBuilder(requireContext())
                             .setTitle("Unload all models?")
                             .setMessage("This unloads every resident model on the Nativ server.")
                             .setNegativeButton("Cancel", null)
@@ -100,18 +102,33 @@ class LanModelsFragment : Fragment() {
                                 viewLifecycleOwner.lifecycleScope.launch {
                                     try {
                                         if (viewModel.unloadAllNativModels()) {
-                                            Toast.makeText(context, "All Nativ models unloaded", Toast.LENGTH_SHORT).show()
+                                            Toast.makeText(
+                                                context,
+                                                "All Nativ models unloaded",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
                                         } else {
-                                            Toast.makeText(context, "Server returned unsuccessful unload", Toast.LENGTH_SHORT).show()
+                                            Toast.makeText(
+                                                context,
+                                                "Server returned unsuccessful unload",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
                                         }
                                     } catch (e: Exception) {
-                                        Toast.makeText(context, "Failed to unload: ${e.message}", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(
+                                            context,
+                                            "Failed to unload: ${e.message}",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
                                     } finally {
                                         viewModel.startLanModelsFetch()
                                     }
                                 }
                             }
-                            .show()
+                            .create()
+
+                        dialog.show()
+                        dialog.window?.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg_warn)
                     }
                     true
                 }
@@ -153,6 +170,7 @@ class LanModelsFragment : Fragment() {
                     "ollama" -> "No Ollama models found.\nMake sure Ollama is installed and has models pulled."
                     "omlx" -> "No oMLX models found.\nMake sure oMLX is installed and has models pulled."
                     "nativ" -> "No Nativ models found.\nMake sure Nativ is installed and has models pulled."
+                    "splash" -> "No Splash models found.\nMake sure the Splash server is running and has models loaded."
                     "hermes_agent" -> "No Hermes Agent models found.\nMake sure Hermes Agent server is running and has models loaded."
                     else -> "No models found."
                 }
@@ -194,15 +212,21 @@ class LanModelsFragment : Fragment() {
 
     private fun addModel(model: LlmModel) {
         if (viewModel.modelExists(model.apiIdentifier)) {
-            Toast.makeText(context, "Model with this API Identifier already exists.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(
+                context,
+                "Model with this API Identifier already exists.",
+                Toast.LENGTH_SHORT
+            ).show()
         } else {
             viewModel.addCustomModel(model)
-            Toast.makeText(context, "LAN Model added: ${model.displayName}", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "LAN Model added: ${model.displayName}", Toast.LENGTH_SHORT)
+                .show()
             showEditCapabilitiesPrompt(model)
         }
     }
+
     private fun showEditCapabilitiesPrompt(model: LlmModel) {
-        val dialog =  MaterialAlertDialogBuilder(requireContext())
+        val dialog = MaterialAlertDialogBuilder(requireContext())
             .setTitle("Edit Model Capabilities Now?")
             .setPositiveButton("Yes") { _, _ -> showEditModelDialog(model) }
             .setNegativeButton("No", null)
@@ -219,23 +243,37 @@ class LanModelsFragment : Fragment() {
                 putBoolean("isVisionCapable", modelToEdit.isVisionCapable)
                 putBoolean("isReasoningCapable", modelToEdit.isReasoningCapable)
                 putBoolean("isImageGenerationCapable", modelToEdit.isImageGenerationCapable)
+                putStringArrayList("reasoningEfforts", ArrayList(modelToEdit.reasoningEfforts))
+                putString("reasoningDefaultEffort", modelToEdit.reasoningDefaultEffort)
                 putBoolean("isTranscription", modelToEdit.isTranscription)
                 putLong("created", modelToEdit.created)
                 putBoolean("isLANModel", modelToEdit.isLANModel)
                 putBoolean("isFree", modelToEdit.isFree)
             }
         }
-        dialog.onModelUpdated = { old, new -> viewModel.updateCustomModel(old, new) }
+        dialog.onModelUpdated = { old, new ->
+            viewModel.updateCustomModel(
+                old,
+                new.copy(
+                    reasoningEfforts = old.reasoningEfforts,
+                    reasoningDefaultEffort = old.reasoningDefaultEffort
+                )
+            )
+        }
+
         dialog.show(parentFragmentManager, "edit_model_dialog")
     }
+
     private fun loadNativFromStatusIcon(model: LlmModel) {
         adapter.setLoadingState(model.apiIdentifier, true)
         viewLifecycleOwner.lifecycleScope.launch {
             try {
                 if (viewModel.loadNativModel(model)) {
-                    Toast.makeText(context, "Loaded: ${model.displayName}", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "Loaded: ${model.displayName}", Toast.LENGTH_SHORT)
+                        .show()
                 } else {
-                    Toast.makeText(context, "Server returned unsuccessful load", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "Server returned unsuccessful load", Toast.LENGTH_SHORT)
+                        .show()
                 }
             } catch (e: Exception) {
                 Toast.makeText(context, "Failed to load: ${e.message}", Toast.LENGTH_SHORT).show()
@@ -256,10 +294,15 @@ class LanModelsFragment : Fragment() {
                 Toast.makeText(context, "Loading model, please wait...", Toast.LENGTH_SHORT).show()
                 val success = viewModel.loadLanModel(model)
                 if (success) {
-                    Toast.makeText(context, "Loaded model: ${model.apiIdentifier}", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(
+                        context,
+                        "Loaded model: ${model.apiIdentifier}",
+                        Toast.LENGTH_SHORT
+                    ).show()
 
                 } else {
-                    Toast.makeText(context, "Server returned unsuccessful load", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "Server returned unsuccessful load", Toast.LENGTH_SHORT)
+                        .show()
                 }
             } catch (e: Exception) {
                 Toast.makeText(context, "Failed to load: ${e.message}", Toast.LENGTH_SHORT).show()
@@ -272,6 +315,7 @@ class LanModelsFragment : Fragment() {
             }
         }
     }
+
     private fun unloadModel(model: LlmModel) {
         // Show spinner for this model
         adapter.setLoadingState(model.apiIdentifier, true)
@@ -280,10 +324,18 @@ class LanModelsFragment : Fragment() {
             try {
                 val success = viewModel.unloadLanModel(model)
                 if (success) {
-                    Toast.makeText(context, "Unloaded model: ${model.apiIdentifier}", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(
+                        context,
+                        "Unloaded model: ${model.apiIdentifier}",
+                        Toast.LENGTH_SHORT
+                    ).show()
 
                 } else {
-                    Toast.makeText(context, "Server returned unsuccessful unload", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(
+                        context,
+                        "Server returned unsuccessful unload",
+                        Toast.LENGTH_SHORT
+                    ).show()
                 }
             } catch (e: Exception) {
                 Toast.makeText(context, "Failed to unload: ${e.message}", Toast.LENGTH_SHORT).show()

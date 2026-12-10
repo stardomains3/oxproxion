@@ -558,7 +558,51 @@
                             app:backgroundTint="@color/button_background_col"/>
 
                     </LinearLayout>
+                    <LinearLayout
+                    android:id="@+id/buttonsRowAux"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:visibility="gone"
+                    android:layout_marginTop="12dp"
+                    android:layout_gravity="center_horizontal">
 
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/wgTunnelUpButton"
+                        style="@style/Widget.Material3.Button.IconButton.Filled"
+                        app:icon="@drawable/ic_vpnon"
+                        android:layout_width="48dp"
+                        android:layout_height="48dp"
+                        app:iconGravity="textStart"
+                        app:iconSize="28dp"
+                        app:cornerRadius="24dp"
+                        android:layout_marginEnd="14dp"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:insetLeft="0dp"
+                        android:insetRight="0dp"
+                        android:contentDescription="Start WireGuard tunnel"
+                        app:iconTint="?attr/colorOnSurfaceVariant"
+                        app:backgroundTint="@color/button_background_col" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/wgTunnelDownButton"
+                        style="@style/Widget.Material3.Button.IconButton.Filled"
+                        app:icon="@drawable/ic_vpnoff"
+                        android:layout_width="48dp"
+                        android:layout_height="48dp"
+                        app:iconGravity="textStart"
+                        app:iconSize="28dp"
+                        app:cornerRadius="24dp"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:insetLeft="0dp"
+                        android:insetRight="0dp"
+                        android:contentDescription="Stop WireGuard tunnel"
+                        app:iconTint="?attr/colorOnSurfaceVariant"
+                        app:backgroundTint="@color/button_background_col" />
+
+                </LinearLayout>
                     <LinearLayout
                         android:id="@+id/buttonsRow2"
                         android:layout_width="wrap_content"

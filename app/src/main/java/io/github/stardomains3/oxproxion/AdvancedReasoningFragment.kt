@@ -1,6 +1,5 @@
 package io.github.stardomains3.oxproxion
 
-
 import android.content.res.ColorStateList
 import android.graphics.PorterDuff
 import android.os.Bundle
@@ -16,6 +15,7 @@ import com.google.android.material.button.MaterialButtonToggleGroup
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.textfield.TextInputEditText
 
+
 class AdvancedReasoningFragment : Fragment(R.layout.fragment_advanced_reasoning) {
 
     private lateinit var sharedPreferencesHelper: SharedPreferencesHelper
@@ -28,7 +28,7 @@ class AdvancedReasoningFragment : Fragment(R.layout.fragment_advanced_reasoning)
     private lateinit var maxTokensEdit: TextInputEditText
 
     // Maps generated button IDs -> effort values ("default", "high", "none", etc.)
-    private val effortButtonMap = mutableMapOf<Int, String>()
+    //private val effortButtonMap = mutableMapOf<Int, String>()
 
     // Shown when the model publishes no supported_efforts (or is unknown)
     private val fallbackEfforts = listOf("minimal", "low", "medium", "high")
@@ -78,25 +78,9 @@ class AdvancedReasoningFragment : Fragment(R.layout.fragment_advanced_reasoning)
         maxTokensEdit = view.findViewById(R.id.maxTokensEdit)
 
         // ---- Build dynamic effort buttons from the active model's capabilities ----
-        val modelId = viewModel.activeChatModel.value
-        val isLan = viewModel.isLanModel(modelId)
-        val model = viewModel.getOpenRouterModelById(modelId)
+        // ---- Build dynamic effort buttons from the active model's capabilities ----
+        buildEffortButtons()
 
-        val efforts = when {
-            isLan -> lanEfforts
-            model?.reasoningEfforts?.isNotEmpty() == true -> model.reasoningEfforts
-            else -> fallbackEfforts
-        }
-        buildEffortButtons(efforts, model?.reasoningDefaultEffort)
-
-
-        effortGroup.addOnButtonCheckedListener { _, checkedId, isChecked ->
-            if (isChecked) {
-                effortButtonMap[checkedId]?.let { effort ->
-                    sharedPreferencesHelper.saveReasoningEffort(effort)
-                }
-            }
-        }
 
         // ---- Include (display) switch ----
         val switchThumbTint = ColorStateList(
@@ -145,49 +129,101 @@ class AdvancedReasoningFragment : Fragment(R.layout.fragment_advanced_reasoning)
      * The stored pref is NOT rewritten here — resolveReasoningEffort() in the
      * ViewModel handles invalid values at request time.
      */
-    private fun buildEffortButtons(efforts: List<String>, defaultEffort: String?) {
+    private fun buildEffortButtons() {
         effortGroup.removeAllViews()
-        effortButtonMap.clear()
 
-        val entries = mutableListOf<Pair<String, String>>() // value -> label
-        entries.add("default" to "Default")
-        efforts.forEach { effort ->
-            entries.add(effort to effort.replaceFirstChar { it.uppercase() })
+        val activeModelId = viewModel.activeChatModel.value
+        val isLan = viewModel.isLanModel(activeModelId)
+        val modelSupported = viewModel.getSupportedReasoningEfforts(activeModelId)
+            .map { it.lowercase() }
+
+        val allowedEfforts = when {
+            modelSupported.isNotEmpty() -> modelSupported.toSet()
+            isLan -> lanEfforts.toSet()
+            else -> fallbackEfforts.toSet()
         }
 
-        entries.forEach { (value, label) ->
+        val allEfforts = listOf(
+            "default" to "Default",
+            "none" to "None",
+            "minimal" to "Minimal",
+            "low" to "Low",
+            "medium" to "Medium",
+            "high" to "High",
+            "xhigh" to "X-High",
+            "max" to "Max"
+        )
+
+        val visibleEfforts = allEfforts.filter { [key, _] ->
+            key == "default" || key in allowedEfforts
+        }
+
+        // If the user's saved effort isn't supported by this model, highlight "default" in the UI
+        // without overwriting their saved preference for other models.
+        val storedEffort = sharedPreferencesHelper.getReasoningEffort()
+        val selectedEffort = if (visibleEfforts.any { it.first == storedEffort }) {
+            storedEffort
+        } else {
+            "default"
+        }
+
+        val bgTint = ContextCompat.getColorStateList(requireContext(), R.color.toggle_background_selector)
+        val strokeColor = ContextCompat.getColorStateList(requireContext(), R.color.chestnut)
+        val density = resources.displayMetrics.density
+        val strokeWidthPx = (1 * density).toInt()
+        val hPadPx = (4 * density).toInt()
+
+        val isVertical = effortGroup.orientation == LinearLayout.VERTICAL
+
+        visibleEfforts.forEach { [effortValue, label] ->
             val button = MaterialButton(
-                requireContext(), null,
+                requireContext(),
+                null,
                 com.google.android.material.R.attr.materialButtonOutlinedStyle
             ).apply {
                 id = View.generateViewId()
+                layoutParams = if (isVertical) {
+                    LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    )
+                } else {
+                    LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        1f
+                    )
+                }
+                minWidth = 0
+                minimumWidth = 0
+                maxLines = 1
+                setPadding(hPadPx, paddingTop, hPadPx, paddingBottom)
                 text = label
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                )
-
-                // Apply backgroundTint and strokeColor
-                backgroundTintList = ContextCompat.getColorStateList(requireContext(), R.color.toggle_background_selector)
-                strokeColor = ContextCompat.getColorStateList(requireContext(), R.color.chestnut)
+                tag = effortValue
+                isCheckable = true
+                backgroundTintList = bgTint
+                this.strokeColor = strokeColor
+                strokeWidth = strokeWidthPx
             }
 
-            effortButtonMap[button.id] = value
             effortGroup.addView(button)
+
+            if (effortValue == selectedEffort) {
+                effortGroup.check(button.id)
+            }
         }
 
-        // Restore selection
-        val stored = sharedPreferencesHelper.getReasoningEffort()
-        val selected = when {
-            stored == "default" -> "default"
-            stored in efforts -> stored
-            defaultEffort != null && defaultEffort in efforts -> defaultEffort
-            else -> "default"
-        }
-        effortButtonMap.entries.firstOrNull { it.value == selected }?.key?.let {
-            effortGroup.check(it)
+
+        effortGroup.addOnButtonCheckedListener { _, checkedId, isChecked ->
+            if (!isChecked) return@addOnButtonCheckedListener
+            val chosen = effortGroup.findViewById<MaterialButton>(checkedId)?.tag as? String
+                ?: return@addOnButtonCheckedListener
+            sharedPreferencesHelper.saveReasoningEffort(chosen)
         }
     }
+
+
+
 
     private fun updateControlsEnabled() {
         val advancedOn = sharedPreferencesHelper.getAdvancedReasoningEnabled()

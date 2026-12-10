@@ -160,9 +160,9 @@ class OpenRouterModelsFragment : Fragment() {
                 }
             }
         }
-        filterBar.setOnCheckedChangeListener { _, checkedId ->
-            if (checkedId != View.NO_ID) {
-                currentFilterType = when (checkedId) {
+        filterBar.setOnCheckedStateChangeListener { _, checkedIds ->
+            if (checkedIds.isNotEmpty()) {
+                currentFilterType = when (checkedIds.first()) {
                     R.id.filterAllButton -> FilterType.ALL
                     R.id.filterVisionButton -> FilterType.VISION
                     R.id.filterImageGenButton -> FilterType.IMAGE_GEN

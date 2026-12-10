@@ -6,6 +6,7 @@ import io.github.stardomains3.oxproxion.SharedPreferencesHelper.Companion.LAN_PR
 import io.github.stardomains3.oxproxion.SharedPreferencesHelper.Companion.LAN_PROVIDER_NATIV
 import io.github.stardomains3.oxproxion.SharedPreferencesHelper.Companion.LAN_PROVIDER_OLLAMA
 import io.github.stardomains3.oxproxion.SharedPreferencesHelper.Companion.LAN_PROVIDER_OMLX
+import io.github.stardomains3.oxproxion.SharedPreferencesHelper.Companion.LAN_PROVIDER_SPLASH
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.plugins.ClientRequestException
@@ -14,6 +15,7 @@ import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
+import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.contentType
@@ -23,6 +25,7 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonPrimitive
 import java.io.IOException
 import java.net.SocketTimeoutException
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration.Companion.milliseconds
 
 
@@ -49,17 +52,9 @@ class LlmService(
         lanProvider: String? = null,
         isReasoningModel: Boolean = false,
         isThinkingEnabled: Boolean = false,
-        client: HttpClient? = null
+        client: HttpClient? = null,
+        executeLanRequest: (suspend (suspend (markConnected: () -> Unit) -> HttpResponse) -> HttpResponse)? = null
     ): String? {
-        // TRUNCATION-AWARE PROMPT: the ViewModel now sends a head+tail EXCERPT
-        // (opening + latest messages, per-message truncation, hard char cap),
-        // not the full chat. The prompt must say so, or models hedge with vague
-        // titles like "Discussion About Various Topics" when they notice the
-        // abrupt cut.
-        //
-        // NOTE: no ``` fencing — chat content itself often contains markdown
-        // code fences (this is a coding chat app), which would break/mangle
-        // the fence. Explicit start/end markers are unambiguous instead.
         val prompt = buildString {
             append("Respond with ONLY a 1-8 word title summarizing the topic of this conversation excerpt. ")
             append("No quotes, no Markdown, no explanation — just the title.\n\n")
@@ -74,9 +69,10 @@ class LlmService(
             FlexibleMessage(role = "user", content = JsonPrimitive(prompt))
         )
 
-        // Ollama: "think" is NOT supported on /v1/chat/completions (Responses API only).
-        // reasoning_effort "none" is the correct way to disable thinking there.
-        val reasoningEffortParam = if (lanProvider == LAN_PROVIDER_OLLAMA && isReasoningModel) {
+        val reasoningEffortParam = if (
+            (lanProvider == LAN_PROVIDER_OLLAMA || lanProvider == LAN_PROVIDER_SPLASH) &&
+            isReasoningModel
+        ) {
             "none"
         } else {
             null
@@ -88,73 +84,77 @@ class LlmService(
                     )) {
             mapOf("enable_thinking" to JsonPrimitive(false))
         } else null
-        // Nativ (mlx-vlm) — top-level toggle
         val nativThinkingParam = if (lanProvider == LAN_PROVIDER_NATIV && isReasoningModel) {
             false
         } else null
 
-        try {
-            return withTimeout(SUGGESTION_TIMEOUT_MS.milliseconds) {
-                val authHeader = "Bearer $apiKey"
+        val authHeader = "Bearer $apiKey"
+        val chatRequest = ChatRequest(
+            model = modelId,
+            messages = messages,
+            max_tokens = 40,
+            temperature = 0.1,
+            stream = false,
+            reasoningEffort = reasoningEffortParam,
+            enableThinking = nativThinkingParam,
+            chatTemplateKwargs = llamaCppKwargs
+        )
+        val activeClient = client ?: httpClient
 
-                val chatRequest = ChatRequest(
-                    model = modelId,
-                    messages = messages,
-                    max_tokens = 40,
-                    temperature = 0.1,
-                    stream = false,
-                    reasoningEffort = reasoningEffortParam, // Ollama: "none" disables thinking
-                    enableThinking = nativThinkingParam,     // Nativ
-                    chatTemplateKwargs = llamaCppKwargs      // llama.cpp / oMLX / mlx_lm
-                )
-                // USE THE PROVIDED CLIENT, OR FALLBACK TO THE DEFAULT ONE
-                val activeClient = client ?: httpClient
-
-                val response = activeClient.post(endpoint) {
+        // Each HTTP attempt gets its own 15s budget so WireGuard bring-up doesn't eat into it.
+        suspend fun doPost(markConnected: () -> Unit): HttpResponse =
+            withTimeout(SUGGESTION_TIMEOUT_MS.milliseconds) {
+                activeClient.post(endpoint) {
                     header("Authorization", authHeader)
                     contentType(ContentType.Application.Json)
                     setBody(chatRequest)
-                }
-
-                if (!response.status.isSuccess()) {
-                    val errorBody = try { response.bodyAsText() } catch (ex: Exception) { "No details available" }
-                    // FIX: previously the error text was returned AS THE TITLE —
-                    // chats could literally get named "Error: API request failed
-                    // with status 401 - ...". Log it and return null so the
-                    // caller applies its own fallback title.
-                   // Log.w(TAG, "Title suggestion failed: ${response.status.value} - $errorBody")
-                    return@withTimeout null
-                }
-
-                val chatResponse = response.body<ChatResponse>()
-                val message = chatResponse.choices.firstOrNull()?.message ?: return@withTimeout "Untitled Chat"
-                val content = message.content ?: return@withTimeout "Untitled Chat"
-
-                // Light sanitization: models love wrapping titles in quotes
-                val trimmed = content.trim()
-                    .removeSurrounding("\"")
-                    .removeSurrounding("'")
-                    .trim()
-
-                if (trimmed.isBlank()) return@withTimeout "Untitled Chat"
-
-                // Hard cap so a rambling model can't create a giant title
-                if (trimmed.length > MAX_TITLE_CHARS) {
-                    trimmed.take(MAX_TITLE_CHARS).trimEnd()
-                } else {
-                    trimmed
-                }
+                }.also { markConnected() }
             }
+
+        return try {
+            val response = if (executeLanRequest != null) {
+                executeLanRequest { markConnected -> doPost(markConnected) }
+            } else {
+                doPost {}
+            }
+
+            if (!response.status.isSuccess()) {
+                val errorBody = try { response.bodyAsText() } catch (ex: Exception) { "No details available" }
+                Log.w(TAG, "Title suggestion failed: ${response.status.value} - $errorBody")
+                return null
+            }
+
+            val chatResponse = response.body<ChatResponse>()
+            val message = chatResponse.choices.firstOrNull()?.message ?: return "Untitled Chat"
+            val content = message.content ?: return "Untitled Chat"
+
+            val trimmed = content.trim()
+                .removeSurrounding("\"")
+                .removeSurrounding("'")
+                .trim()
+
+            if (trimmed.isBlank()) return "Untitled Chat"
+
+            if (trimmed.length > MAX_TITLE_CHARS) {
+                trimmed.take(MAX_TITLE_CHARS).trimEnd()
+            } else {
+                trimmed
+            }
+        } catch (e: TimeoutCancellationException) {
+            Log.w(TAG, "Title suggestion timed out.")
+            null
+        } catch (e: CancellationException) {
+            throw e // Don't swallow coroutine cancellation
         } catch (e: Exception) {
             val errorMsg = when (e) {
-                is TimeoutCancellationException, is SocketTimeoutException -> "Title suggestion timed out."
+                is SocketTimeoutException -> "Title suggestion timed out."
                 is ClientRequestException -> "Title suggestion client error ${e.response.status.value}."
                 is ServerResponseException -> "Title suggestion server error ${e.response.status.value}."
                 is IOException -> "Title suggestion network error."
                 else -> "Title suggestion error: ${e.localizedMessage ?: "Unknown"}"
             }
-          //  Log.w(TAG, errorMsg)
-            return null
+            Log.w(TAG, errorMsg)
+            null
         }
     }
 

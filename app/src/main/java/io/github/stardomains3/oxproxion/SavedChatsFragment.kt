@@ -289,7 +289,7 @@ class SavedChatsFragment : Fragment() {
         }
         // AlertDialog.Builder(requireContext())
         // MaterialAlertDialogBuilder(requireContext(), R.style.MyCustomAlertDialogTheme)
-        MaterialAlertDialogBuilder(requireContext())// R.style.CustomMaterialAlertDialogTheme)
+        val dialog = MaterialAlertDialogBuilder(requireContext())// R.style.CustomMaterialAlertDialogTheme)
             .setTitle("Rename Chat")
             .setView(editText)
             .setPositiveButton("Rename") { _, _ ->
@@ -299,19 +299,25 @@ class SavedChatsFragment : Fragment() {
                 }
             }
             .setNegativeButton("Cancel", null)
-            .show()
+            .create()
+
+        dialog.show()
+        dialog.window?.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg)
     }
 
     private fun showDeleteConfirmationDialog(session: ChatSession) {
         //  AlertDialog.Builder(requireContext())
         //  MaterialAlertDialogBuilder(requireContext(), R.style.MyCustomAlertDialogTheme)
-        MaterialAlertDialogBuilder(requireContext())
+        val dialog = MaterialAlertDialogBuilder(requireContext())
             .setTitle("Delete Chat")
             .setMessage("Are you sure you want to delete this chat session?")
             .setPositiveButton("Delete") { _, _ ->
                 savedChatsViewModel.deleteSession(session.id)
             }
             .setNegativeButton("Cancel", null)
-            .show()
+            .create()
+
+        dialog.show()
+        dialog.window?.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg_red)
     }
 }
