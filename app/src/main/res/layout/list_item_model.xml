@@ -43,8 +43,6 @@
             android:layout_marginStart="16dp"
             android:padding="8dp"
             android:contentDescription="Model source type"
-
-            app:tint="?android:attr/textColorSecondary"
             tools:src="@drawable/ic_lan2" />
 
         <ImageView
