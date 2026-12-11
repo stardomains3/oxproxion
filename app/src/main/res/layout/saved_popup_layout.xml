@@ -14,15 +14,13 @@
         android:background="?attr/selectableItemBackground"
         android:clickable="true"
         android:focusable="true"
-        android:drawablePadding="12dp"
         android:gravity="center_vertical"
-        android:padding="16dp"
+        android:padding="20dp"
+        android:drawablePadding="20dp"
         android:text="Rename"
         android:textColor="?attr/colorOnSurface"
         app:drawableStartCompat="@drawable/ic_edit"
-        app:drawableTint="?attr/colorOnSurfaceVariant"
-        />
-
+        app:drawableTint="?attr/colorOnSurfaceVariant" />
     <View
         android:layout_width="match_parent"
         android:layout_height="1dp"
@@ -33,13 +31,13 @@
         style="?android:attr/listMenuViewStyle"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:gravity="center_vertical"
-        android:padding="16dp"
-        android:text="Delete"
         android:background="?attr/selectableItemBackground"
         android:clickable="true"
         android:focusable="true"
-        android:drawablePadding="12dp"
+        android:drawablePadding="20dp"
+        android:gravity="center_vertical"
+        android:padding="20dp"
+        android:text="Delete"
         android:textColor="?attr/colorError"
         app:drawableStartCompat="@drawable/ic_new_chat"
         app:drawableTint="?attr/colorError" />

@@ -16,8 +16,8 @@
         app:title="Edit Preset"
         app:titleTextColor="?android:attr/textColorPrimary"
         android:background="?attr/colorSurface"
-        app:navigationIconTint="?attr/colorOnSurfaceVariant"
         app:navigationIcon="@drawable/is_backarrow"
+        app:navigationIconTint="?attr/colorOnSurfaceVariant"
         app:menu="@menu/add_edit_preset_menu" />
 
     <ScrollView
@@ -55,54 +55,64 @@
                     android:layout_height="wrap_content"
                     android:textColor="?android:attr/textColorPrimary"
                     android:textSize="16sp"
+                    android:textColorHint="?android:attr/textColorSecondary"
                     android:inputType="textCapWords" />
             </com.google.android.material.textfield.TextInputLayout>
 
+            <!-- Model dropdown -->
             <com.google.android.material.textfield.TextInputLayout
+                style="@style/Widget.Material3.TextInputLayout.OutlinedBox.ExposedDropdownMenu"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginBottom="24dp"
-                style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+                android:hint="Model"
+                app:boxBackgroundColor="?attr/colorSurface"
+                app:boxCornerRadiusTopStart="12dp"
+                app:boxCornerRadiusTopEnd="12dp"
+                app:boxCornerRadiusBottomStart="12dp"
+                app:boxCornerRadiusBottomEnd="12dp"
                 app:boxStrokeColor="@color/text_input_stroke_color"
-                app:hintTextColor="?attr/colorPrimary"
-                app:endIconMode="dropdown_menu"
-                android:hint="Model">
+                app:boxStrokeWidth="1dp"
+                app:boxStrokeWidthFocused="2dp"
+                app:hintTextColor="?attr/colorPrimary">
 
                 <com.google.android.material.textfield.MaterialAutoCompleteTextView
                     android:id="@+id/autoCompleteModel"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:inputType="none"
                     android:textColor="?android:attr/textColorPrimary"
                     android:textColorHint="?android:attr/textColorSecondary"
-                    android:textSize="16sp"
-                    android:focusable="true"
-                    android:clickable="true"
-                    android:inputType="none" />
-
+                    android:textSize="16sp" />
             </com.google.android.material.textfield.TextInputLayout>
 
+            <!-- System Message dropdown -->
             <com.google.android.material.textfield.TextInputLayout
+                style="@style/Widget.Material3.TextInputLayout.OutlinedBox.ExposedDropdownMenu"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginBottom="24dp"
-                style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+                android:hint="System Message"
+                app:boxBackgroundColor="?attr/colorSurface"
+                app:boxCornerRadiusTopStart="12dp"
+                app:boxCornerRadiusTopEnd="12dp"
+                app:boxCornerRadiusBottomStart="12dp"
+                app:boxCornerRadiusBottomEnd="12dp"
                 app:boxStrokeColor="@color/text_input_stroke_color"
-                app:hintTextColor="?attr/colorPrimary"
-                app:endIconMode="dropdown_menu"
-                android:hint="System Message">
+                app:boxStrokeWidth="1dp"
+                app:boxStrokeWidthFocused="2dp"
+                app:hintTextColor="?attr/colorPrimary">
 
                 <com.google.android.material.textfield.MaterialAutoCompleteTextView
                     android:id="@+id/autoCompleteSystemMessage"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:inputType="none"
                     android:textColor="?android:attr/textColorPrimary"
                     android:textColorHint="?android:attr/textColorSecondary"
-                    android:textSize="16sp"
-                    android:focusable="true"
-                    android:clickable="true"
-                    android:inputType="none" />
-
+                    android:textSize="16sp" />
             </com.google.android.material.textfield.TextInputLayout>
+
 
             <com.google.android.material.materialswitch.MaterialSwitch
                 android:id="@+id/switchStreaming"
@@ -171,18 +181,15 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginEnd="12dp"
-                    android:text="Cancel"
-                    app:backgroundTint="?attr/colorOutline"
-                    app:strokeColor="?attr/colorOutline"
-                    android:textColor="?attr/colorOnSurface" />
+                    android:text="Cancel" />
+
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/buttonSave"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="Save"
-                    app:backgroundTint="?attr/colorPrimary"
-                    android:textColor="?attr/colorOnPrimary" />
+                    android:text="Save" />
+
 
             </LinearLayout>
 

@@ -6,6 +6,9 @@
     <stroke
         android:width="2dp"
         android:color="@color/chestnut" />
+    <padding
+        android:left="6dp" android:top="6dp"
+        android:right="6dp" android:bottom="6dp" />
     <!-- Define the corner radius for rounding -->
     <corners android:radius="16dp" /> <!-- Adjust the radius (e.g., 8dp, 12dp, 20dp) for more/less rounding -->
 </shape>

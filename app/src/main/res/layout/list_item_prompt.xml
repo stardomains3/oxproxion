@@ -11,7 +11,7 @@
         android:id="@+id/card_area"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        app:cardBackgroundColor="?attr/colorSurfaceVariant"
+        app:cardBackgroundColor="?attr/colorSurfaceContainer"
         app:cardCornerRadius="8dp"
         app:cardElevation="4dp">
 
@@ -45,7 +45,7 @@
                     android:layout_height="36dp"
                     android:layout_toStartOf="@+id/expand_icon"
                     android:layout_centerVertical="true"
-                    android:layout_marginEnd="8dp"
+                    android:layout_marginEnd="18dp"
                     android:background="@drawable/br_circle"
                     android:contentDescription="Edit"
                     android:padding="8dp"
@@ -58,7 +58,7 @@
                     android:layout_width="36dp"
                     android:layout_height="36dp"
                     android:layout_centerVertical="true"
-                    android:layout_marginEnd="8dp"
+                    android:layout_marginEnd="18dp"
                     android:layout_toStartOf="@+id/copy_button"
                     android:background="@drawable/br_circle"
                     android:contentDescription="Expand/collapse"

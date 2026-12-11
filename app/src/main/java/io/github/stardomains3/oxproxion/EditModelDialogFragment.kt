@@ -136,11 +136,8 @@ class EditModelDialogFragment : DialogFragment() {
     override fun onStart() {
         super.onStart()
         dialog?.window?.let { window ->
-            val metrics = resources.displayMetrics
-           // val maxHeight = (metrics.heightPixels * 0.85).toInt()
-            val maxWidth = (metrics.widthPixels * 0.90).toInt()
-
-            // width capped, height wraps content
+            window.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg)
+            val maxWidth = (resources.displayMetrics.widthPixels * 0.90).toInt()
             window.setLayout(maxWidth, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
     }

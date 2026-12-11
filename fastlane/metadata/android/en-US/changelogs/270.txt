@@ -1,0 +1,2 @@
+- Fix regression of oMLX model list not showing loaded models/eject button.
+- Styling and usability improvements.

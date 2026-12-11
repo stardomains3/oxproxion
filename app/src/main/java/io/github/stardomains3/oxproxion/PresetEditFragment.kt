@@ -16,6 +16,11 @@ import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.textfield.MaterialAutoCompleteTextView
 import com.google.android.material.textfield.TextInputEditText
 import androidx.core.view.isVisible
+import android.content.Context
+import android.view.inputmethod.InputMethodManager
+
+
+
 
 class PresetEditFragment : Fragment() {
 
@@ -164,6 +169,7 @@ class PresetEditFragment : Fragment() {
         val allModels = getAllModels()
         val adapter = ArrayAdapter(requireContext(), android.R.layout.simple_dropdown_item_1line, allModels.map { it.displayName })
         modelAutoComplete.setAdapter(adapter)
+        modelAutoComplete.setOnClickListener { hideKeyboard() }
 
         // Use TextWatcher for immediate updates (like working EditPresetFragment)
         modelAutoComplete.addTextChangedListener(object : android.text.TextWatcher {
@@ -187,6 +193,7 @@ class PresetEditFragment : Fragment() {
         val allMessages = getAllSystemMessages()
         val adapter = ArrayAdapter(requireContext(), android.R.layout.simple_dropdown_item_1line, allMessages.map { it.title })
         systemMessageAutoComplete.setAdapter(adapter)
+        systemMessageAutoComplete.setOnClickListener { hideKeyboard() }
     }
 
     private fun populateEditData(preset: Preset) {
@@ -316,6 +323,12 @@ class PresetEditFragment : Fragment() {
     private fun formatMemoryLabel(count: Int): String =
         if (count == Int.MAX_VALUE) "Chat Memory: All messages"
         else "Chat Memory: $count messages"
+
+    private fun hideKeyboard() {
+        val imm = requireContext()
+            .getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+        imm.hideSoftInputFromWindow(requireView().windowToken, 0)
+    }
 
     companion object {
         private const val ARG_PRESET_ID = "preset_id"

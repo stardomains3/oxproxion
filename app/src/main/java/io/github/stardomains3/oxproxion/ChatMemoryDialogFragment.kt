@@ -45,6 +45,9 @@ class ChatMemoryDialogFragment : DialogFragment() {
             }
             .setNegativeButton("Cancel", null)
             .create()
+            .apply {
+                window?.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg)
+            }
 
         return dialog
     }

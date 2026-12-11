@@ -43,6 +43,9 @@ class PresetChatMemoryDialogFragment : DialogFragment() {
             }
             .setNegativeButton("Cancel", null)
             .create()
+            .apply {
+                window?.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg)
+            }
 
         dialog.setOnShowListener {
             val listView = dialog.listView

@@ -16,6 +16,7 @@ import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.activityViewModels
 import com.google.android.material.appbar.MaterialToolbar
@@ -52,6 +53,7 @@ class LanSettingsFragment : Fragment(R.layout.fragment_settings_lan) {
         val prefs = SharedPreferencesHelper(requireContext())
         val scrollView = view.findViewById<ScrollView>(R.id.lanScroll)
         val urlLayout = view.findViewById<TextInputLayout>(R.id.lanUrlInputLayout)
+        val apiKeyLayout = view.findViewById<TextInputLayout>(R.id.lanApiKeyInputLayout)
         val editTextUrl = view.findViewById<TextInputEditText>(R.id.edit_text_lan_url)
         val editTextApiKey = view.findViewById<TextInputEditText>(R.id.edit_text_lan_api_key)
         val radioGroup = view.findViewById<RadioGroup>(R.id.providerRadioGroup)
@@ -104,14 +106,44 @@ class LanSettingsFragment : Fragment(R.layout.fragment_settings_lan) {
             adminKeyHint.visibility = if (show) View.VISIBLE else View.GONE
             adminKeyLayout.visibility = if (show) View.VISIBLE else View.GONE
         }
+        fun scrollToView(target: View) {
+            // post {} so any just-revealed views are measured/laid out first
+            target.post {
+                target.requestRectangleOnScreen(
+                    Rect(0, 0, target.width, target.height),
+                    true
+                )
+            }
+        }
+
+        fun scrollToAdminKey() = scrollToView(adminKeyLayout)
+        fun scrollToApiKey() = scrollToView(apiKeyLayout)
         updateAdminKeyVisibility(radioGroup.checkedRadioButtonId)
 
         radioGroup.setOnCheckedChangeListener { _, checkedId ->
+            val wasShown = adminKeyLayout.isVisible
             updateAdminKeyVisibility(checkedId)
+
+            if (checkedId == R.id.radio_olmx) {
+                if (!wasShown) scrollToAdminKey()
+            } else {
+                scrollToApiKey()
+            }
         }
 
         wgAutoSwitch.setOnCheckedChangeListener { _, isChecked ->
             wgConfigContainer.visibility = if (isChecked) View.VISIBLE else View.GONE
+
+            if (isChecked) {
+                scrollView.post {
+                    val content = scrollView.getChildAt(0)
+                    val maxScroll = content.height - scrollView.height
+                    if (maxScroll > 0) {
+                        scrollView.smoothScrollBy(0, maxScroll - scrollView.scrollY)
+                    }
+                }
+            }
+
             if (isChecked &&
                 ContextCompat.checkSelfPermission(
                     requireContext(),

@@ -241,6 +241,7 @@
 
                 <com.google.android.material.textfield.TextInputLayout
                     style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+                    android:id="@+id/lanApiKeyInputLayout"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
@@ -321,8 +322,15 @@
                     android:layout_width="match_parent"
                     android:layout_height="1dp"
                     android:layout_marginTop="16dp"
-                    android:layout_marginBottom="16dp"
+                    android:layout_marginBottom="10dp"
                     android:background="#1A000000" />
+                <com.google.android.material.divider.MaterialDivider
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:layout_marginTop="2dp"
+                    android:layout_marginBottom="16dp"
+                    app:dividerColor="?attr/colorOutlineVariant"
+                    app:dividerThickness="1dp" />
                 <!-- WireGuard auto-activation section -->
                 <LinearLayout
                     android:id="@+id/wgSection"
@@ -330,7 +338,7 @@
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
                     android:padding="12dp"
-                    android:layout_marginTop="10dp"
+
                     android:background="?attr/colorSurface">
 
                     <LinearLayout
@@ -343,6 +351,7 @@
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
+                            android:layout_marginEnd="12dp"
                             android:text="Auto-activate WireGuard for LAN models"
                             android:textColor="?android:attr/textColorPrimary"
                             android:textSize="16sp"
@@ -352,7 +361,8 @@
                             android:id="@+id/wgInfoIcon"
                             android:layout_width="24dp"
                             android:layout_height="24dp"
-                            android:layout_marginEnd="8dp"
+                            android:layout_marginStart="12dp"
+                            android:layout_marginEnd="16dp"
                             android:src="@drawable/ic_info"
                             android:contentDescription="WireGuard information"
                             app:tint="?android:attr/textColorSecondary"
@@ -362,6 +372,7 @@
                             android:id="@+id/wgAutoSwitch"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
+                            android:layout_marginStart="16dp"
                             android:checked="false" />
                     </LinearLayout>
 

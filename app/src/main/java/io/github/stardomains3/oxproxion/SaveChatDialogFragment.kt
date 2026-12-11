@@ -1,5 +1,6 @@
 package io.github.stardomains3.oxproxion
 
+import android.graphics.Color
 import android.os.Bundle
 import android.view.Gravity
 import android.view.LayoutInflater
@@ -9,6 +10,7 @@ import android.view.WindowManager
 import android.widget.CheckBox
 import android.widget.TextView
 import android.widget.ImageButton
+import androidx.core.graphics.drawable.toDrawable
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.setFragmentResult
@@ -22,7 +24,7 @@ class SaveChatDialogFragment : DialogFragment() {
     private lateinit var chatViewModel: ChatViewModel
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setStyle(STYLE_NORMAL, R.style.RoundedCornersDialog)
+       // setStyle(STYLE_NORMAL, R.style.RoundedCornersDialog)
         chatViewModel = ViewModelProvider(requireActivity())[ChatViewModel::class.java]
     }
 
@@ -35,6 +37,8 @@ class SaveChatDialogFragment : DialogFragment() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        dialog?.window?.setBackgroundDrawable(Color.TRANSPARENT.toDrawable())
+        dialog?.window?.setDimAmount(0.8f)
         dialog?.window?.apply {
             setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             setGravity(Gravity.TOP or Gravity.CENTER_HORIZONTAL)

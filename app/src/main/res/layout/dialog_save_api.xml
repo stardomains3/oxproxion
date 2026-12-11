@@ -21,10 +21,20 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:hint="Enter Key"
-        app:boxStrokeColor="?android:attr/textColorPrimary"
+        android:layout_marginTop="16dp"
+        android:layout_marginBottom="16dp"
+        app:boxCornerRadiusBottomEnd="12dp"
+        app:boxCornerRadiusBottomStart="12dp"
+        app:boxCornerRadiusTopEnd="12dp"
+        app:boxCornerRadiusTopStart="12dp"
+        app:boxStrokeColor="@color/text_input_stroke_color"
         app:hintTextColor="?android:attr/textColorPrimary"
+        android:textColor="?android:attr/textColorPrimary"
+        app:boxStrokeWidth="1dp"
+        app:boxStrokeWidthFocused="2dp"
+        style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
         android:id="@+id/edit_text_lay"
-        app:boxBackgroundMode="outline">
+        >
 
         <com.google.android.material.textfield.TextInputEditText
             android:id="@+id/edit_text_title"

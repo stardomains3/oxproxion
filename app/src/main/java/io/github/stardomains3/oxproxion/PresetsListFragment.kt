@@ -57,6 +57,7 @@ class PresetsListFragment : Fragment() {
             },
             onItemDelete = { preset ->
                 val dialog = MaterialAlertDialogBuilder(requireContext())
+                    .setTitle("Delete Preset")
                     .setMessage("Delete \"${preset.title}\"?")
                     .setPositiveButton("Delete") { _, _ ->
                         repository.deleteById(preset.id)

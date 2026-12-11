@@ -3,6 +3,7 @@ package io.github.stardomains3.oxproxion
 import android.content.ActivityNotFoundException
 import android.os.Bundle
 import android.view.View
+import android.view.ViewGroup
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.browser.customtabs.CustomTabsIntent
@@ -163,9 +164,11 @@ class NetworkSettingsFragment : Fragment(R.layout.fragment_settings_network) {
                 }
                 .setNegativeButton("Cancel", null)
                 .create()
+                .apply {
+                    window?.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg_red)
+                }
 
             dialog.show()
-            dialog.window?.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg_red)
         }
 
         braveSetButton.setOnClickListener {
@@ -190,9 +193,11 @@ class NetworkSettingsFragment : Fragment(R.layout.fragment_settings_network) {
                 }
                 .setNegativeButton("Cancel", null)
                 .create()
+                .apply {
+                    window?.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg_red)
+                }
 
             dialog.show()
-            dialog.window?.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg_red)
         }
 
         // ---- OAuth Authorize ----
@@ -252,9 +257,11 @@ class NetworkSettingsFragment : Fragment(R.layout.fragment_settings_network) {
                 )
                 .setPositiveButton("Got it", null)
                 .create()
+                .apply {
+                    window?.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg)
+                }
 
             dialog.show()
-            dialog.window?.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg)
         }
 
         childFragmentManager.setFragmentResultListener(
@@ -316,9 +323,12 @@ class NetworkSettingsFragment : Fragment(R.layout.fragment_settings_network) {
             .setPositiveButton("Discard") { _, _ -> leaveAction() }
             .setNegativeButton("Keep Editing", null)
             .create()
+            .apply {
+                window?.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg_warn)
+            }
+
 
         dialog.show()
-        dialog.window?.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg_warn)
     }
 }
 

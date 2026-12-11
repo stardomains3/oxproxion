@@ -838,18 +838,18 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
                 val namesContainer = dialogView.findViewById<LinearLayout>(R.id.toolNamesContainer)
                 val paramsText = dialogView.findViewById<TextView>(R.id.toolParamsText)
                 val approveButton =
-                    dialogView.findViewById<com.google.android.material.button.MaterialButton>(R.id.approveButton)
+                    dialogView.findViewById<MaterialButton>(R.id.approveButton)
                 val denyButton =
-                    dialogView.findViewById<com.google.android.material.button.MaterialButton>(R.id.denyButton)
+                    dialogView.findViewById<MaterialButton>(R.id.denyButton)
 
                 // Resolve the theme's primary text color for the programmatically-added views
-                val typedValue = android.util.TypedValue()
+                val typedValue = TypedValue()
                 requireContext().theme.resolveAttribute(
                     android.R.attr.textColorPrimary,
                     typedValue,
                     true
                 )
-                val primaryColor = androidx.core.content.ContextCompat.getColor(
+                val primaryColor = ContextCompat.getColor(
                     requireContext(),
                     typedValue.resourceId
                 )
@@ -1926,32 +1926,35 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
             { text, position -> synthesizeToWavFile(text, position) },
             ttsAvailable,
             onEditMessage = { position, text ->
-                // Existing edit confirmation dialog (unchanged from previous)
                 val dialog = MaterialAlertDialogBuilder(requireContext())
                     .setTitle("Edit this message?")
                     .setMessage("This will load the message into the prompt box for editing and remove it along with all following messages (AI responses and later prompts) from the chat history. This action cannot be undone.\n\nProceed?")
-                    .setNegativeButton("Cancel") { dialog, _ ->
-                        dialog.dismiss()
-                    }
+                    .setNegativeButton(
+                        "Cancel",
+                        null
+                    )          // null = auto-dismiss, no need for dialog.dismiss()
                     .setPositiveButton("Edit") { _, _ ->
-                        if (isReadingMode) {
-                            toggleReadingMode()
-                        }
+                        if (isReadingMode) toggleReadingMode()
+
+                        // clear any pending attachment
                         selectedImageBytes = null
                         selectedImageMime = null
                         attachmentPreviewContainer.visibility = View.GONE
                         viewModel.setPendingUserImageUri(null)
+
                         viewModel.truncateHistory(position)
                         chatEditText.setText(text)
                         chatEditText.setSelection(text.length)
                         hideMenu()
-                        //    chatEditText.requestFocus()
                         chatEditText.showKeyboard()
                     }
                     .setCancelable(true)
                     .create()
+                    .apply {
+                        window?.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg)
+                    }
+
                 dialog.show()
-                dialog.window?.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg)
             },
             // <-- NEW: Add this entire callback
             onRedoMessage = { position, originalContent ->
@@ -1959,9 +1962,7 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
                 val dialog = MaterialAlertDialogBuilder(requireContext())
                     .setTitle("Resend this message?")
                     .setMessage("This will remove all following messages from the chat, then resend the prompt automatically to generate a new response. This action cannot be undone.\n\nProceed?")
-                    .setNegativeButton("Cancel") { dialog, _ ->
-                        dialog.dismiss()  // Do nothing
-                    }
+                    .setNegativeButton("Cancel", null)
                     .setPositiveButton("Resend") { _, _ ->
                         // NEW: Truncate only AFTER position (keep original user message)
                         viewModel.truncateHistory(position + 1)
@@ -1996,16 +1997,16 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
                     }
                     .setCancelable(true)
                     .create()
+                    .apply {
+                        window?.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg)
+                    }
                 dialog.show()
-                dialog.window?.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg)
             },
             onDeleteMessage = { position ->
                 val dialog = MaterialAlertDialogBuilder(requireContext())
                     .setTitle("Delete this message?")
                     .setMessage("This will remove the message and all following responses from the chat. This action cannot be undone.\n\nProceed?")
-                    .setNegativeButton("Cancel") { dialog, _ ->
-                        dialog.dismiss()
-                    }
+                    .setNegativeButton("Cancel", null)
                     .setPositiveButton("Delete") { _, _ ->
                         viewModel.deleteMessageAt(position)
                         hideMenu()
@@ -2017,9 +2018,11 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
                     }
                     .setCancelable(true)
                     .create()
-
+                    .apply {
+                        window?.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg_red)
+                    }
                 dialog.show()
-                dialog.window?.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg_red)
+
             },
             onEditAssistantMessage = { position, currentRawText ->
                 val editFragment = EditMessageFragment.newInstance(position, currentRawText)
@@ -2745,6 +2748,7 @@ $cleanContent
                 val clipboard =
                     requireContext().getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 val clip = ClipData.newPlainText("Chat History (Markdown)", chatText)
+                @Suppress("UsePropertyAccessSyntax")
                 clipboard.setPrimaryClip(clip)
                 Toast.makeText(requireContext(), "Chat copied as Markdown!", Toast.LENGTH_SHORT)
                     .show()
@@ -2762,6 +2766,7 @@ $cleanContent
                 val clipboard =
                     requireContext().getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 val clip = ClipData.newPlainText("Chat History", chatText)
+                @Suppress("UsePropertyAccessSyntax")
                 clipboard.setPrimaryClip(clip)
                 Toast.makeText(requireContext(), "Chat Copied!", Toast.LENGTH_SHORT).show()
             } else {
@@ -3149,6 +3154,7 @@ $cleanContent
                 val clipboard =
                     chatEditText.context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 val clip = ClipData.newPlainText("Chat Message", textToCopy)
+                @Suppress("UsePropertyAccessSyntax")
                 clipboard.setPrimaryClip(clip)
                 true // Return true to indicate we have consumed the long press event
             } else {
@@ -3222,15 +3228,15 @@ $cleanContent
                 // Validate audio format
                 val supportedFormats =
                     setOf("wav", "mp3", "flac", "m4a", "ogg", "webm", "aac", "opus")
-                val formatFromMime = when {
-                    mimeType == "audio/wav" || mimeType == "audio/x-wav" -> "wav"
-                    mimeType == "audio/mpeg" || mimeType == "audio/mp3" -> "mp3"
-                    mimeType == "audio/flac" -> "flac"
-                    mimeType == "audio/mp4" || mimeType == "audio/x-m4a" -> "m4a"
-                    mimeType == "audio/ogg" -> "ogg"
-                    mimeType == "audio/webm" -> "webm"
-                    mimeType == "audio/aac" -> "aac"
-                    mimeType == "audio/opus" || mimeType == "application/ogg" -> "opus"
+                val formatFromMime = when (mimeType) {
+                    "audio/wav", "audio/x-wav" -> "wav"
+                    "audio/mpeg", "audio/mp3" -> "mp3"
+                    "audio/flac" -> "flac"
+                    "audio/mp4", "audio/x-m4a" -> "m4a"
+                    "audio/ogg" -> "ogg"
+                    "audio/webm" -> "webm"
+                    "audio/aac" -> "aac"
+                    "audio/opus", "application/ogg" -> "opus"
                     else -> extension
                 }
 
@@ -3442,9 +3448,10 @@ $cleanContent
 
         // Apply dim amount like your other dialog
         dialog.window?.setDimAmount(0.8f)
-
+        dialog.window?.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg)
         // Optional: Make the Save button disabled until text is entered
         val saveButton = dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE)
+        fileNameInput.showKeyboard()
         fileNameInput.addTextChangedListener(object : android.text.TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
@@ -3791,7 +3798,7 @@ $cleanContent
         updateFloatingImmersiveVisibility()
 
         // Restore saved drag position (if any)
-        val (savedX, savedY) = sharedPreferencesHelper.getFloatingTranscribePos()
+        val [savedX, savedY] = sharedPreferencesHelper.getFloatingTranscribePos()
         if (savedX >= 0 && savedY >= 0) {
             floatingTranscribeButton.post {
                 val lp = floatingTranscribeButton.layoutParams as FrameLayout.LayoutParams
@@ -4160,10 +4167,12 @@ $cleanContent
         )
         uri?.let { imageUri ->
             currentCameraUri = imageUri  // NEW: Store for reliable retrieval
-            val cameraIntent = Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
-                putExtra(MediaStore.EXTRA_OUTPUT, imageUri)
-                addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)  // Allow camera to write
-            }
+            val cameraIntent =
+                Intent(MediaStore.ACTION_IMAGE_CAPTURE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    .apply {
+                        putExtra(MediaStore.EXTRA_OUTPUT, imageUri)
+                        addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)  // Allow camera to write
+                    }
             if (cameraIntent.resolveActivity(requireContext().packageManager) != null) {
                 cameraLauncher.launch(cameraIntent)
             } else {
@@ -4313,7 +4322,7 @@ $cleanContent
 
     private suspend fun processPdfBitmap(bitmap: Bitmap, description: String) {
         // ✅ Bracket @WorkerThread calls (compress + copy) in one IO block
-        val (bytes, previewBmp) = withContext(Dispatchers.IO) {
+        val [bytes, previewBmp] = withContext(Dispatchers.IO) {
             val byteArrayOutputStream = ByteArrayOutputStream()
             bitmap.compress(Bitmap.CompressFormat.PNG, 100, byteArrayOutputStream)
             byteArrayOutputStream.toByteArray() to bitmap.copy(Bitmap.Config.ARGB_8888, false)
@@ -4630,7 +4639,7 @@ $cleanContent
         }
 
         // 8️⃣ Loop through the FILTERED list
-        for ((index, item) in mutableItems.withIndex()) {
+        for ([index, item] in mutableItems.withIndex()) {
             val row = LayoutInflater.from(requireContext()).inflate(
                 R.layout.item_tool_toggle,
                 container,
@@ -5144,6 +5153,7 @@ $cleanContent
             if (text.isNotBlank()) {
                 val clipboard =
                     requireContext().getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                @Suppress("UsePropertyAccessSyntax")
                 clipboard.setPrimaryClip(ClipData.newPlainText("Copied", text))
                 Toast.makeText(requireContext(), "Copied", Toast.LENGTH_SHORT).show()
             }
@@ -5441,6 +5451,7 @@ $cleanContent
             val clipboard =
                 requireContext().getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             val clip = ClipData.newPlainText("Transcribed Text", text)
+            @Suppress("UsePropertyAccessSyntax")
             clipboard.setPrimaryClip(clip)
 
             // User acted → cancel timer + hide now
@@ -5453,6 +5464,7 @@ $cleanContent
             val clipboard =
                 requireContext().getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             val clip = ClipData.newPlainText("Transcribed Text", text)
+            @Suppress("UsePropertyAccessSyntax")
             clipboard.setPrimaryClip(clip)
 
             chatEditText.text.clear()
@@ -5798,7 +5810,7 @@ $cleanContent
             }
 
             override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
-                val (displayName, fontResId, styleResId) = fontOptions[position]
+                val [displayName, fontResId, styleResId] = fontOptions[position]
                 val textView = holder.itemView as TextView
                 textView.text = displayName
                 // Apply the font for preview (use system default if fontResId is null)
@@ -5858,7 +5870,7 @@ $cleanContent
             this.adapter = adapter
         }
         dialog.window?.setDimAmount(0.8f)
-
+        dialog.window?.setBackgroundDrawableResource(R.drawable.roundedbg_font)
         dialog.setView(recyclerView)
         dialog.show()
 

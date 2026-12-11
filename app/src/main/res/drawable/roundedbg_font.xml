@@ -1,0 +1,12 @@
+<!-- res/drawable/rounded_dialog_bg.xml -->
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+    android:insetLeft="24dp"
+    android:insetTop="24dp"
+    android:insetRight="24dp"
+    android:insetBottom="24dp">
+    <shape android:shape="rectangle">
+        <solid android:color="?attr/colorSurfaceVariant" />
+        <stroke android:width="2dp" android:color="@color/chestnut" />
+        <corners android:radius="16dp" />
+    </shape>
+</inset>
