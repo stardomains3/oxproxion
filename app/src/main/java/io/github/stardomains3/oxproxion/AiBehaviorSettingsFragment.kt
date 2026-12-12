@@ -13,7 +13,6 @@ import com.google.android.material.textfield.TextInputEditText
 
 class AiBehaviorSettingsFragment : Fragment(R.layout.fragment_settings_ai_behavior) {
     private val viewModel: ChatViewModel by activityViewModels()
-
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
 
@@ -23,8 +22,9 @@ class AiBehaviorSettingsFragment : Fragment(R.layout.fragment_settings_ai_behavi
         val prefs = SharedPreferencesHelper(requireContext())
         val utilityModelInput = view.findViewById<TextInputEditText>(R.id.utilityModelInput)
         val utilityModelInfoButton = view.findViewById<ImageButton>(R.id.utilityModelInfoButton)
-        val toolApprovalSwitch = view.findViewById<MaterialSwitch>(R.id.toolApprovalSwitch)
         val inferenceParamsButton = view.findViewById<MaterialButton>(R.id.inferenceParamsButton)
+        val systemMessageButton = view.findViewById<MaterialButton>(R.id.systemMessageButton)
+        val presetsButton = view.findViewById<MaterialButton>(R.id.presetsButton)
         val chatMemoryButton = view.findViewById<MaterialButton>(R.id.chatMemoryButton)
         val promptsButton = view.findViewById<MaterialButton>(R.id.promptsButton)
         val toolsButton = view.findViewById<MaterialButton>(R.id.toolsButton)
@@ -32,6 +32,7 @@ class AiBehaviorSettingsFragment : Fragment(R.layout.fragment_settings_ai_behavi
         val autoDisableWebSearchSwitch = view.findViewById<MaterialSwitch>(R.id.autoDisableWebSearchSwitch)
         val advancedReasoningButton =
             view.findViewById<MaterialButton>(R.id.advancedReasoningButton)
+        val toolApprovalSwitch = view.findViewById<MaterialSwitch>(R.id.toolApprovalSwitch)
 
         // Show only when the active model supports reasoning.
         // Observe so it updates if the model changes while this screen is open.
@@ -46,7 +47,7 @@ class AiBehaviorSettingsFragment : Fragment(R.layout.fragment_settings_ai_behavi
                 .addToBackStack(null)
                 .commit()
         }
-        // Load current value (blank shows the hint = default gemma)
+// Load current value (blank shows the hint = default gemma)
         utilityModelInput.setText(prefs.getUtilityModel())
 
 // Save on focus loss (no save button needed)
@@ -55,11 +56,10 @@ class AiBehaviorSettingsFragment : Fragment(R.layout.fragment_settings_ai_behavi
                 prefs.saveUtilityModel(utilityModelInput.text?.toString() ?: "")
             }
         }
-// Also save when leaving the screen
+        // Also save when leaving the screen
         view.findViewById<View>(R.id.toolbar).setOnFocusChangeListener { _, _ ->
             prefs.saveUtilityModel(utilityModelInput.text?.toString() ?: "")
         }
-
         // ---- Load current state ----
         val memoryCount = prefs.getChatMemoryCount()
         chatMemoryButton.text = if (memoryCount == Int.MAX_VALUE) "All messages" else "$memoryCount messages"
@@ -115,6 +115,20 @@ class AiBehaviorSettingsFragment : Fragment(R.layout.fragment_settings_ai_behavi
                 .addToBackStack(null)
                 .commit()
         }
+        systemMessageButton.setOnClickListener {
+            parentFragmentManager.beginTransaction()
+                .hide(this)
+                .add(R.id.fragment_container, SystemMessageLibraryFragment())
+                .addToBackStack(null)
+                .commit()
+        }
+        presetsButton.setOnClickListener {
+            parentFragmentManager.beginTransaction()
+                .hide(this)
+                .add(R.id.fragment_container, PresetsListFragment())
+                .addToBackStack(null)
+                .commit()
+        }
 
         toolsButton.setOnClickListener {
             parentFragmentManager.beginTransaction()
@@ -126,6 +140,7 @@ class AiBehaviorSettingsFragment : Fragment(R.layout.fragment_settings_ai_behavi
         toolApprovalSwitch.setOnCheckedChangeListener { _, isChecked ->
             prefs.saveToolApprovalEnabled(isChecked)
         }
+
 
         openRouterTransformsSwitch.setOnCheckedChangeListener { _, isChecked ->
             prefs.saveOpenRouterTransformsEnabled(isChecked)

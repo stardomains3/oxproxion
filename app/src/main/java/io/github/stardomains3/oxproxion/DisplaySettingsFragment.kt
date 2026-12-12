@@ -207,7 +207,7 @@ class DisplaySettingsFragment : Fragment(R.layout.fragment_settings_display) {
                 .setMessage(
                     "Switching theme or AMOLED restarts the screen. " +
                             "Best done when:\n\n" +
-                            "• No message isincoming\n" +
+                            "• No message is incoming\n" +
                             "• TTS is not playing\n" +
                             "• No tool approval is pending"
                 )
