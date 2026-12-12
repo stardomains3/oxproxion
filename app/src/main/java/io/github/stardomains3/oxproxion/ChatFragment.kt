@@ -292,6 +292,7 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
     private var lastContentLength = 0
     private var hasScrolled = false
     private var iconAnimator: ValueAnimator? = null
+    private var imeSeenSinceExpand = false
     private var mediaRecorder: MediaRecorder? = null
     private var voiceRecordFile: File? = null
     private var isRecording = false
@@ -776,7 +777,7 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
             timeZone = TimeZone.getDefault()
         }
         setupRecyclerView()
-
+        applyAutoHideTopBar()
         // In onViewCreated(), after initializing chatEditText and before setupClickListeners()
         chatEditText.addTextChangedListener(object : android.text.TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
@@ -800,6 +801,7 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
         btnDoneFont = view.findViewById(R.id.btnDoneFont)
         genButton = view.findViewById(R.id.genButton)
         setupClickListeners()
+        installTopBarTapDismiss(topBarLayout)
         setupPlusButtonListener()
         setupTextFilePicker()
         updateSystemMessageButtonState()
@@ -935,9 +937,9 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
                     plusButton.isEnabled = true
                     plusButton.setIconResource(R.drawable.ic_imgup)  // original plus icon
                 } else {
+                    plusButton.setIconResource(R.drawable.ic_imgup)
                     plusButton.icon.alpha = 102
                     plusButton.isEnabled = false
-                    plusButton.setIconResource(R.drawable.ic_imgup)
                 }
                 genButton.visibility =
                     if (viewModel.isImageGenerationModel(model)) View.VISIBLE else View.GONE
@@ -1770,15 +1772,31 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
             }
             insets
         }
+        ViewCompat.setOnApplyWindowInsetsListener(chatRecyclerView) { v, insets ->
+            val statusBars = insets.getInsets(WindowInsetsCompat.Type.statusBars())
+            val basePadding = (8 * resources.displayMetrics.density).toInt()
+            val hidden = topBarLayout.isGone
+            val topPadding = if (hidden) statusBars.top + basePadding else basePadding
+            v.setPadding(v.paddingLeft, topPadding, v.paddingRight, v.paddingBottom)
+
+            // clipToPadding=false (XML default) lets items draw INTO the padding —
+            // the "immersive" look. When the top bar is hidden, clip at the status
+            // bar instead so messages stop there.
+            chatRecyclerView.clipToPadding = hidden
+            insets
+        }
         ViewCompat.setOnApplyWindowInsetsListener(chatInputContainer) { v, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
             val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
-            v.setPadding(
-                v.paddingLeft,
-                v.paddingTop,
-                v.paddingRight,
-                maxOf(ime.bottom, bars.bottom)   // whichever is on top right now
-            )
+            val baseTop = (2 * resources.displayMetrics.density).toInt()
+
+            // Only pad below the status bar when expanded to full height —
+            // otherwise the wrap_content container would grow permanently
+            val topPad =
+                if (topBarLayout.isGone && isInputExpanded) bars.top
+                else baseTop
+
+            v.setPadding(v.paddingLeft, topPad, v.paddingRight, maxOf(ime.bottom, bars.bottom))
             insets
         }
         // end onviewcreated
@@ -1820,6 +1838,7 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
 
     private fun setInputExpandedState(expanded: Boolean) {
         isInputExpanded = expanded
+        if (expanded) imeSeenSinceExpand = false
         val containerParams = chatInputContainer.layoutParams
         val editParams = chatEditText.layoutParams as LinearLayout.LayoutParams
         val rowParams = chatInputRow.layoutParams as LinearLayout.LayoutParams   // ← NEW
@@ -1890,6 +1909,8 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
         chatInputContainer.layoutParams = containerParams
         chatEditText.layoutParams = editParams
         chatInputRow.layoutParams = rowParams                                    // ← NEW
+        ViewCompat.requestApplyInsets(chatInputContainer)
+
     }
 
     // Helper to keep the code clean
@@ -1913,7 +1934,12 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
         ViewCompat.setOnApplyWindowInsetsListener(rootView) { _, insets ->
             val isKeyboardVisible = insets.isVisible(WindowInsetsCompat.Type.ime())
 
-            if (!isKeyboardVisible && isInputExpanded) {   // ← flag, not hasFocus()
+            if (isKeyboardVisible) imeSeenSinceExpand = true
+
+            // Only collapse if the keyboard has actually appeared at least once
+            // since we expanded — ignores spurious inset dispatches that happen
+            // while the IME is still animating in (e.g. from requestApplyInsets)
+            if (!isKeyboardVisible && isInputExpanded && imeSeenSinceExpand) {
                 setInputExpandedState(false)
                 chatEditText.clearFocus()
             }
@@ -3591,12 +3617,13 @@ $cleanContent
 
     private fun showMenu() {
         liftHeaderAboveDim()                    // menu popup above the dim layer
-        overlayView?.visibility = View.VISIBLE
         headerContainer.visibility = View.VISIBLE
+        applyAutoHideTopBar()   // now sees headerContainer.isVisible == true → top bar VISIBLE
+        chatRecyclerView.post { showOverlay() }   // post so topBarLayout.bottom is fresh
         updateChatMemoryButtonText()
         chatMemoryMenuButton.isVisible = true
         updateMenuRowVisibilities()
-        if (centerWatermarkIcon.isVisible) {                              // ← NEW
+        if (centerWatermarkIcon.isVisible) {
             centerWatermarkIcon.animate().alpha(0f).setDuration(300).start()
         }
     }
@@ -3605,6 +3632,7 @@ $cleanContent
         overlayView?.visibility = View.GONE
         headerContainer.visibility = View.GONE
         returnHeaderToChatFrame()
+        applyAutoHideTopBar()
         val hasMessages = !(viewModel.chatMessages.value.isNullOrEmpty())
         if (!hasMessages && sharedPreferencesHelper.isWatermarkIconVisible()) {  // ← NEW
             centerWatermarkIcon.visibility = View.VISIBLE
@@ -4099,14 +4127,13 @@ $cleanContent
 
     override fun onHiddenChanged(hidden: Boolean) {
         super.onHiddenChanged(hidden)
-        if (!hidden) {  // Fragment is now visible
+        if (!hidden) {
             updateSystemMessageButtonState()
             updatePttButtonVisibility()
             chatAdapter.refreshBubbleColors()
-            // chatEditText.requestFocus()
             updateFloatingImmersiveVisibility()
-            //  chatRecyclerView.post { applyReadingFocusDim() }
             viewModel.checkAdvancedReasoningStatus()
+            applyAutoHideTopBar()   // ← NEW: re-evaluate on return from Settings
         }
     }
 
@@ -5921,7 +5948,7 @@ $cleanContent
                      }*/
                     chatEditText.setText(transcribedText)
                     chatEditText.setSelection(transcribedText.length)
-                    if (fromPtt) {
+                    if (fromPtt || sharedPreferencesHelper.getConversationModeEnabled()){
                         hideTempCopyButton()
                         sendChatButton.performClick()   // ← PTT: transcribe then auto-send
                     } else {
@@ -6285,5 +6312,49 @@ $cleanContent
         val treeUri = uriString.toUri()
         val persistedUriPermissions = requireContext().contentResolver.persistedUriPermissions
         return persistedUriPermissions.any { it.uri == treeUri && it.isReadPermission }
+    }
+    private fun applyAutoHideTopBar() {
+        val isAutoHideEnabled = sharedPreferencesHelper.getAutoHideTopBarEnabled()
+
+        if (!isAutoHideEnabled) {
+            topBarLayout.visibility = View.VISIBLE
+            headerContainer.setBackgroundResource(R.drawable.rounded_dialog_bg)
+        } else {
+            topBarLayout.visibility = if (headerContainer.isVisible) View.VISIBLE else View.GONE
+            headerContainer.setBackgroundResource(R.drawable.rounded_no_topbar)
+        }
+
+        // Insets listeners on chatRecyclerView + chatInputContainer depend on
+        // topBarLayout.visibility — force them to re-evaluate
+        ViewCompat.requestApplyInsets(chatRecyclerView)
+        ViewCompat.requestApplyInsets(chatInputContainer)
+    }
+
+    private fun showOverlay() {
+        val overlay = overlayView ?: return
+        val lp = overlay.layoutParams as? FrameLayout.LayoutParams ?: return
+
+        if (sharedPreferencesHelper.getAutoHideTopBarEnabled() && topBarLayout.isVisible) {
+            // Cover everything EXCEPT the top bar so its buttons stay clickable
+            lp.topMargin = topBarLayout.bottom
+        } else {
+            lp.topMargin = 0
+        }
+        overlay.layoutParams = lp
+        overlay.visibility = View.VISIBLE
+    }
+    private fun installTopBarTapDismiss(parent: ViewGroup) {
+        for (i in 0 until parent.childCount) {
+            val child = parent.getChildAt(i)
+            child.setOnTouchListener { v, event ->
+                if (event.actionMasked == MotionEvent.ACTION_UP && headerContainer.isVisible) {
+                    // Post so the button's own click fires FIRST, then the menu closes.
+                    // (Hiding the top bar mid-touch could cancel the pending click.)
+                    v.post { if (headerContainer.isVisible) hideMenu() }
+                }
+                false   // ← never consume: button clicks, long-presses etc. all still work
+            }
+            if (child is ViewGroup) installTopBarTapDismiss(child)   // covers extendedTopBarContainer's buttons
+        }
     }
 }

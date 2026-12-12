@@ -232,6 +232,12 @@ class SharedPreferencesHelper(context: Context) {
     fun savePushToTalkEnabled(enabled: Boolean) {
         mainPrefs.edit { putBoolean("push_to_talk_enabled", enabled) }
     }
+    fun getAutoHideTopBarEnabled(): Boolean =
+        mainPrefs.getBoolean("auto_hide_top_bar", false)
+
+    fun saveAutoHideTopBarEnabled(enabled: Boolean) {
+        mainPrefs.edit { putBoolean("auto_hide_top_bar", enabled) }
+    }
 
     fun getWebFetchMaxUses(): Int =
         mainPrefs.getInt(KEY_WEB_FETCH_MAX_USES, 0)  // 0 = unset (no limit)

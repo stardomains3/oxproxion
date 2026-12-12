@@ -28,6 +28,7 @@ class DisplaySettingsFragment : Fragment(R.layout.fragment_settings_display) {
 
     private lateinit var aiTextColorButton: MaterialButton
     private lateinit var userTextColorButton: MaterialButton
+
     private val DEFAULT_AI_DAY = 0xFFFFFFFF.toInt()
     private val DEFAULT_AI_NIGHT = 0xFF2C2C2C.toInt()
     private val DEFAULT_USER_DAY = 0xFFEAEAEA.toInt()
@@ -72,6 +73,12 @@ class DisplaySettingsFragment : Fragment(R.layout.fragment_settings_display) {
                 "watermark_icon_visibility",
                 Bundle().apply { putBoolean("visible", isChecked) }
             )
+        }
+        // ---- Auto Hide Top Bar ----
+        val autoHideTopBarSwitch = view.findViewById<MaterialSwitch>(R.id.autoHideTopBarSwitch)
+        autoHideTopBarSwitch.isChecked = prefs.getAutoHideTopBarEnabled()
+        autoHideTopBarSwitch.setOnCheckedChangeListener { _, isChecked ->
+            prefs.saveAutoHideTopBarEnabled(isChecked)
         }
         // in onViewCreated:
         amoledContainer = view.findViewById(R.id.amoledContainer)
@@ -241,7 +248,8 @@ class DisplaySettingsFragment : Fragment(R.layout.fragment_settings_display) {
             R.id.autoBackSwitch,
             R.id.amoledSwitch,
             R.id.autoReaderModeSwitch,
-            R.id.watermarkIconSwitch
+            R.id.watermarkIconSwitch,
+            R.id.autoHideTopBarSwitch
             //   R.id.readingFocusDimSwitch
         )
         // updateColorSwatches()
