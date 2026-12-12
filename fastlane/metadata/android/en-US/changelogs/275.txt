@@ -1,0 +1,2 @@
+- Fixed: Volume key scroll amount for when user has top bar off.
+- Fixed: Top bar not hiding in reader mode when new top bar setting is on or off.

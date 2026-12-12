@@ -3681,19 +3681,20 @@ $cleanContent
     }
 
 
-    private fun scrollToPreviousScreen() {
+    private fun scrollToNextScreen() {
         chatRecyclerView.post {
-            val height = chatRecyclerView.height
-            chatRecyclerView.smoothScrollBy(0, -height)
+            val page = chatRecyclerView.height -
+                    chatRecyclerView.paddingTop - chatRecyclerView.paddingBottom
+            chatRecyclerView.smoothScrollBy(0, page)
             updateScrollButtonsVisibility()
-            //Toast.makeText(requireContext(), "Scrolled up one screen", Toast.LENGTH_SHORT).show()
         }
     }
 
-    private fun scrollToNextScreen() {
+    private fun scrollToPreviousScreen() {
         chatRecyclerView.post {
-            val height = chatRecyclerView.height
-            chatRecyclerView.smoothScrollBy(0, height)
+            val page = chatRecyclerView.height -
+                    chatRecyclerView.paddingTop - chatRecyclerView.paddingBottom
+            chatRecyclerView.smoothScrollBy(0, -page)
             updateScrollButtonsVisibility()
         }
     }
@@ -6316,7 +6317,13 @@ $cleanContent
     private fun applyAutoHideTopBar() {
         val isAutoHideEnabled = sharedPreferencesHelper.getAutoHideTopBarEnabled()
 
-        if (!isAutoHideEnabled) {
+        // Reader mode always hides the top bar, regardless of the pref —
+        // otherwise this function would un-hide it right after applyReadingMode()
+        // hid it (via hideMenu() → applyAutoHideTopBar())
+        if (isReadingMode) {
+            topBarLayout.visibility = View.GONE
+            headerContainer.setBackgroundResource(R.drawable.rounded_no_topbar)
+        } else if (!isAutoHideEnabled) {
             topBarLayout.visibility = View.VISIBLE
             headerContainer.setBackgroundResource(R.drawable.rounded_dialog_bg)
         } else {
