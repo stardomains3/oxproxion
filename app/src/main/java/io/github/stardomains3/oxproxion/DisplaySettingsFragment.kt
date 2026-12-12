@@ -62,6 +62,17 @@ class DisplaySettingsFragment : Fragment(R.layout.fragment_settings_display) {
 
         val fontButton = view.findViewById<MaterialButton>(R.id.fontButton)
         val fontSizeButton = view.findViewById<MaterialButton>(R.id.fontSizeButton)
+        // ---- Watermark Icon Visibility ----
+        val watermarkIconSwitch = view.findViewById<MaterialSwitch>(R.id.watermarkIconSwitch)
+        watermarkIconSwitch.isChecked = prefs.isWatermarkIconVisible()
+
+        watermarkIconSwitch.setOnCheckedChangeListener { _, isChecked ->
+            prefs.saveWatermarkIconVisible(isChecked)
+            parentFragmentManager.setFragmentResult(
+                "watermark_icon_visibility",
+                Bundle().apply { putBoolean("visible", isChecked) }
+            )
+        }
         // in onViewCreated:
         amoledContainer = view.findViewById(R.id.amoledContainer)
         amoledSwitch = view.findViewById<MaterialSwitch>(R.id.amoledSwitch).apply {
@@ -158,7 +169,7 @@ class DisplaySettingsFragment : Fragment(R.layout.fragment_settings_display) {
                 }
                 if (AppCompatDelegate.getDefaultNightMode() != appMode) {
                     AppCompatDelegate.setDefaultNightMode(appMode)
-                        // excise   requireActivity().recreate()
+                    //  requireActivity().recreate()
                 }
             }
         }
@@ -229,7 +240,8 @@ class DisplaySettingsFragment : Fragment(R.layout.fragment_settings_display) {
             R.id.keepScreenOnSwitch,
             R.id.autoBackSwitch,
             R.id.amoledSwitch,
-            R.id.autoReaderModeSwitch
+            R.id.autoReaderModeSwitch,
+            R.id.watermarkIconSwitch
             //   R.id.readingFocusDimSwitch
         )
         // updateColorSwatches()
@@ -239,6 +251,7 @@ class DisplaySettingsFragment : Fragment(R.layout.fragment_settings_display) {
         view?.findViewById<MaterialButton>(R.id.fontButton)?.text =
             prettyFontName(prefs.getSelectedFont())
     }
+
 
     // 🔥 Tell ChatFragment to show something, then unwind to it.
     // Result is delivered synchronously to ChatFragment's listener, so

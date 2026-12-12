@@ -30,15 +30,34 @@
             android:orientation="vertical">
 
             <!-- Explanation TextView -->
-            <TextView
+            <!-- Title + Info Icon -->
+            <LinearLayout
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_gravity="center"
-                android:text="Set Effort OR Max Reasoning Tokens, not both — a token value overrides Effort.\n\nDisplay in Response shows the model's reasoning in a collapsible bubble above the reply. When off, reasoning is still generated (and billed) but not shown.\n\nDefault = let the model use its own effort level"
-                android:textColor="?android:attr/textColorSecondary"
-                android:textSize="14sp"
-                android:layout_marginBottom="16dp"
-                android:textAlignment="center" />
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:layout_marginBottom="16dp">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Advanced Reasoning"
+                    android:textColor="?android:attr/textColorPrimary"
+                    android:textSize="18sp"
+                    android:textStyle="bold" />
+
+                <ImageView
+                    android:id="@+id/infoIcon"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:src="@drawable/ic_info"
+                    app:tint="?android:attr/textColorSecondary"
+                    android:contentDescription="About advanced reasoning"
+                    android:padding="4dp"
+                    android:background="?attr/selectableItemBackgroundBorderless" />
+            </LinearLayout>
 
             <!-- Effort Selector -->
             <TextView
@@ -107,15 +126,19 @@
             <com.google.android.material.textfield.TextInputLayout
 
                 android:layout_width="200dp"
-                app:boxBackgroundColor="?attr/colorSurfaceContainerHighest"
                 android:layout_height="wrap_content"
                 android:layout_gravity="center"
-                app:boxStrokeColor="?attr/colorPrimary"
-                app:hintTextColor="?attr/colorPrimary"
-                app:boxCornerRadiusBottomEnd="8dp"
-                app:boxCornerRadiusBottomStart="8dp"
-                app:boxCornerRadiusTopEnd="8dp"
-                app:boxCornerRadiusTopStart="8dp">
+                style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+                app:boxBackgroundColor="?attr/colorSurface"
+                app:boxCornerRadiusBottomEnd="12dp"
+                app:boxCornerRadiusBottomStart="12dp"
+                app:boxCornerRadiusTopEnd="12dp"
+                app:boxCornerRadiusTopStart="12dp"
+                app:boxStrokeColor="@color/text_input_stroke_color"
+                app:boxStrokeWidth="1dp"
+                app:boxStrokeWidthFocused="2dp"
+                app:boxBackgroundMode="outline"
+                app:hintTextColor="?android:attr/textColorSecondary">
 
                 <com.google.android.material.textfield.TextInputEditText
                     android:id="@+id/maxTokensEdit"

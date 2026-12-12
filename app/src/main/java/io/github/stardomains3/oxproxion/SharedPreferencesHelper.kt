@@ -52,6 +52,7 @@ class SharedPreferencesHelper(context: Context) {
         private const val KEY_WG_TUNNEL_NAME = "wg_tunnel_name"
         private const val PREF_ALLOW_INSECURE_LAN_TLS = "allow_insecure_lan_tls"
         private const val KEY_WATERMARK_STT_ENABLED = "watermark_stt_enabled"
+        private const val KEY_WATERMARK_ICON_VISIBLE = "watermark_icon_visible"   // ← add
         private const val KEY_READING_FOCUS_DIM_ENABLED = "reading_focus_dim_enabled"
         private const val KEY_PREFER_FULLSCREEN_CHAT = "prefer_fullscreen_chat"
         private const val KEY_FLOATING_TRANSCRIBE_X = "floating_transcribe_x"
@@ -1003,6 +1004,13 @@ class SharedPreferencesHelper(context: Context) {
     fun saveWatermarkSttEnabled(enabled: Boolean) {
         mainPrefs.edit { putBoolean(KEY_WATERMARK_STT_ENABLED, enabled) }
     }
+
+    // ← add these two:
+    fun isWatermarkIconVisible(): Boolean =
+        mainPrefs.getBoolean(KEY_WATERMARK_ICON_VISIBLE, true)
+
+    fun saveWatermarkIconVisible(visible: Boolean) =
+        mainPrefs.edit { putBoolean(KEY_WATERMARK_ICON_VISIBLE, visible) }
 
     fun getPreferFullscreenChat(): Boolean = mainPrefs.getBoolean(KEY_PREFER_FULLSCREEN_CHAT, false)
 

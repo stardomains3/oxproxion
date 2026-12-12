@@ -4,6 +4,7 @@ import android.content.res.ColorStateList
 import android.graphics.PorterDuff
 import android.os.Bundle
 import android.view.View
+import android.widget.ImageView
 import android.widget.LinearLayout
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.toColorInt
@@ -12,6 +13,7 @@ import androidx.fragment.app.activityViewModels
 import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.button.MaterialButtonToggleGroup
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.textfield.TextInputEditText
 
@@ -44,6 +46,22 @@ class AdvancedReasoningFragment : Fragment(R.layout.fragment_advanced_reasoning)
         // ---- Toolbar advanced on/off toggle ----
         toolbar.inflateMenu(R.menu.advanced_reasoning_menu)
         val menuItem = toolbar.menu.findItem(R.id.menu_advanced_toggle)
+        view.findViewById<ImageView>(R.id.infoIcon).setOnClickListener {
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle("Advanced Reasoning")
+                .setMessage(
+                    "Set Effort OR Max Reasoning Tokens, not both — a token value overrides Effort.\n\n" +
+                            "Display in Response shows the model's reasoning in a collapsible bubble above the reply. " +
+                            "When off, reasoning is still generated (and billed) but not shown.\n\n" +
+                            "Default = let the model use its own effort level"
+                )
+                .setPositiveButton("Got it", null)
+                .create()
+                .apply {
+                    show()
+                    window?.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg)
+                }
+        }
         if (menuItem != null) {
             val advancedToggle = menuItem.actionView as MaterialSwitch
             advancedToggle.isChecked = sharedPreferencesHelper.getAdvancedReasoningEnabled()

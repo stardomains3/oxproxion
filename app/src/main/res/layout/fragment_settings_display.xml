@@ -560,18 +560,14 @@
                         android:layout_height="wrap_content"
                         android:checked="false" />
                 </LinearLayout>
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:layout_marginTop="16dp"
+                    android:layout_marginBottom="16dp"
+                    android:background="#1A000000" />
 
-
-
-
-                <!-- <View
-                     android:layout_width="match_parent"
-                     android:layout_height="1dp"
-                     android:layout_marginTop="16dp"
-                     android:layout_marginBottom="16dp"
-                     android:background="#1A000000" />
-
-                 <!- 7. Dim Non-Focused Bubbles
+                <!-- 7. Show Watermark Icon -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -587,7 +583,7 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="Dim Non-Focused Bubbles"
+                            android:text="Show Watermark Icon"
                             android:textColor="?android:attr/textColorPrimary"
                             android:textSize="16sp"
                             android:textStyle="bold" />
@@ -596,18 +592,17 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="4dp"
-                            android:text="In Reader Mode, highlight the AI reply nearest the center."
+                            android:text="Displays the center icon for voice input on an empty chat"
                             android:textColor="?android:attr/textColorSecondary"
                             android:textSize="13sp" />
                     </LinearLayout>
 
                     <com.google.android.material.materialswitch.MaterialSwitch
-                        android:id="@+id/readingFocusDimSwitch"
+                        android:id="@+id/watermarkIconSwitch"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:checked="false" />
-                </LinearLayout>-->
-
+                        android:checked="true" />
+                </LinearLayout>
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
     </ScrollView>

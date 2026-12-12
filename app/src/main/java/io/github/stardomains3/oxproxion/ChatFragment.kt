@@ -624,6 +624,10 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
         attachmentPreviewContainer = view.findViewById(R.id.attachmentPreviewContainer)
         previewImageView = view.findViewById(R.id.previewImageView)
         centerWatermarkIcon = view.findViewById(R.id.centerWatermarkIcon)
+        if (!sharedPreferencesHelper.isWatermarkIconVisible()) {
+            centerWatermarkIcon.visibility = View.GONE
+            centerWatermarkIcon.isClickable = false
+        }
         removeAttachmentButton = view.findViewById(R.id.removeAttachmentButton)
         headerContainer = view.findViewById(R.id.headerContainer)
         settingsButton = view.findViewById(R.id.settingsButton)
@@ -1010,23 +1014,22 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
             val hasMessages = messages.isNotEmpty()
             updateFloatingImmersiveVisibility()
             val isFeatureEnabled = sharedPreferencesHelper.getWatermarkSttEnabled()
-            if (hasMessages || !isFeatureEnabled) {
-                // Disable if chat has messages OR feature is turned off in settings
+            val isIconVisible = sharedPreferencesHelper.isWatermarkIconVisible()    // ← NEW
+            if (hasMessages || !isFeatureEnabled || !isIconVisible) {               // ← NEW
                 centerWatermarkIcon.isClickable = false
-
             } else {
-                // Enable if chat is empty AND feature is ON
                 centerWatermarkIcon.isClickable = true
-
             }
             if (hasMessages) {
                 resetChatButton.icon.alpha = 255
                 saveChatButton.icon.alpha = 255
-                centerWatermarkIcon.animate()
-                    .alpha(0f)
-                    .setDuration(800)
-                    .withEndAction { centerWatermarkIcon.visibility = View.GONE }
-                    .start()
+                if (centerWatermarkIcon.isVisible) {                      // ← NEW guard
+                    centerWatermarkIcon.animate()
+                        .alpha(0f)
+                        .setDuration(800)
+                        .withEndAction { centerWatermarkIcon.visibility = View.GONE }
+                        .start()
+                }
                 resetChatButton.isVisible = true
                 val lastMessage = messages.last()
                 if (lastMessage.role == "assistant" && lastMessage.content is JsonPrimitive) {
@@ -1106,11 +1109,13 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
             } else {
                 resetChatButton.icon.alpha = 102
                 saveChatButton.icon.alpha = 102
-                centerWatermarkIcon.visibility = View.VISIBLE
-                centerWatermarkIcon.animate()
-                    .alpha(0.50f)
-                    .setDuration(800)
-                    .start()
+                if (sharedPreferencesHelper.isWatermarkIconVisible()) {   // ← NEW guard
+                    centerWatermarkIcon.visibility = View.VISIBLE
+                    centerWatermarkIcon.animate()
+                        .alpha(0.50f)
+                        .setDuration(800)
+                        .start()
+                }
             }
             if (sharedPreferencesHelper.getScrollersPreference()) {
                 chatRecyclerView.post {
@@ -1691,6 +1696,19 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
             if (newContent != null) {
                 chatAdapter.flagEditUpdate(position)
                 viewModel.updateMessageAt(position, newContent)
+            }
+        }
+        parentFragmentManager.setFragmentResultListener(
+            "watermark_icon_visibility", viewLifecycleOwner
+        ) { _, bundle ->
+            val visible = bundle.getBoolean("visible", true)
+            if (!visible) {
+                centerWatermarkIcon.animate().alpha(0f).setDuration(200)
+                    .withEndAction { centerWatermarkIcon.visibility = View.GONE }
+                    .start()
+            } else {
+                centerWatermarkIcon.visibility = View.VISIBLE
+                centerWatermarkIcon.animate().alpha(0.50f).setDuration(300).start()
             }
         }
         // Launched from Settings → Display & Theme (font / font size buttons)
@@ -2519,9 +2537,9 @@ $cleanContent
         }
         centerWatermarkIcon.setOnTouchListener { v, event ->
             val isFeatureEnabled = sharedPreferencesHelper.getWatermarkSttEnabled()
+            val isIconVisible = sharedPreferencesHelper.isWatermarkIconVisible()
             val isChatEmpty = viewModel.chatMessages.value.isNullOrEmpty()
-
-            if (!isFeatureEnabled || !isChatEmpty) {
+            if (!isFeatureEnabled || !isIconVisible || !isChatEmpty) {
                 return@setOnTouchListener false
             }
 
@@ -3578,16 +3596,17 @@ $cleanContent
         updateChatMemoryButtonText()
         chatMemoryMenuButton.isVisible = true
         updateMenuRowVisibilities()
-        centerWatermarkIcon.animate().alpha(0f).setDuration(300).start()
+        if (centerWatermarkIcon.isVisible) {                              // ← NEW
+            centerWatermarkIcon.animate().alpha(0f).setDuration(300).start()
+        }
     }
 
     private fun hideMenu() {
         overlayView?.visibility = View.GONE
         headerContainer.visibility = View.GONE
         returnHeaderToChatFrame()
-
         val hasMessages = !(viewModel.chatMessages.value.isNullOrEmpty())
-        if (!hasMessages) {
+        if (!hasMessages && sharedPreferencesHelper.isWatermarkIconVisible()) {  // ← NEW
             centerWatermarkIcon.visibility = View.VISIBLE
             centerWatermarkIcon.animate().alpha(0.50f).setDuration(300).start()
         }

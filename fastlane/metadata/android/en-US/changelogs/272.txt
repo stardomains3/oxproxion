@@ -1,0 +1,3 @@
+- AMOLED theme styling
+- Option to not show the robot watermark
+- Display cleanup
