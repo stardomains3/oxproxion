@@ -237,6 +237,8 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
     private lateinit var leftButtonContainer: LinearLayout
     private lateinit var rightButtonContainer: LinearLayout
     private lateinit var menuButton: MaterialButton
+    private lateinit var closeMenuButton: MaterialButton
+
     private lateinit var magicCorrectButton: MaterialButton
     private lateinit var chatMemoryMenuButton: MaterialButton
 
@@ -609,6 +611,8 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
         wgTunnelDownButton = view.findViewById(R.id.wgTunnelDownButton)
         fullReaderButton = view.findViewById(R.id.fullReaderButton)
         menuButton = view.findViewById(R.id.menuButton)
+        closeMenuButton = view.findViewById(R.id.closeMenuButton)
+
         magicCorrectButton = view.findViewById(R.id.magicCorrectButton)
         chatMemoryMenuButton = view.findViewById(R.id.chatMemoryMenuButton)
         chatMemoryMenuButton.isVisible = true
@@ -824,9 +828,7 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
                 when {
                     // Inside the menu popup → pass through
                     !isTouchOutsideHeader(x, y) -> false
-                    // NEW: on the menu button → pass through, let its own click
-                    // listener toggle the menu (prevents hide+show flash)
-                    isTouchOnMenuButton(x, y) -> false
+
                     else -> {
                         hideMenu()
                         menuClosedByTouch = true
@@ -2950,6 +2952,10 @@ $cleanContent
                 showMenu()
             }
         }
+        closeMenuButton.setOnClickListener {
+            hideMenu()
+        }
+
         menuButton.setOnLongClickListener {
             correctInputText()
             true
@@ -3225,18 +3231,6 @@ $cleanContent
         val headerBottom = headerTop + headerContainer.height
 
         return x < headerLeft || x > headerRight || y < headerTop || y > headerBottom
-    }
-
-    private fun isTouchOnMenuButton(x: Float, y: Float): Boolean {
-        val location = IntArray(2)
-        menuButton.getLocationOnScreen(location)
-        val buttonLeft = location[0].toFloat()
-        val buttonTop = location[1].toFloat()
-        val buttonRight = buttonLeft + menuButton.width
-        val buttonBottom = buttonTop + menuButton.height
-
-        // Return true if the touch is INSIDE the button's bounds
-        return x >= buttonLeft && x <= buttonRight && y >= buttonTop && y <= buttonBottom
     }
 
     private fun updateInitialUI() {

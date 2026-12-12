@@ -90,7 +90,7 @@ class ChatAdapter(
         val content: Spanned
     )
 
-    private val renderCache = HashMap<FlexibleMessage, CachedRender>()
+    private val renderCache = HashMap<String, CachedRender>()
 
     private val noCopyFactory = NoCopySpannableFactory.getInstance()
     var isSpeaking = false
@@ -207,7 +207,7 @@ class ChatAdapter(
     ): Spanned {
         val style = LatexPreprocessor.styleFor(textView)
 
-        renderCache[message]?.let { cached ->
+        renderCache[message.localId]?.let { cached ->
             if (cached.textSizePx == style.textSizePx &&
                 cached.textColor == style.textColor &&
                 cached.maxWidthPx == style.maxWidthPx
@@ -233,7 +233,7 @@ class ChatAdapter(
 
         val rendered = renderMarkdown(text, textView)
 
-        renderCache[message] = CachedRender(
+        renderCache[message.localId] = CachedRender(
             textSizePx = style.textSizePx,
             textColor = style.textColor,
             maxWidthPx = style.maxWidthPx,
@@ -247,7 +247,7 @@ class ChatAdapter(
 
     /*private fun ensureTableSpacing(md: String): String {
         val pattern = Regex(
-            """(^[\t >]*([-+*]|\d+\.)\s+(?:\\\$\\\[ ?[ xX]?\\]\\\s+)?[^\n]*)\n(?=\|)""",
+            """(^[\t >]*([-+*]|\d+\.)\s+(?:\\\$\\\[?[ xX]?\\]\\\s+)?[^\n]*)\n(?=\|)""",
             RegexOption.MULTILINE
         )
         return md.replace(pattern) { "${it.value}\n\n" }
@@ -307,6 +307,7 @@ class ChatAdapter(
 
         if (newMessages.isEmpty()) {
             messages.clear()
+            collapsedStates.clear()
             notifyDataSetChanged()
             return
         }
@@ -344,7 +345,7 @@ class ChatAdapter(
             val oldMsg = messages[index]
 
             // 4. Clear cache
-            renderCache.remove(oldMsg)
+            renderCache.remove(oldMsg.localId)
 
             // 5. Update list
             messages[index] = newMessages[index]
@@ -369,7 +370,7 @@ class ChatAdapter(
     fun updateLastMessage(newMessage: FlexibleMessage) {
         if (messages.isNotEmpty()) {
             val oldMessage = messages.last()
-            renderCache.remove(oldMessage)
+            renderCache.remove(oldMessage.localId)
         }
         updateChannel.trySend(newMessage)
 
@@ -506,26 +507,30 @@ class ChatAdapter(
                 val screenWidthDp = displayMetrics.widthPixels / displayMetrics.density
                 val isTablet = screenWidthDp >= 600
                 val MAX_CHARS_THRESHOLD = if (isTablet) 300 else 150
-                val MAX_LINES_THRESHOLD = 3
+                val MAX_LINES_THRESHOLD = 2
 
                 val rawLines = rawUserContent.lines().size
                 val charLength = rawUserContent.length
                 val isLongMessage = rawLines > MAX_LINES_THRESHOLD || charLength > MAX_CHARS_THRESHOLD
 
                 if (isLongMessage) {
-                    val msgKey = rawUserContent.hashCode().toString() // Stable!
+                    val msgKey = message.localId
                     val isCollapsed = collapsedStates.getOrDefault(msgKey, true)  // User: collapsed
+                    // Hard visual cap when collapsed; unlimited when expanded
+                    messageTextView.maxLines = if (isCollapsed) MAX_LINES_THRESHOLD else Int.MAX_VALUE
+                    messageTextView.ellipsize =
+                        if (isCollapsed) android.text.TextUtils.TruncateAt.END else null
+
                     val displayContent = if (isCollapsed) {
-                        if (charLength > MAX_CHARS_THRESHOLD) {
-                            // Char-truncate (paragraphs) + word-break
-                            val cutOffIndex =
-                                rawUserContent.take(MAX_CHARS_THRESHOLD).lastIndexOf(' ')
+                        // 1. Line-truncate first
+                        var cut = rawUserContent.lines().take(MAX_LINES_THRESHOLD).joinToString("\n")
+                        // 2. Then char-cap the result (word-break at last space)
+                        if (cut.length > MAX_CHARS_THRESHOLD) {
+                            val cutOffIndex = cut.take(MAX_CHARS_THRESHOLD).lastIndexOf(' ')
                             val safeIndex = if (cutOffIndex > 0) cutOffIndex else MAX_CHARS_THRESHOLD
-                            rawUserContent.take(safeIndex) + "...(continued)"
-                        } else {
-                            // Line-truncate (lists/code)
-                            rawUserContent.lines().take(MAX_LINES_THRESHOLD).joinToString("\n") + "\n\n**...(continued)**"
+                            cut = cut.take(safeIndex)
                         }
+                        cut
                     } else {
                         rawUserContent
                     }
@@ -545,6 +550,8 @@ class ChatAdapter(
                     }
                 } else {
                     // Short: full Markwon
+                    messageTextView.maxLines = Int.MAX_VALUE
+                    messageTextView.ellipsize = null
                     setRenderedMarkdown(messageTextView, rawUserContent)
 
                 }
@@ -751,8 +758,8 @@ class ChatAdapter(
             // We use the raw text length to decide if it's collapsible.
             // This is O(1) speed (instant), vs waiting for layout.
             if (text.length > CHAR_THRESHOLD) {
-                // Use a stable key for the map (message content hash is good enough here)
-                val msgKey = text.hashCode().toString()
+                // Use a stable key for the map
+                val msgKey = message.localId
 
                 // Default to FALSE (Expanded) for AI, or TRUE (Collapsed) if you prefer.
                 // Your previous code suggested AI starts expanded (false).
@@ -1098,7 +1105,7 @@ class ChatAdapter(
         }
 
         private fun applyCollapseState(isCollapsed: Boolean) {
-            messageTextView.maxLines = if (isCollapsed) 4 else Int.MAX_VALUE
+            messageTextView.maxLines = if (isCollapsed) 2 else Int.MAX_VALUE
             messageTextView.ellipsize = if (isCollapsed) android.text.TextUtils.TruncateAt.END else null
         }
         private fun bindReasoning(message: FlexibleMessage) {
@@ -1141,7 +1148,7 @@ class ChatAdapter(
         }
 
         private fun applyReasoningCollapse(collapsed: Boolean) {
-            reasoningTextView.maxLines = if (collapsed) 3 else Int.MAX_VALUE
+            reasoningTextView.maxLines = if (collapsed) 2 else Int.MAX_VALUE
             reasoningTextView.ellipsize = if (collapsed) android.text.TextUtils.TruncateAt.END else null
         }
 

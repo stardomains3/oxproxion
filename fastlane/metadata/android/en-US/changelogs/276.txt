@@ -1,0 +1,2 @@
+- Improvements to collapsed messages(smaller now, no "continued".)
+- Added a close button to the menu.

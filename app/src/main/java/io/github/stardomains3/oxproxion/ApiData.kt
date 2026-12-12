@@ -71,7 +71,9 @@ data class FlexibleMessage(
     val reasoning: String? = null,
     val thinking: String? = null,
     @Transient
-    val imageUri: String? = null  // For user/generated images (original Uri.toString())
+    val imageUri: String? = null,  // For user/generated images (original Uri.toString())
+    @Transient
+    val localId: String = java.util.UUID.randomUUID().toString()
 )
 
 @Serializable

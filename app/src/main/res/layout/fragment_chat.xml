@@ -476,6 +476,23 @@
                             app:backgroundTint="@color/button_background_col"
                             android:visibility="gone" />
 
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/closeMenuButton"
+                            style="@style/Widget.Material3.Button.IconButton.Filled"
+                            app:icon="@drawable/ic_closemenu"
+                            android:layout_width="48dp"
+                            android:layout_height="48dp"
+                            app:iconGravity="textStart"
+                            app:iconSize="24dp"
+                            app:cornerRadius="24dp"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:insetLeft="0dp"
+                            android:insetRight="0dp"
+                            android:contentDescription="Close menu"
+                            app:iconTint="?attr/colorOnSurfaceVariant"
+                            app:backgroundTint="@color/button_background_col" />
+
 
 
 
