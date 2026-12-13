@@ -79,6 +79,8 @@ class ChatAdapter(
     private var customAiColor: Int? = null
     private var customUserColor: Int? = null
     private var bubbleColorsLoaded = false
+    private var isMinimalButtons = false
+
     private var customAiTextColor: Int? = null
     private var customUserTextColor: Int? = null
 
@@ -613,6 +615,16 @@ class ChatAdapter(
             deleteButton.setOnClickListener {
                 onDeleteMessage(bindingAdapterPosition)
             }
+            val extraVisibility = if (isMinimalButtons) View.GONE else View.VISIBLE
+            readingModeButton.visibility = extraVisibility
+            resendButton.visibility = extraVisibility
+            deleteButton.visibility = extraVisibility
+            editButton.visibility = extraVisibility
+
+            copyButtonuser.setImageResource(
+                if (isMinimalButtons) R.drawable.ic_copy else R.drawable.ic_person
+            )
+
         }
 
         private fun openImageInExternalViewer(message: FlexibleMessage) {
@@ -763,7 +775,7 @@ class ChatAdapter(
 
                 // Default to FALSE (Expanded) for AI, or TRUE (Collapsed) if you prefer.
                 // Your previous code suggested AI starts expanded (false).
-                val isCollapsed = collapsedStates.getOrDefault(msgKey, false)
+                val isCollapsed = !isReaderMode && collapsedStates.getOrDefault(msgKey, false)
 
                 // Apply state immediately
                 applyCollapseState(isCollapsed)
@@ -1088,6 +1100,19 @@ class ChatAdapter(
                 //  onSaveAsFile.invoke(messageTextView.text.toString())
                 onSaveAsFile.invoke(text)
             }
+            val extraVisibility = if (isMinimalButtons) View.GONE else View.VISIBLE
+            editButton.visibility = extraVisibility
+            aipdfButton.visibility = extraVisibility
+            markdownButton.visibility = extraVisibility
+            pngButton.visibility = extraVisibility
+            htmlButton.visibility = extraVisibility
+            readingModeButton.visibility = extraVisibility
+            saveFileButton.visibility = extraVisibility
+
+            copyButton.setImageResource(
+                if (isMinimalButtons) R.drawable.ic_copy else R.drawable.ic_tune // or your robot drawable
+            )
+
         }
 
         internal fun stopPulse() {
@@ -1177,7 +1202,9 @@ class ChatAdapter(
         customUserColor = prefs.getUserBubbleColor(context)
         customAiTextColor = prefs.getAiTextColor(context)
         customUserTextColor = prefs.getUserTextColor(context)
+        isMinimalButtons = prefs.getMinimalItemButtons()
     }
+
 
     /** Call from ChatFragment.onResume() so returning from settings updates without recreate. */
     fun refreshBubbleColors() {
@@ -1227,6 +1254,28 @@ class ChatAdapter(
             else -> Color.BLACK
         }
     }
+    fun toggleCollapseAll(includeUser: Boolean = false): Boolean {
+        val anyExpanded = messages.any { msg ->
+            val text = getMessageText(msg.content)
+            when (msg.role) {
+                "assistant" -> text.length > 350 && !collapsedStates.getOrDefault(msg.localId, false)
+                "user" -> includeUser &&
+                        (text.lines().size > 2 || text.length > 150) &&
+                        !collapsedStates.getOrDefault(msg.localId, true)
+                else -> false
+            }
+        }
+
+        val targetCollapsed = anyExpanded
+        for (msg in messages) {
+            if (msg.role == "assistant" || (includeUser && msg.role == "user")) {
+                collapsedStates[msg.localId] = targetCollapsed
+            }
+        }
+        notifyDataSetChanged()
+        return targetCollapsed
+    }
+
 
 
     inner class HiddenViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView)

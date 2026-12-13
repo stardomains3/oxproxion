@@ -152,7 +152,7 @@
                     android:background="?attr/selectableItemBackgroundBorderless"
                     android:contentDescription="Copy text"
                     android:padding="4dp"
-                    android:src="@drawable/ic_tune"
+                    android:src="@drawable/ic_copy"
                     app:tint="#777777" />
 
                 <ImageButton

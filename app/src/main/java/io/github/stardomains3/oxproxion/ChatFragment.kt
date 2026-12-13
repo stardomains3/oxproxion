@@ -237,6 +237,7 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
     private lateinit var leftButtonContainer: LinearLayout
     private lateinit var rightButtonContainer: LinearLayout
     private lateinit var menuButton: MaterialButton
+    private lateinit var collapseAllButton: MaterialButton
     private lateinit var closeMenuButton: MaterialButton
 
     private lateinit var magicCorrectButton: MaterialButton
@@ -612,7 +613,7 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
         fullReaderButton = view.findViewById(R.id.fullReaderButton)
         menuButton = view.findViewById(R.id.menuButton)
         closeMenuButton = view.findViewById(R.id.closeMenuButton)
-
+        collapseAllButton = view.findViewById(R.id.collapseAllButton)
         magicCorrectButton = view.findViewById(R.id.magicCorrectButton)
         chatMemoryMenuButton = view.findViewById(R.id.chatMemoryMenuButton)
         chatMemoryMenuButton.isVisible = true
@@ -1121,15 +1122,7 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
                         .start()
                 }
             }
-            if (sharedPreferencesHelper.getScrollersPreference()) {
-                chatRecyclerView.post {
-                    val canScrollUp = chatRecyclerView.canScrollVertically(-1)
-                    val canScrollDown = chatRecyclerView.canScrollVertically(1)
-                    scrollToTopButton.visibility = if (canScrollUp) View.VISIBLE else View.INVISIBLE
-                    scrollToBottomButton.visibility =
-                        if (canScrollDown) View.VISIBLE else View.INVISIBLE
-                }
-            }
+            updateScrollButtonsVisibility()
             saveChatButton.isEnabled = hasMessages
             resetChatButton.isEnabled = hasMessages
             updateMenuRowVisibilities()
@@ -1335,36 +1328,10 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
             }
         }
         viewModel.isScrollersEnabled.observe(viewLifecycleOwner) { isEnabled ->
-            isScrollersEnabled = isEnabled  // Cache for perf
+            isScrollersEnabled = isEnabled
+            updateScrollButtonsVisibility()
+        }
 
-            if (isScrollersEnabled) {
-                // Initial check (safe post)
-                chatRecyclerView.post {
-                    val canScrollUp = chatRecyclerView.canScrollVertically(-1)
-                    val canScrollDown = chatRecyclerView.canScrollVertically(1)
-                    scrollToTopButton.visibility = if (canScrollUp) View.VISIBLE else View.INVISIBLE
-                    scrollToBottomButton.visibility =
-                        if (canScrollDown) View.VISIBLE else View.INVISIBLE
-                }
-            } else {
-                scrollToTopButton.visibility = View.INVISIBLE
-                scrollToBottomButton.visibility = View.INVISIBLE
-            }
-        }
-        viewModel.isScrollersEnabled.observe(viewLifecycleOwner) { isEnabled ->
-            if (isEnabled) {
-                chatRecyclerView.post {
-                    val canScrollUp = chatRecyclerView.canScrollVertically(-1)
-                    val canScrollDown = chatRecyclerView.canScrollVertically(1)
-                    scrollToTopButton.visibility = if (canScrollUp) View.VISIBLE else View.INVISIBLE
-                    scrollToBottomButton.visibility =
-                        if (canScrollDown) View.VISIBLE else View.INVISIBLE
-                }
-            } else {
-                scrollToTopButton.visibility = View.INVISIBLE
-                scrollToBottomButton.visibility = View.INVISIBLE
-            }
-        }
         viewModel.isExpandableInputEnabled.observe(viewLifecycleOwner) { isEnabled ->
             if (isEnabled) {
                 attachExpandableInputListeners()
@@ -1524,16 +1491,7 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
                     if (position >= 0) {
                         hasScrolled = false
                         layoutManager.scrollToPositionWithOffset(position, -12)
-                        chatRecyclerView.post {
-                            if (sharedPreferencesHelper.getScrollersPreference()) {
-                                val canScrollUp = chatRecyclerView.canScrollVertically(-1)
-                                val canScrollDown = chatRecyclerView.canScrollVertically(1)
-                                scrollToTopButton.visibility =
-                                    if (canScrollUp) View.VISIBLE else View.INVISIBLE
-                                scrollToBottomButton.visibility =
-                                    if (canScrollDown) View.VISIBLE else View.INVISIBLE
-                            }
-                        }
+                        updateScrollButtonsVisibility()
                     }
                 }
             }
@@ -2107,16 +2065,7 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
                 if (isScrollProgressEnabled) {
                     updateScrollProgress()
                 }
-
-                if (isScrollersEnabled)
-                    chatRecyclerView.post {  // Keep post for layout safety
-                        val canScrollUp = chatRecyclerView.canScrollVertically(-1)
-                        val canScrollDown = chatRecyclerView.canScrollVertically(1)
-                        scrollToTopButton.visibility =
-                            if (canScrollUp) View.VISIBLE else View.INVISIBLE
-                        scrollToBottomButton.visibility =
-                            if (canScrollDown) View.VISIBLE else View.INVISIBLE
-                    }
+                updateScrollButtonsVisibility()
             },
             onSaveAsFile = { content ->
                 showSaveFileDialog(content)
@@ -2141,15 +2090,8 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
                 if (isScrollProgressEnabled) {
                     updateScrollProgress()
                 }
-                if (isScrollersEnabled)
-                    chatRecyclerView.post {  // Keep post for layout safety
-                        val canScrollUp = chatRecyclerView.canScrollVertically(-1)
-                        val canScrollDown = chatRecyclerView.canScrollVertically(1)
-                        scrollToTopButton.visibility =
-                            if (canScrollUp) View.VISIBLE else View.INVISIBLE
-                        scrollToBottomButton.visibility =
-                            if (canScrollDown) View.VISIBLE else View.INVISIBLE
-                    }
+                updateScrollButtonsVisibility()
+
             }
         })
         chatRecyclerView.setOnTouchListener { _, event ->
@@ -2438,6 +2380,21 @@ $cleanContent
                 showImageGenOptionsDialog(model, caps)
             }
         }
+        collapseAllButton.setOnClickListener {
+            hideMenu()
+            chatAdapter.toggleCollapseAll(includeUser = false)
+            if (isScrollProgressEnabled) updateScrollProgress()
+            updateScrollButtonsVisibility()
+        }
+
+        collapseAllButton.setOnLongClickListener {
+            hideMenu()
+            chatAdapter.toggleCollapseAll(includeUser = true)
+            if (isScrollProgressEnabled) updateScrollProgress()
+            updateScrollButtonsVisibility()
+            true
+        }
+
 
 
 
@@ -3694,14 +3651,24 @@ $cleanContent
     }
 
     private fun updateScrollButtonsVisibility() {
-        if (!sharedPreferencesHelper.getScrollersPreference()) return
+        if (!isScrollersEnabled || isReadingMode) {
+            scrollToTopButton.visibility = View.INVISIBLE
+            scrollToBottomButton.visibility = View.INVISIBLE
+            return
+        }
         chatRecyclerView.post {
+            if (!isScrollersEnabled || isReadingMode) {
+                scrollToTopButton.visibility = View.INVISIBLE
+                scrollToBottomButton.visibility = View.INVISIBLE
+                return@post
+            }
             val canScrollUp = chatRecyclerView.canScrollVertically(-1)
             val canScrollDown = chatRecyclerView.canScrollVertically(1)
             scrollToTopButton.visibility = if (canScrollUp) View.VISIBLE else View.INVISIBLE
             scrollToBottomButton.visibility = if (canScrollDown) View.VISIBLE else View.INVISIBLE
         }
     }
+
 
     private fun showSaveChatDialogWithResultApi() {
         val dialog = SaveChatDialogFragment()
@@ -4956,6 +4923,9 @@ $cleanContent
             controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
         }
         updateFloatingImmersiveVisibility()
+        updateScrollProgress()
+        updateScrollButtonsVisibility()
+
         if (readerFocusPosition != null) {
             chatRecyclerView.alpha = 0f
             chatAdapter.setReaderFocus(readerFocusPosition)
@@ -5100,7 +5070,7 @@ $cleanContent
         }
 
     private fun updateScrollProgress() {
-        if (!isScrollProgressEnabled) {          // ← respects the setting
+        if (!isScrollProgressEnabled || isReadingMode) {
             progressBar.visibility = View.GONE
             return
         }
@@ -5111,11 +5081,12 @@ $cleanContent
         if (range > 0f) {
             val progress = (offset.toFloat() / range).coerceIn(0f, 1f)
             progressBar.visibility = View.VISIBLE
-            progressBar.scaleX = progress  // GROWS left→right! 🎯
+            progressBar.scaleX = progress
         } else {
             progressBar.visibility = View.GONE
         }
     }
+
 
     private fun updateExtendedTopBarVisibility(extendedEnabled: Boolean) {
         extendedTopBarContainer.visibility = if (extendedEnabled) View.VISIBLE else View.GONE
@@ -5304,6 +5275,7 @@ $cleanContent
 
         // 1) Chat-content & config gated items
         fullReaderButton.isVisible = hasMessages
+        collapseAllButton.isVisible = hasMessages
         row2?.isVisible = hasMessages
 
         val hasTunnel = viewModel.hasWgTunnelName()

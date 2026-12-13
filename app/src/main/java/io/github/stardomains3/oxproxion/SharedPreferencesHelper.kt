@@ -57,6 +57,7 @@ class SharedPreferencesHelper(context: Context) {
         private const val KEY_PREFER_FULLSCREEN_CHAT = "prefer_fullscreen_chat"
         private const val KEY_FLOATING_TRANSCRIBE_X = "floating_transcribe_x"
         private const val KEY_FLOATING_TRANSCRIBE_Y = "floating_transcribe_y"
+        private const val KEY_MINIMAL_ITEM_BUTTONS = "minimal_item_buttons"
         private const val PREF_LAN_TLS_NOTICE_SHOWN = "lan_tls_notice_shown"
         const val NOTI_ACTION_READER = "reader"
         const val NOTI_ACTION_COPY = "copy"
@@ -286,6 +287,16 @@ class SharedPreferencesHelper(context: Context) {
     fun getUtilityModelOrDefault(): String {
         val stored = getUtilityModel()
         return stored.ifBlank { DEFAULT_UTILITY_MODEL }
+    }
+
+    fun getMinimalItemButtons(): Boolean {
+        return mainPrefs.getBoolean(KEY_MINIMAL_ITEM_BUTTONS, false)
+    }
+
+    fun saveMinimalItemButtons(isEnabled: Boolean) {
+        mainPrefs.edit {
+            putBoolean(KEY_MINIMAL_ITEM_BUTTONS, isEnabled)
+        }
     }
     // --- Inference Parameter Methods ---
 

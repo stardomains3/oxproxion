@@ -382,7 +382,7 @@
                 android:layout_gravity="center"
                 android:clickable="true"
                 android:focusable="true"
-                android:background="@drawable/rounded_dialog_bg"
+                android:background="@drawable/header_bg"
                 android:visibility="gone"
                 android:layout_marginTop="2dp"
                 android:orientation="vertical"
@@ -573,6 +573,23 @@
                             android:insetRight="0dp"
                             app:iconTint="?attr/colorOnSurfaceVariant"
                             app:backgroundTint="@color/button_background_col"/>
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/collapseAllButton"
+                            style="@style/Widget.Material3.Button.IconButton.Filled"
+                            app:icon="@drawable/ic_flip"
+                            android:layout_width="48dp"
+                            android:layout_height="48dp"
+                            app:iconGravity="textStart"
+                            app:iconSize="28dp"
+                            app:cornerRadius="24dp"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:insetLeft="0dp"
+                            android:insetRight="0dp"
+                            android:contentDescription="Collapse or expand all messages"
+                            app:iconTint="?attr/colorOnSurfaceVariant"
+                            app:backgroundTint="@color/button_background_col" />
+
 
                     </LinearLayout>
                     <LinearLayout

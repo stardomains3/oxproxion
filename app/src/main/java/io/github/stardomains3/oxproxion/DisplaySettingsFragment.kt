@@ -60,6 +60,12 @@ class DisplaySettingsFragment : Fragment(R.layout.fragment_settings_display) {
         val keepScreenOnSwitch =
             view.findViewById<MaterialSwitch>(R.id.keepScreenOnSwitch)
 
+// ---- Minimal Message Buttons ----
+        val minimalItemButtonsSwitch = view.findViewById<MaterialSwitch>(R.id.minimalItemButtonsSwitch)
+        minimalItemButtonsSwitch.isChecked = prefs.getMinimalItemButtons()
+        minimalItemButtonsSwitch.setOnCheckedChangeListener { _, isChecked ->
+            prefs.saveMinimalItemButtons(isChecked)
+        }
 
         val fontButton = view.findViewById<MaterialButton>(R.id.fontButton)
         val fontSizeButton = view.findViewById<MaterialButton>(R.id.fontSizeButton)
@@ -249,7 +255,8 @@ class DisplaySettingsFragment : Fragment(R.layout.fragment_settings_display) {
             R.id.amoledSwitch,
             R.id.autoReaderModeSwitch,
             R.id.watermarkIconSwitch,
-            R.id.autoHideTopBarSwitch
+            R.id.autoHideTopBarSwitch,
+            R.id.minimalItemButtonsSwitch
             //   R.id.readingFocusDimSwitch
         )
         // updateColorSwatches()
@@ -366,11 +373,8 @@ class DisplaySettingsFragment : Fragment(R.layout.fragment_settings_display) {
         }
     }
 
-
     private fun isSystemDark() =
         (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
                 Configuration.UI_MODE_NIGHT_YES
-
-
 
 }
