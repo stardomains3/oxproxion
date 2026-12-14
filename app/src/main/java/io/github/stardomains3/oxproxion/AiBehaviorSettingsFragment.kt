@@ -33,6 +33,8 @@ class AiBehaviorSettingsFragment : Fragment(R.layout.fragment_settings_ai_behavi
         val advancedReasoningButton =
             view.findViewById<MaterialButton>(R.id.advancedReasoningButton)
         val toolApprovalSwitch = view.findViewById<MaterialSwitch>(R.id.toolApprovalSwitch)
+        val chatMemoryInfoButton = view.findViewById<ImageButton>(R.id.chatMemoryInfoButton)
+
 
         // Show only when the active model supports reasoning.
         // Observe so it updates if the model changes while this screen is open.
@@ -98,6 +100,35 @@ class AiBehaviorSettingsFragment : Fragment(R.layout.fragment_settings_ai_behavi
                             "Only use a model that can have its reasoning off. " +
                             "LAN chats always use the current LAN model instead.\n\n" +
                             "Currently using: $current"
+                )
+                .setPositiveButton("Got it", null)
+                .create()
+                .also { dialog ->
+                    dialog.show()
+                    dialog.window?.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg)
+                }
+        }
+        chatMemoryInfoButton.setOnClickListener {
+            val count = prefs.getChatMemoryCount()
+            val label = if (count == Int.MAX_VALUE) "All messages" else "$count messages"
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle("Chat Memory")
+                .setMessage(
+                    "This sets how much of your conversation the AI gets to see.\n\n" +
+                            "The AI doesn't truly remember your chat. Each time you send a message, " +
+                            "the app copies the last few messages back to it so it knows what you've " +
+                            "been talking about. This setting controls how many.\n\n" +
+                            "• More messages = the AI remembers more of the conversation, " +
+                            "but each reply takes longer and uses more of the AI's limit.\n" +
+                            "• Fewer messages = faster replies and less memory used, " +
+                            "but the AI may forget things you said earlier.\n\n" +
+                            "Set it to \"All messages\" if you want it to see everything, " +
+                            "or a smaller number if replies feel slow, or for quick side tasks " +
+                            "like summarizing or spelling correction.\n\n" +
+                            "Note: tool calls count as messages, so chats that use tools fill up " +
+                            "this limit much faster. A small setting can make the AI lose track " +
+                            "mid-task, so \"All messages\" is safer for tool-heavy chats.\n\n" +
+                            "Currently: $label"
                 )
                 .setPositiveButton("Got it", null)
                 .create()

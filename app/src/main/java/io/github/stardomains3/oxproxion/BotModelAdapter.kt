@@ -1,7 +1,10 @@
 package io.github.stardomains3.oxproxion
 
-import android.content.Intent
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.graphics.Color
+import android.os.Build
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -12,7 +15,6 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.toDrawable
-import androidx.core.net.toUri
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.color.MaterialColors
 
@@ -26,6 +28,7 @@ class BotModelAdapter(
 
     fun updateCurrentModel(newModelId: String?) {
         currentModelId = newModelId
+        notifyDataSetChanged()
     }
 
     class ModelViewHolder(view: View) : RecyclerView.ViewHolder(view) {
@@ -45,16 +48,14 @@ class BotModelAdapter(
         val model = models[position]
         holder.modelName.text = model.displayName
 
+        if (model.apiIdentifier == currentModelId) {
+            val orangeColor = ContextCompat.getColor(holder.itemView.context, R.color.ora)
+            holder.modelName.setTextColor(orangeColor)
+        } else {
+            val defaultColor = MaterialColors.getColor(holder.itemView, android.R.attr.textColorPrimary)
+            holder.modelName.setTextColor(defaultColor)
+        }
 
-                // ... inside onBindViewHolder ...
-                if (model.apiIdentifier == currentModelId) {
-                    val orangeColor = ContextCompat.getColor(holder.itemView.context, R.color.ora)
-                    holder.modelName.setTextColor(orangeColor)
-                } else {
-                    // Pulls the dynamic primary text color from the current theme (Black for light mode, White for dark mode)
-                    val defaultColor = MaterialColors.getColor(holder.itemView, android.R.attr.textColorPrimary)
-                    holder.modelName.setTextColor(defaultColor)
-                }
         val iconRes = when {
             model.isTranscription -> R.drawable.ic_mic
             model.isImageGenerationCapable -> R.drawable.ic_palette
@@ -62,7 +63,7 @@ class BotModelAdapter(
             else -> R.drawable.ic_person
         }
         holder.modelIcon.setImageResource(iconRes)
-        // NEW: Toggle between LAN and OpenRouter (Cloud) source indicator icons
+
         val sourceIconRes = if (model.isLANModel) {
             R.drawable.ic_lan2
         } else {
@@ -73,17 +74,19 @@ class BotModelAdapter(
         holder.itemView.setOnClickListener {
             onItemClicked(model)
         }
+
         holder.itemView.setOnLongClickListener {
             val apiIdentifier = model.apiIdentifier
             if (apiIdentifier.startsWith("@preset")) {
-                Toast.makeText(holder.itemView.context, "Presets don't have a web page", Toast.LENGTH_SHORT).show()
+                Toast.makeText(holder.itemView.context, "Model is preset, not copied", Toast.LENGTH_SHORT).show()
             } else {
-                val url = "https://openrouter.ai/$apiIdentifier"
-                val intent = Intent(Intent.ACTION_VIEW).setData(url.toUri())
-                try {
-                    holder.itemView.context.startActivity(intent)
-                } catch (e: Exception) {
-                    Toast.makeText(holder.itemView.context, "Could not open browser.", Toast.LENGTH_SHORT).show()
+                val clipboard = holder.itemView.context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                val clip = ClipData.newPlainText("API Identifier", apiIdentifier)
+                clipboard.setPrimaryClip(clip)
+
+                // System shows its own confirmation toast on API 33+
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                    Toast.makeText(holder.itemView.context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
                 }
             }
             true
@@ -113,6 +116,7 @@ class BotModelAdapter(
 
         popupWindow.setBackgroundDrawable(Color.TRANSPARENT.toDrawable())
         popupWindow.isOutsideTouchable = true
+
         val context = anchorView.context
         val rootView = (context as android.app.Activity).window.decorView.findViewById<ViewGroup>(android.R.id.content)
         val dimView = View(context).apply {
@@ -128,6 +132,7 @@ class BotModelAdapter(
         popupWindow.setOnDismissListener {
             rootView.removeView(dimView)
         }
+
         val editItem = menuView.findViewById<TextView>(R.id.menu_edit)
         val deleteItem = menuView.findViewById<TextView>(R.id.menu_delete)
 
@@ -156,9 +161,7 @@ class BotModelAdapter(
         val screenHeight = wm.maximumWindowMetrics.bounds.height()
 
         val spaceBelow = screenHeight - anchorY - anchorHeight
-        val spaceAbove = anchorY
-
-        val showAbove = spaceBelow < popupHeight && spaceAbove >= popupHeight
+        val showAbove = popupHeight in (spaceBelow + 1)..anchorY
 
         if (showAbove) {
             popupWindow.showAsDropDown(anchorView, 0, -anchorHeight - popupHeight)

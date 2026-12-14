@@ -457,7 +457,7 @@
 
                         <com.google.android.material.button.MaterialButton
                             android:id="@+id/chatMemoryMenuButton"
-                            style="?attr/materialButtonOutlinedStyle"
+                            style="@style/Widget.Material3.Button.IconButton.Filled"
                             android:layout_width="48dp"
                             android:layout_height="48dp"
                             android:minWidth="0dp"
@@ -471,8 +471,6 @@
                             android:textStyle="normal"
                             android:textSize="16sp"
                             android:textColor="?android:attr/textColorPrimary"
-                            app:strokeColor="@color/chestnut"
-                            app:strokeWidth="1dp"
                             app:backgroundTint="@color/button_background_col"
                             android:visibility="gone" />
 
@@ -1159,7 +1157,7 @@
                     style="@style/Widget.Material3.Button.IconButton.Filled"
                     android:layout_width="48dp"
                     android:layout_height="48dp"
-                    app:backgroundTint="@color/bgreen"
+                    app:backgroundTint="@color/send_colors"
                     app:cornerRadius="24dp"
                     app:icon="@drawable/ic_send"
                     app:iconGravity="textStart"
@@ -1204,7 +1202,7 @@
                     android:insetLeft="0dp"
                     android:insetRight="0dp"
                     app:iconTint="#A8A8A8"
-                    app:backgroundTint="@color/sysbutton_background_col" />
+                    app:backgroundTint="@color/button_background_col" />
             </LinearLayout>
         </LinearLayout>
     </LinearLayout>

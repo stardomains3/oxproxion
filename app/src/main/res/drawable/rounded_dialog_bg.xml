@@ -4,7 +4,7 @@
     <!-- Set the background color to match your app's theme (e.g., a dark color based on your layout's colors like #C2C2C2 or #ffffff). Adjust as needed. -->
     <solid android:color="?attr/colorSurfaceVariant" /> <!-- Example: Dark background; change to your preferred color -->
     <stroke
-        android:width="2dp"
+        android:width="1dp"
         android:color="@color/chestnut" />
     <padding
         android:left="6dp" android:top="6dp"

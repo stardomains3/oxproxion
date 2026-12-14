@@ -47,7 +47,7 @@
                     android:layout_marginTop="10dp"
                     android:text="Save"
                     android:textColor="?android:attr/textColorPrimary"
-                    app:strokeColor="@color/chestnut"
+                    app:strokeColor="?attr/colorOutline"
                     app:strokeWidth="1dp"
                     app:backgroundTint="?attr/colorSurface" />
                 <View

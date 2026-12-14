@@ -23,7 +23,7 @@ object OpenRouterOAuthManager {
 
     private const val TAG = "OR_OAUTH"
     private const val REDIRECT_SCHEME_URI = "oxproxion://oauth-done"
-    private const val FLOW_TIMEOUT_MS = 3 * 60 * 1000L
+    private const val FLOW_TIMEOUT_MS = 5 * 60 * 1000L
 
     @Volatile
     private var serverSocket: ServerSocket? = null

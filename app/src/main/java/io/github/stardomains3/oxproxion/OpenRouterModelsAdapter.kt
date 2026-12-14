@@ -1,6 +1,10 @@
 package io.github.stardomains3.oxproxion
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -49,6 +53,7 @@ class OpenRouterModelsAdapter(
         holder.itemView.setOnClickListener {
             onItemClicked(model)
         }
+
         holder.openIcon.setOnClickListener {
             val url = "https://openrouter.ai/${model.apiIdentifier}"
             val intent = Intent(Intent.ACTION_VIEW).setData(url.toUri())
@@ -58,13 +63,20 @@ class OpenRouterModelsAdapter(
                 Toast.makeText(holder.itemView.context, "Could not open browser.", Toast.LENGTH_SHORT).show()
             }
         }
+
         holder.itemView.setOnLongClickListener {
-            val url = "https://openrouter.ai/${model.apiIdentifier}"
-            val intent = Intent(Intent.ACTION_VIEW).setData(url.toUri())
-            try {
-                holder.itemView.context.startActivity(intent)
-            } catch (e: Exception) {
-                Toast.makeText(holder.itemView.context, "Could not open browser.", Toast.LENGTH_SHORT).show()
+            val apiIdentifier = model.apiIdentifier
+            if (apiIdentifier.startsWith("@preset")) {
+                Toast.makeText(holder.itemView.context, "Model is preset, not copied", Toast.LENGTH_SHORT).show()
+            } else {
+                val clipboard = holder.itemView.context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                val clip = ClipData.newPlainText("API Identifier", apiIdentifier)
+                clipboard.setPrimaryClip(clip)
+
+                // System shows its own confirmation toast on API 33+
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                    Toast.makeText(holder.itemView.context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
+                }
             }
             true
         }

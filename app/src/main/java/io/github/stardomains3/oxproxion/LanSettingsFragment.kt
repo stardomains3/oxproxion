@@ -4,6 +4,7 @@ import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ObjectAnimator
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Rect
 import android.os.Bundle
@@ -37,7 +38,7 @@ class LanSettingsFragment : Fragment(R.layout.fragment_settings_lan) {
     ) { granted ->
         if (!granted) {
             view?.findViewById<MaterialSwitch>(R.id.wgAutoSwitch)?.isChecked = false
-            view?.findViewById<View>(R.id.wgConfigContainer)?.visibility = View.GONE
+            view?.findViewById<View>(R.id.wgConfigContainer)?.isVisible = false
             Toast.makeText(
                 requireContext(),
                 "WireGuard tunnel control permission denied — auto-activation stays off.",
@@ -53,8 +54,8 @@ class LanSettingsFragment : Fragment(R.layout.fragment_settings_lan) {
         val prefs = SharedPreferencesHelper(requireContext())
         val scrollView = view.findViewById<ScrollView>(R.id.lanScroll)
         val urlLayout = view.findViewById<TextInputLayout>(R.id.lanUrlInputLayout)
-        val apiKeyLayout = view.findViewById<TextInputLayout>(R.id.lanApiKeyInputLayout)
         val editTextUrl = view.findViewById<TextInputEditText>(R.id.edit_text_lan_url)
+        val apiKeyLayout = view.findViewById<TextInputLayout>(R.id.lanApiKeyInputLayout)
         val editTextApiKey = view.findViewById<TextInputEditText>(R.id.edit_text_lan_api_key)
         val radioGroup = view.findViewById<RadioGroup>(R.id.providerRadioGroup)
         val tlsSection = view.findViewById<View>(R.id.tlsSection)
@@ -98,14 +99,15 @@ class LanSettingsFragment : Fragment(R.layout.fragment_settings_lan) {
         editTextAdminKey.setText(initialAdminKey)
         wgAutoSwitch.isChecked = initialWgEnabled
         wgTunnelNameInput.setText(initialWgTunnel)
-        wgConfigContainer.visibility = if (initialWgEnabled) View.VISIBLE else View.GONE
+        wgConfigContainer.isVisible = initialWgEnabled
 
         fun updateAdminKeyVisibility(checkedId: Int) {
             val show = checkedId == R.id.radio_olmx
-            adminKeyLabel.visibility = if (show) View.VISIBLE else View.GONE
-            adminKeyHint.visibility = if (show) View.VISIBLE else View.GONE
-            adminKeyLayout.visibility = if (show) View.VISIBLE else View.GONE
+            adminKeyLabel.isVisible = show
+            adminKeyHint.isVisible = show
+            adminKeyLayout.isVisible = show
         }
+
         fun scrollToView(target: View) {
             // post {} so any just-revealed views are measured/laid out first
             target.post {
@@ -116,23 +118,58 @@ class LanSettingsFragment : Fragment(R.layout.fragment_settings_lan) {
             }
         }
 
-        fun scrollToAdminKey() = scrollToView(adminKeyLayout)
-        fun scrollToApiKey() = scrollToView(apiKeyLayout)
         updateAdminKeyVisibility(radioGroup.checkedRadioButtonId)
+
+        // ---- Unsaved changes tracking ----
+        fun hasUnsavedChanges(): Boolean {
+            return editTextAdminKey.text?.toString()?.trim().orEmpty() != initialAdminKey ||
+                    editTextUrl.text?.toString()?.trim().orEmpty() != initialUrl ||
+                    editTextApiKey.text?.toString()?.trim().orEmpty() != initialApiKey ||
+                    tlsSwitch.isChecked != initialTls ||
+                    radioGroup.checkedRadioButtonId != initialRadioId ||
+                    wgAutoSwitch.isChecked != initialWgEnabled ||
+                    wgTunnelNameInput.text?.toString()?.trim().orEmpty() != initialWgTunnel
+        }
+
+        val defaultSaveStrokeColor = btnSave.strokeColor
+        val chestnutStrokeColor = ColorStateList.valueOf(
+            ContextCompat.getColor(requireContext(), R.color.chestnut)
+        )
+        var lastDirty: Boolean? = null
+
+        fun updateSaveButtonState() {
+            val dirty = hasUnsavedChanges()
+            if (dirty == lastDirty) return
+            lastDirty = dirty
+
+            btnSave.strokeColor = if (dirty) chestnutStrokeColor else defaultSaveStrokeColor
+        }
+
+        val dirtyWatcher = object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                updateSaveButtonState()
+            }
+        }
+        editTextApiKey.addTextChangedListener(dirtyWatcher)
+        editTextAdminKey.addTextChangedListener(dirtyWatcher)
+        wgTunnelNameInput.addTextChangedListener(dirtyWatcher)
 
         radioGroup.setOnCheckedChangeListener { _, checkedId ->
             val wasShown = adminKeyLayout.isVisible
             updateAdminKeyVisibility(checkedId)
 
             if (checkedId == R.id.radio_olmx) {
-                if (!wasShown) scrollToAdminKey()
+                if (!wasShown) scrollToView(adminKeyLayout)
             } else {
-                scrollToApiKey()
+                scrollToView(apiKeyLayout)
             }
+            updateSaveButtonState()
         }
 
         wgAutoSwitch.setOnCheckedChangeListener { _, isChecked ->
-            wgConfigContainer.visibility = if (isChecked) View.VISIBLE else View.GONE
+            wgConfigContainer.isVisible = isChecked
 
             if (isChecked) {
                 scrollView.post {
@@ -142,17 +179,19 @@ class LanSettingsFragment : Fragment(R.layout.fragment_settings_lan) {
                         scrollView.smoothScrollBy(0, maxScroll - scrollView.scrollY)
                     }
                 }
-            }
 
-            if (isChecked &&
-                ContextCompat.checkSelfPermission(
-                    requireContext(),
-                    "com.wireguard.android.permission.CONTROL_TUNNELS"
-                ) != PackageManager.PERMISSION_GRANTED
-            ) {
-                wgPermissionLauncher.launch("com.wireguard.android.permission.CONTROL_TUNNELS")
+                if (ContextCompat.checkSelfPermission(
+                        requireContext(),
+                        "com.wireguard.android.permission.CONTROL_TUNNELS"
+                    ) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    wgPermissionLauncher.launch("com.wireguard.android.permission.CONTROL_TUNNELS")
+                }
             }
+            updateSaveButtonState()
         }
+
+        tlsSwitch.setOnCheckedChangeListener { _, _ -> updateSaveButtonState() }
 
         // ---- WireGuard info icon ----
         wgInfoIcon.setOnClickListener {
@@ -182,13 +221,9 @@ class LanSettingsFragment : Fragment(R.layout.fragment_settings_lan) {
             dialog.window?.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg)
         }
 
-        // ---- https detection: reveal + theme-aware pulse + scroll ----
-        fun applyHttpsVisibility(isHttps: Boolean) {
-            tlsSection.visibility = if (isHttps) View.VISIBLE else View.GONE
-        }
-
+        // ---- https detection: reveal + theme-aware pulse + scroll + dirty check ----
         var wasHttps = initialUrl.startsWith("https://", ignoreCase = true)
-        applyHttpsVisibility(wasHttps)
+        tlsSection.isVisible = wasHttps
 
         editTextUrl.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
@@ -197,7 +232,7 @@ class LanSettingsFragment : Fragment(R.layout.fragment_settings_lan) {
             override fun afterTextChanged(s: Editable?) {
                 urlLayout.error = null
                 val isHttps = s?.toString()?.trim()?.startsWith("https://", ignoreCase = true) == true
-                applyHttpsVisibility(isHttps)
+                tlsSection.isVisible = isHttps
 
                 if (isHttps && !wasHttps) {
                     val pulseStart = MaterialColors.getColor(
@@ -231,6 +266,7 @@ class LanSettingsFragment : Fragment(R.layout.fragment_settings_lan) {
                     }
                 }
                 wasHttps = isHttps
+                updateSaveButtonState()
             }
         })
 
@@ -293,21 +329,6 @@ class LanSettingsFragment : Fragment(R.layout.fragment_settings_lan) {
 
         styleAllSwitches(view, R.id.insecureLanTlsSwitch, R.id.wgAutoSwitch)
 
-        // ---- Unsaved changes check ----
-        fun hasUnsavedChanges(): Boolean {
-            val currentAdminKey = editTextAdminKey.text?.toString()?.trim().orEmpty()
-            val currentUrl = editTextUrl.text?.toString()?.trim().orEmpty()
-            val currentApiKey = editTextApiKey.text?.toString()?.trim().orEmpty()
-            val currentWgTunnel = wgTunnelNameInput.text?.toString()?.trim().orEmpty()
-            return currentAdminKey != initialAdminKey ||
-                    currentUrl != initialUrl ||
-                    currentApiKey != initialApiKey ||
-                    tlsSwitch.isChecked != initialTls ||
-                    radioGroup.checkedRadioButtonId != initialRadioId ||
-                    wgAutoSwitch.isChecked != initialWgEnabled ||
-                    currentWgTunnel != initialWgTunnel
-        }
-
         fun handleBackNavigation() {
             if (!hasUnsavedChanges()) {
                 parentFragmentManager.popBackStack()
@@ -337,5 +358,8 @@ class LanSettingsFragment : Fragment(R.layout.fragment_settings_lan) {
                 }
             }
         )
+
+        updateSaveButtonState()
     }
 }
+

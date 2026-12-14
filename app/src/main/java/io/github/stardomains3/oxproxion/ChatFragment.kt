@@ -276,6 +276,10 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
     private lateinit var localNetworkPermissionLauncher: ActivityResultLauncher<String>
     private lateinit var locationPermissionLauncher: ActivityResultLauncher<String>
     private lateinit var notificationPolicyLauncher: ActivityResultLauncher<Intent>
+    private var readerLayoutListener: View.OnLayoutChangeListener? = null
+    private var lastCenteredRvH = -1
+    private var lastCenteredItemH = -1
+    private var lastCenteredPos = -1
     private lateinit var imagePicker: ActivityResultLauncher<Intent>  // Renamed for clarity (gallery picker)
     private lateinit var folderPickerLauncher: ActivityResultLauncher<Uri?>
     private lateinit var layoutManager: LinearLayoutManager
@@ -657,11 +661,15 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
         if (amoledBg) {
             // Sets the background to solid black
             buttonsRow2.setBackgroundColor("#000000".toColorInt())
+            headerContainer.setBackgroundResource(R.drawable.rounded_no_topbar)
         } else {
             // Sets the background to your XML drawable resource
             buttonsRow2.setBackgroundResource(R.drawable.bg_charcoal_rounded)
+            headerContainer.setBackgroundResource(R.drawable.rounded_dialog_bg)
         }
-        applyHeaderButtonStrokes(amoledBg)
+        val colorRes = if (amoledBg) R.color.button_background_col_amoled else R.color.send_colors
+        sendChatButton.backgroundTintList = ContextCompat.getColorStateList(requireContext(), colorRes)
+        //applyHeaderButtonStrokes(amoledBg)
         topBarLayout.setBackgroundResource(
             if (amoledBg) R.drawable.bg_rounded_lin_blacker else R.drawable.bg_rounded_lin
         )
@@ -822,20 +830,22 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
             setBackgroundColor(Color.argb(204, 0, 0, 0))   // same 0.8 black you had
 
             setOnTouchListener { _, event ->
-                if (event.action != MotionEvent.ACTION_DOWN) return@setOnTouchListener false
+                if (event.actionMasked != MotionEvent.ACTION_DOWN) return@setOnTouchListener false
                 if (!headerContainer.isVisible) return@setOnTouchListener false
+
                 val x = event.rawX
                 val y = event.rawY
-                when {
-                    // Inside the menu popup → pass through
-                    !isTouchOutsideHeader(x, y) -> false
 
-                    else -> {
-                        hideMenu()
-                        menuClosedByTouch = true
-                        isTouchInside(chatFrameView, x, y)
-                    }
-                }
+                // Tap on the toggle itself → let the button handle it, do NOT dismiss here
+                //if (isTouchInside(menuButton, x, y)) return@setOnTouchListener false
+
+                // Tap inside the popup → pass through to the menu
+                if (!isTouchOutsideHeader(x, y)) return@setOnTouchListener false
+
+                // Any other tap → dismiss (and consume so it doesn't leak to views below)
+                hideMenu()
+                menuClosedByTouch = true
+                true
             }
 
         }
@@ -887,8 +897,8 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
                 }
 
                 toolApprovalDialog = MaterialAlertDialogBuilder(
-                    requireContext(),
-                    com.google.android.material.R.style.ThemeOverlay_Material3_MaterialAlertDialog_Centered
+                    requireContext()
+                   // com.google.android.material.R.style.ThemeOverlay_Material3_MaterialAlertDialog_Centered
                 )
                     .setView(dialogView)
                     .setOnCancelListener { viewModel.denyPendingTools() }   // tap-outside = deny, never dangle
@@ -1071,7 +1081,7 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
                                 }
                             }
                         }
-                    } else if (currentLen > lastContentLength && !hasScrolled) {
+                    } else if (currentLen > lastContentLength && !hasScrolled && !isReadingMode && !pendingReaderMode) {
                         lastContentLength = currentLen
                         chatRecyclerView.post {
                             chatRecyclerView.post {
@@ -1127,10 +1137,7 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
             resetChatButton.isEnabled = hasMessages
             updateMenuRowVisibilities()
             // NEW: consume pending reader-mode request from notification
-            if (pendingReaderMode) {
-                pendingReaderMode = false
-                chatRecyclerView.postDelayed({ enterReaderModeFromNotification() }, 100)
-            }
+
         }
 
         fun areAnimationsEnabled(context: Context): Boolean {
@@ -1202,6 +1209,7 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
                                 readerFocusPosition = lastPos
                                 chatAdapter.setReaderFocus(lastPos)
                                 centerFocusedItem(lastPos)
+                                installReaderDismissListener()
                             } else {
                                 toggleReadingMode(lastPos)
                             }
@@ -1761,9 +1769,20 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
         }
         // end onviewcreated
     }
-
+    /** AMOLED only counts when we're actually in a dark context. */
+    private fun isAmoledActive(): Boolean {
+        val effectiveDark = when (sharedPreferencesHelper.getThemeMode()) {
+            SharedPreferencesHelper.THEME_DARK -> true
+            SharedPreferencesHelper.THEME_LIGHT -> false
+            else -> (resources.configuration.uiMode and
+                    Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        }
+        return effectiveDark && sharedPreferencesHelper.isAmoledModeEnabled()
+    }
     private fun updateSystemMessageButtonState() {
         val selectedSystemMessage = sharedPreferencesHelper.getSelectedSystemMessage()
+        val colorRes = if (isAmoledActive()) R.color.button_background_col_amoled else R.color.button_background_col
+        systemMessageButton.backgroundTintList = ContextCompat.getColorStateList(requireContext(), colorRes)
         systemMessageButton.isSelected = !selectedSystemMessage.isDefault
         updateChatEditTextHint()
     }
@@ -3187,7 +3206,7 @@ $cleanContent
         val headerRight = headerLeft + headerContainer.width
         val headerBottom = headerTop + headerContainer.height
 
-        return x < headerLeft || x > headerRight || y < headerTop || y > headerBottom
+        return x !in headerLeft..headerRight || y < headerTop || y > headerBottom
     }
 
     private fun updateInitialUI() {
@@ -4732,27 +4751,28 @@ $cleanContent
     }
 
     fun enterReaderModeFromNotification() {
-        // Retry until the adapter has data, max ~1s
+        pendingReaderMode = true
         viewLifecycleOwner.lifecycleScope.launch {
-            var attempts = 0
-            while (attempts < 20) {
-                val lastPos = chatAdapter.lastAssistantPosition()
-                if (lastPos != null) {
-                    if (!isReadingMode) {
-                        toggleReadingMode(lastPos)
-                    } else {
-                        readerFocusPosition = lastPos
-                        applyReadingMode()
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                if (!pendingReaderMode) return@repeatOnLifecycle
+                repeat(20) {
+                    val lastPos = chatAdapter.lastAssistantPosition()
+                    if (lastPos != null) {
+                        pendingReaderMode = false
+                        if (!isReadingMode) {
+                            toggleReadingMode(lastPos)
+                        } else {
+                            readerFocusPosition = lastPos
+                            applyReadingMode()
+                        }
+                        return@repeatOnLifecycle
                     }
-                    return@launch
+                    delay(50.milliseconds)
                 }
-                delay(50.milliseconds)
-                attempts++
             }
-            // Data never arrived — fall back to the observer-consumed flag
-            pendingReaderMode = true
         }
     }
+
 
     /*private fun applyReadingFocusDim() {
         val shouldDim = isReadingMode && sharedPreferencesHelper.getReadingFocusDimEnabled()
@@ -4852,13 +4872,16 @@ $cleanContent
     }
 
     private fun tryCenter(position: Int): Boolean {
-        if (chatRecyclerView.height == 0 || chatRecyclerView.isEmpty() || chatRecyclerView.isLayoutRequested) {
+        if (chatRecyclerView.height == 0 ||
+            chatRecyclerView.isEmpty() ||
+            chatRecyclerView.isLayoutRequested ||
+            chatRecyclerView.hasPendingAdapterUpdates()
+        ) {
             return false
         }
 
         val vh = chatRecyclerView.findViewHolderForAdapterPosition(position)
         if (vh == null) {
-            // Scroll off-screen item into view while alpha is still 0f so the top-aligned frame never renders
             layoutManager.scrollToPositionWithOffset(position, 0)
             return false
         }
@@ -4867,21 +4890,52 @@ $cleanContent
         val itemH = vh.itemView.height
         if (itemH == 0) return false
 
+        applyCenterPadding(position, rvH, itemH)
+        installReaderLayoutListener()
+
+        chatRecyclerView.doOnPreDraw {
+            chatRecyclerView.alpha = 1f
+        }
+        return true
+    }
+    private fun installReaderLayoutListener() {
+        if (readerLayoutListener != null) return
+        readerLayoutListener = View.OnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+            val pos = readerFocusPosition ?: return@OnLayoutChangeListener
+            val rvH = bottom - top
+            val vh = chatRecyclerView.findViewHolderForAdapterPosition(pos) ?: return@OnLayoutChangeListener
+            val itemH = vh.itemView.height
+            if (rvH > 0 && itemH > 0 && (rvH != lastCenteredRvH || itemH != lastCenteredItemH || pos != lastCenteredPos)) {
+                applyCenterPadding(pos, rvH, itemH)
+            }
+        }
+        chatRecyclerView.addOnLayoutChangeListener(readerLayoutListener)
+    }
+
+    private fun removeReaderLayoutListener() {
+        readerLayoutListener?.let { chatRecyclerView.removeOnLayoutChangeListener(it) }
+        readerLayoutListener = null
+        lastCenteredRvH = -1
+        lastCenteredItemH = -1
+        lastCenteredPos = -1
+    }
+
+    private fun applyCenterPadding(position: Int, rvH: Int, itemH: Int) {
+        lastCenteredRvH = rvH
+        lastCenteredItemH = itemH
+        lastCenteredPos = position
+
         if (originalRvPaddingTop == -1) {
             originalRvPaddingTop = chatRecyclerView.paddingTop
             originalRvPaddingBottom = chatRecyclerView.paddingBottom
         }
 
         val pad = if (itemH >= rvH) 0 else (rvH - itemH) / 2
-
         chatRecyclerView.clipToPadding = false
-        chatRecyclerView.setPadding(0, pad, 0, pad)
-        layoutManager.scrollToPositionWithOffset(position, 0)
-
-        chatRecyclerView.doOnPreDraw {
-            chatRecyclerView.alpha = 1f
+        if (chatRecyclerView.paddingTop != pad || chatRecyclerView.paddingBottom != pad) {
+            chatRecyclerView.setPadding(0, pad, 0, pad)
         }
-        return true
+        layoutManager.scrollToPositionWithOffset(position, 0)
     }
 
 
@@ -4939,6 +4993,7 @@ $cleanContent
             }
             chatRecyclerView.alpha = 1f
             removeReaderDismissListener()
+            removeReaderLayoutListener()
         }
 
 
@@ -6291,7 +6346,11 @@ $cleanContent
             headerContainer.setBackgroundResource(R.drawable.rounded_no_topbar)
         } else if (!isAutoHideEnabled) {
             topBarLayout.visibility = View.VISIBLE
-            headerContainer.setBackgroundResource(R.drawable.rounded_dialog_bg)
+            if (isAmoledActive()) {
+                headerContainer.setBackgroundResource(R.drawable.rounded_no_topbar)
+            } else {
+                headerContainer.setBackgroundResource(R.drawable.rounded_dialog_bg)
+            }
         } else {
             topBarLayout.visibility = if (headerContainer.isVisible) View.VISIBLE else View.GONE
             headerContainer.setBackgroundResource(R.drawable.rounded_no_topbar)

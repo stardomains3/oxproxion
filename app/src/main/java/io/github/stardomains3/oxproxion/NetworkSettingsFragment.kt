@@ -3,7 +3,6 @@ package io.github.stardomains3.oxproxion
 import android.content.ActivityNotFoundException
 import android.os.Bundle
 import android.view.View
-import android.view.ViewGroup
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.browser.customtabs.CustomTabsIntent
@@ -19,12 +18,20 @@ import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.radiobutton.MaterialRadioButton
 import com.google.android.material.textfield.TextInputEditText
 import kotlinx.coroutines.launch
-import kotlin.compareTo
-import kotlin.toString
+import android.content.res.ColorStateList
+import android.text.Editable
+import android.text.TextWatcher
+import android.widget.RadioGroup
+import androidx.core.content.ContextCompat
+
 
 class NetworkSettingsFragment : Fragment(R.layout.fragment_settings_network) {
     // keep references as fields so refreshButtons() can reach them
     private lateinit var orClearButton: MaterialButton
+    private lateinit var proxySaveButton: MaterialButton
+    private lateinit var proxyModeGroup: RadioGroup
+    private var defaultSaveStrokeColor: ColorStateList? = null
+
     private lateinit var braveClearButton: MaterialButton
     private lateinit var braveSetButton: MaterialButton
     private lateinit var orSetButton: MaterialButton
@@ -82,11 +89,26 @@ class NetworkSettingsFragment : Fragment(R.layout.fragment_settings_network) {
         proxyModeSocks = view.findViewById(R.id.proxyModeSocks)
         proxyHostInput = view.findViewById(R.id.proxyHostInput)
         proxyPortInput = view.findViewById(R.id.proxyPortInput)
-        val proxySaveButton = view.findViewById<MaterialButton>(R.id.proxySaveButton)
+        proxySaveButton = view.findViewById(R.id.proxySaveButton)
+        proxyModeGroup = view.findViewById(R.id.proxyModeGroup)
+        defaultSaveStrokeColor = proxySaveButton.strokeColor
 
         loadProxyFields()
         proxyEnabledSwitch.styleSwitch()
+// ---- Live "unsaved changes" indicator on the Save button ----
+        val proxyWatcher = object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                updateSaveButtonState()
+            }
+            override fun afterTextChanged(s: Editable?) {}
+        }
 
+        proxyEnabledSwitch.setOnCheckedChangeListener { _, _ -> updateSaveButtonState() }
+        proxyModeGroup.setOnCheckedChangeListener { _, _ -> updateSaveButtonState() }
+        proxyHostInput.addTextChangedListener(proxyWatcher)
+        proxyPortInput.addTextChangedListener(proxyWatcher)
+        updateSaveButtonState()   // initial state (should be "clean")
         // ---- LAN Settings ----
         lanButton.setOnClickListener {
             // hide/add keeps this fragment's view alive, so unsaved proxy
@@ -132,7 +154,7 @@ class NetworkSettingsFragment : Fragment(R.layout.fragment_settings_network) {
             savedMode = candidate.mode
             savedHost = candidate.host
             savedPortText = if (candidate.port > 0) candidate.port.toString() else ""
-
+            updateSaveButtonState()
             val msg = if (candidate.enabled) {
                 "Proxy enabled: ${candidate.host}:${candidate.port}"
             } else {
@@ -166,6 +188,7 @@ class NetworkSettingsFragment : Fragment(R.layout.fragment_settings_network) {
                 .create()
                 .apply {
                     window?.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg_red)
+
                 }
 
             dialog.show()
@@ -195,6 +218,7 @@ class NetworkSettingsFragment : Fragment(R.layout.fragment_settings_network) {
                 .create()
                 .apply {
                     window?.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg_red)
+
                 }
 
             dialog.show()
@@ -259,6 +283,7 @@ class NetworkSettingsFragment : Fragment(R.layout.fragment_settings_network) {
                 .create()
                 .apply {
                     window?.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg)
+
                 }
 
             dialog.show()
@@ -309,6 +334,13 @@ class NetworkSettingsFragment : Fragment(R.layout.fragment_settings_network) {
                 proxyHostInput.text?.toString()?.trim().orEmpty() != savedHost ||
                 proxyPortInput.text?.toString()?.trim().orEmpty() != savedPortText
     }
+    private fun updateSaveButtonState() {
+        proxySaveButton.strokeColor = if (hasUnsavedProxyChanges()) {
+            ColorStateList.valueOf(ContextCompat.getColor(requireContext(), R.color.chestnut))
+        } else {
+            defaultSaveStrokeColor
+        }
+    }
 
     /** Runs [leaveAction] immediately when clean; asks first when there are unsaved edits. */
     private fun confirmLeave(leaveAction: () -> Unit) {
@@ -326,7 +358,6 @@ class NetworkSettingsFragment : Fragment(R.layout.fragment_settings_network) {
             .apply {
                 window?.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg_warn)
             }
-
 
         dialog.show()
     }
