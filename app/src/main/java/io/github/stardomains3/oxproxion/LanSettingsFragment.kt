@@ -216,19 +216,17 @@ class LanSettingsFragment : Fragment(R.layout.fragment_settings_lan) {
                 .setMessage(
                     "Lets you use your home LAN models while you're away from home by " +
                             "automatically bringing up your WireGuard tunnel when your LAN server " +
-                            "isn't directly reachable.\n\n" +
+                            "is not reachable from your current network.\n\n" +
                             "Requirements:\n" +
                             "• The official WireGuard app installed with your home tunnel configured\n" +
                             "• \"Allow remote control apps\" enabled in WireGuard (Settings → Tools)\n" +
                             "• Tunnel toggled on manually at least once so Android's VPN permission is granted\n\n" +
                             "How it works:\n" +
-                            "When you send a message or fetch models with a LAN model, the app connects " +
-                            "directly to your server with no extra check. At home on your LAN, it connects " +
-                            "immediately and nothing else happens. If the connection times out after " +
-                            "3.5 seconds (or fails to route), the app starts your named WireGuard tunnel, " +
-                            "waits until your server answers, and retries automatically. Switching back to " +
-                            "a cloud model shuts the tunnel down again (only if this app started it — a " +
-                            "tunnel you started yourself is never touched)."
+                            "When you attempt to use a LAN model, the app tries to connect directly to your server. " +
+                            "If you are away from home and the connection fails (e.g., times out), the app " +
+                            "automatically activates your specified WireGuard tunnel to establish remote access. " +
+                            "It will retry until the server responds. Switching back to a cloud model shuts the " +
+                            "tunnel down again (only if this app started it — a tunnel you started yourself is never touched)."
                 )
                 .setPositiveButton("Got it", null)
                 .create()

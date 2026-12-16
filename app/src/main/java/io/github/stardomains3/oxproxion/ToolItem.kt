@@ -116,6 +116,13 @@ data class ToolItem(
                 description = "Overwrites an existing file with new content. Use to update or modify files while keeping the same name.",
                 isEnabled = "edit_file" in enabledSet
             ),
+            ToolItem(
+                name = "patch_file",
+                displayName = "Patch File",
+                description = "Experimental: Applies targeted search-and-replace edits to an existing file without rewriting the whole file.",
+                isEnabled = "patch_file" in enabledSet
+            ),
+
 
             ToolItem(
                 name = "copy_file",

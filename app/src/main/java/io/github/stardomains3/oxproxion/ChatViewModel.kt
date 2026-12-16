@@ -1666,6 +1666,48 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             Tool(
                 type = "function",
                 function = FunctionTool(
+                    name = "patch_file",
+                    description = "Applies targeted search-and-replace edits to an existing text file in the Download/oxproxion workspace without rewriting the whole file. Read the file first with 'read_oxproxion_file'. Each 'old_text' must match a unique section of the file verbatim (including indentation and newlines). If a match appears multiple times, include more surrounding lines to make it unique.",
+                    parameters = buildJsonObject {
+                        put("type", "object")
+                        putJsonObject("properties") {
+                            putJsonObject("filepath") {
+                                put("type", "string")
+                                put("description", "Relative path of the existing file (e.g., 'notes.txt' or 'Skills/config.json').")
+                            }
+                            putJsonObject("edits") {
+                                put("type", "array")
+                                put("description", "Ordered list of search-and-replace operations to apply.")
+                                putJsonObject("items") {
+                                    put("type", "object")
+                                    putJsonObject("properties") {
+                                        putJsonObject("old_text") {
+                                            put("type", "string")
+                                            put("description", "Exact existing text to replace. Must match once in the file.")
+                                        }
+                                        putJsonObject("new_text") {
+                                            put("type", "string")
+                                            put("description", "Replacement text (use empty string to delete old_text).")
+                                        }
+                                    }
+                                    putJsonArray("required") {
+                                        add(JsonPrimitive("old_text"))
+                                        add(JsonPrimitive("new_text"))
+                                    }
+                                }
+                            }
+                        }
+                        putJsonArray("required") {
+                            add(JsonPrimitive("filepath"))
+                            add(JsonPrimitive("edits"))
+                        }
+                    }
+                )
+            ),
+
+            Tool(
+                type = "function",
+                function = FunctionTool(
                     name = "web_search",
                     description = "Search the web using the oMLX server's configured web search provider. Returns titles, URLs, snippets, and page excerpts. Use for current events, facts, or anything requiring up-to-date information.",
                     parameters = buildJsonObject {
@@ -2577,6 +2619,32 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     } catch (e: Exception) {
                         "Error: Failed to search – ${e.message}"
+                    }
+                }
+                "patch_file" -> {
+                    try {
+                        val arguments = json.decodeFromString<JsonObject>(toolCall.function.arguments)
+                        val filepath = arguments["filepath"]?.jsonPrimitive?.contentOrNull
+                        val editsArray = arguments["edits"]?.jsonArray
+
+                        if (filepath.isNullOrBlank() || editsArray.isNullOrEmpty()) {
+                            "Error: filepath and a non-empty edits array are required."
+                        } else {
+                            val edits = editsArray.mapNotNull { item ->
+                                val obj = item as? JsonObject ?: return@mapNotNull null
+                                val oldText = obj["old_text"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                                val newText = obj["new_text"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                                oldText to newText
+                            }
+                            if (edits.size != editsArray.size) {
+                                "Error: Each edit item must contain string fields 'old_text' and 'new_text'."
+                            } else {
+                                patchFileViaSaf(filepath, edits)
+                            }
+                        }
+                    } catch (e: Exception) {
+                        Log.e("ToolCall", "Error executing patch_file", e)
+                        "Error patching file: ${e.message}"
                     }
                 }
 
@@ -3607,6 +3675,98 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             .replace("&#39;", "'")
             .replace(Regex("\\s+"), " ")   // collapse whitespace — page dumps have tons of it
             .trim()
+
+
+    private suspend fun patchFileViaSaf(
+        filepath: String,
+        edits: List<Pair<String, String>>
+    ): String = withContext(Dispatchers.IO) {
+        if (filepath.contains("\\") || filepath.contains("..")) {
+            return@withContext "Error: Invalid filepath. Backslashes and parent directories (..) are not allowed."
+        }
+
+        val uriString = sharedPreferencesHelper.getSafFolderUri()
+            ?: return@withContext "Error: Folder permission not granted."
+
+        try {
+            val context = getApplication<Application>().applicationContext
+            val rootDocumentFile = DocumentFile.fromTreeUri(context, uriString.toUri())
+                ?: return@withContext "Error: Could not access workspace."
+
+            val pathParts = filepath.split("/")
+            val filename = pathParts.last()
+            var currentDir = rootDocumentFile
+
+            for (i in 0 until pathParts.size - 1) {
+                val dirName = pathParts[i]
+                if (dirName.isBlank()) continue
+                val nextDir = currentDir.findFile(dirName)
+                if (nextDir == null || !nextDir.isDirectory) {
+                    return@withContext "Error: Directory '$dirName' not found in path."
+                }
+                currentDir = nextDir
+            }
+
+            val targetFile = currentDir.findFile(filename)
+            if (targetFile == null || !targetFile.isFile) {
+                return@withContext "Error: File '$filepath' does not exist. Use 'make_file' to create new files."
+            }
+
+            val rawContent = context.contentResolver.openInputStream(targetFile.uri)?.use { input ->
+                input.bufferedReader().readText()
+            } ?: return@withContext "Error: Could not read file."
+
+            if (rawContent.contains('\u0000')) {
+                return@withContext "Error: Binary files cannot be patched."
+            }
+
+            val usesCrlf = rawContent.contains("\r\n")
+            var working = rawContent.replace("\r\n", "\n")
+
+            // Validate and apply every edit in memory before writing anything to disk
+            edits.forEachIndexed { index, (rawOld, rawNew) ->
+                val oldText = rawOld.replace("\r\n", "\n")
+                val newText = rawNew.replace("\r\n", "\n")
+
+                if (oldText.isEmpty()) {
+                    return@withContext "Error in edit #${index + 1}: 'old_text' cannot be empty."
+                }
+                if (oldText == newText) {
+                    return@withContext "Error in edit #${index + 1}: 'old_text' and 'new_text' are identical."
+                }
+
+                val firstIdx = working.indexOf(oldText)
+                if (firstIdx == -1) {
+                    return@withContext "Error in edit #${index + 1}: 'old_text' not found in '$filepath'. Call 'read_oxproxion_file' to verify exact text and whitespace."
+                }
+
+                val secondIdx = working.indexOf(oldText, firstIdx + 1)
+                if (secondIdx != -1) {
+                    return@withContext "Error in edit #${index + 1}: 'old_text' matched multiple locations in '$filepath'. Include more surrounding context lines so it matches only once."
+                }
+
+                working = working.replaceRange(firstIdx, firstIdx + oldText.length, newText)
+            }
+
+            val finalContent = if (usesCrlf) working.replace("\n", "\r\n") else working
+
+            val outStream = try {
+                context.contentResolver.openOutputStream(targetFile.uri, "wt")
+            } catch (_: Exception) {
+                context.contentResolver.openOutputStream(targetFile.uri, "w")
+            } ?: return@withContext "Error: Could not open file for writing."
+
+            outStream.use { output ->
+                output.write(finalContent.toByteArray(Charsets.UTF_8))
+                output.flush()
+            }
+
+            "Successfully applied ${edits.size} edit(s) to '$filepath'."
+        } catch (e: Exception) {
+            Log.e("PatchFile", "Error patching file", e)
+            "Error patching file: ${e.message}"
+        }
+    }
 
     private suspend fun editFileViaSaf(
         filepath: String,
