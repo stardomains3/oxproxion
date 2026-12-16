@@ -11,6 +11,7 @@ import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.plugins.ClientRequestException
 import io.ktor.client.plugins.ServerResponseException
+import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
@@ -18,6 +19,7 @@ import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import kotlinx.coroutines.TimeoutCancellationException
@@ -88,7 +90,7 @@ class LlmService(
             false
         } else null
 
-        val authHeader = "Bearer $apiKey"
+
         val chatRequest = ChatRequest(
             model = modelId,
             messages = messages,
@@ -105,10 +107,11 @@ class LlmService(
         suspend fun doPost(markConnected: () -> Unit): HttpResponse =
             withTimeout(SUGGESTION_TIMEOUT_MS.milliseconds) {
                 activeClient.post(endpoint) {
-                    header("Authorization", authHeader)
+                    applyOptionalBearer(apiKey)
                     contentType(ContentType.Application.Json)
                     setBody(chatRequest)
                 }.also { markConnected() }
+
             }
 
         return try {
@@ -157,7 +160,12 @@ class LlmService(
             null
         }
     }
-
+    private fun HttpRequestBuilder.applyOptionalBearer(apiKey: String?) {
+        val key = apiKey?.trim().orEmpty()
+        if (key.isNotEmpty() && key != "any-non-empty-string") {
+            header(HttpHeaders.Authorization, "Bearer $key")
+        }
+    }
 
     suspend fun getRemainingCredits(apiKey: String): Double? {
         if (apiKey.isBlank()) {

@@ -1367,14 +1367,21 @@ class SharedPreferencesHelper(context: Context) {
     }
 
     fun getLanApiKey(): String {
-        return mainPrefs.getString(LAN_API_KEY, "any-non-empty-string") ?: "any-non-empty-string"
+        val stored = mainPrefs.getString(LAN_API_KEY, "")?.trim().orEmpty()
+        return if (stored == "any-non-empty-string") "" else stored
     }
 
     fun setLanApiKey(apiKey: String?) {
+        val cleaned = apiKey?.trim().orEmpty()
         mainPrefs.edit {
-            putString(LAN_API_KEY, apiKey ?: "any-non-empty-string")  // ALWAYS non-blank
+            if (cleaned.isEmpty() || cleaned == "any-non-empty-string") {
+                remove(LAN_API_KEY)
+            } else {
+                putString(LAN_API_KEY, cleaned)
+            }
         }
     }
+
 
     fun getLanEndpoint(): String? {
         // May be null if the user never set a value

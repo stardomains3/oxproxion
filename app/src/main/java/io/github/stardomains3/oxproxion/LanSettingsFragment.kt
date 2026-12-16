@@ -192,6 +192,22 @@ class LanSettingsFragment : Fragment(R.layout.fragment_settings_lan) {
         }
 
         tlsSwitch.setOnCheckedChangeListener { _, _ -> updateSaveButtonState() }
+        val serverTypeInfoIcon = view.findViewById<View>(R.id.serverTypeInfoIcon)
+        serverTypeInfoIcon.setOnClickListener {
+            val dialog = MaterialAlertDialogBuilder(requireContext())
+                .setTitle("Supported servers & endpoints")
+                .setMessage(
+                    "Works with local network IPs, Tailscale/VPN addresses, and remote HTTPS domains with custom ports.\n\n" +
+                            "• Other OpenAI-compatible servers (vLLM, LiteLLM, SGLang, LocalAI, proxies): select \"llama.cpp (or generic OpenAI-compatible)\"\n" +
+                            "• API Key: leave blank for keyless servers; no Authorization header is sent\n" +
+                            "• Models: after saving, fetch models from /v1/models in the model picker, or add a custom model ID marked as LAN if your endpoint doesn't list models"
+                )
+                .setPositiveButton("Got it", null)
+                .create()
+
+            dialog.show()
+            dialog.window?.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg)
+        }
 
         // ---- WireGuard info icon ----
         wgInfoIcon.setOnClickListener {

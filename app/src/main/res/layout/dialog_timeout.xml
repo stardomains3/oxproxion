@@ -23,9 +23,15 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:hint="Minutes (1‑45)"
-        app:boxStrokeColor="?android:attr/textColorPrimary"
-        app:hintTextColor="?android:attr/textColorPrimary"
-        android:textColor="?android:attr/textColorPrimary"
+        app:boxBackgroundColor="?attr/colorSurface"
+        app:boxCornerRadiusBottomEnd="12dp"
+        app:boxCornerRadiusBottomStart="12dp"
+        app:boxCornerRadiusTopEnd="12dp"
+        app:boxCornerRadiusTopStart="12dp"
+        app:boxStrokeColor="@color/text_input_stroke_color"
+        app:boxStrokeWidth="1dp"
+        app:boxStrokeWidthFocused="2dp"
+        app:hintTextColor="?android:attr/textColorSecondary"
         app:boxBackgroundMode="outline">
 
         <com.google.android.material.textfield.TextInputEditText

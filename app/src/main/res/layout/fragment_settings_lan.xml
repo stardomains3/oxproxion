@@ -11,11 +11,12 @@
         android:id="@+id/toolbar"
         android:layout_width="match_parent"
         android:layout_height="?attr/actionBarSize"
-        app:title="LAN Server"
+        app:title="LAN / Custom Server"
         app:titleTextColor="?android:attr/textColorPrimary"
         android:background="?attr/colorSurface"
         app:navigationIconTint="?attr/colorOnSurfaceVariant"
         app:navigationIcon="@drawable/is_backarrow" />
+
 
     <ScrollView
         android:id="@+id/lanScroll"
@@ -57,6 +58,7 @@
                     android:layout_marginBottom="16dp"
                     android:background="#1A000000" />
                 <!-- Endpoint URL -->
+                <!-- Endpoint URL -->
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -69,7 +71,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
-                    android:text="Example: http://10.0.0.23:11434"
+                    android:text="Example: http://10.0.0.23:11434 or https://my-server.com:8080"
                     android:textColor="#8A8A8A"
                     android:textSize="12sp" />
 
@@ -80,7 +82,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
                     app:boxBackgroundColor="?attr/colorSurface"
-                    android:hint="Enter LAN endpoint URL"
+                    android:hint="Enter LAN or custom endpoint URL"
                     app:boxCornerRadiusBottomEnd="12dp"
                     app:boxCornerRadiusBottomStart="12dp"
                     app:boxCornerRadiusTopEnd="12dp"
@@ -90,6 +92,7 @@
                     app:boxStrokeWidthFocused="2dp"
                     app:hintTextColor="?android:attr/textColorSecondary"
                     app:boxBackgroundMode="outline">
+
 
                     <com.google.android.material.textfield.TextInputEditText
                         android:id="@+id/edit_text_lan_url"
@@ -152,13 +155,31 @@
                     android:background="#1A000000" />
 
                 <!-- Provider -->
-                <TextView
+                <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="Server Type"
-                    android:textColor="?android:attr/textColorPrimary"
-                    android:textSize="16sp"
-                    android:textStyle="bold" />
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="Server Type"
+                        android:textColor="?android:attr/textColorPrimary"
+                        android:textSize="16sp"
+                        android:textStyle="bold" />
+
+                    <ImageView
+                        android:id="@+id/serverTypeInfoIcon"
+                        android:layout_width="24dp"
+                        android:layout_height="24dp"
+                        android:layout_marginEnd="8dp"
+                        android:src="@drawable/ic_info"
+                        android:contentDescription="Server type information"
+                        app:tint="?android:attr/textColorSecondary"
+                        android:background="?attr/selectableItemBackgroundBorderless" />
+                </LinearLayout>
 
                 <RadioGroup
                     android:id="@+id/providerRadioGroup"
@@ -168,38 +189,10 @@
                     android:orientation="vertical">
 
                     <RadioButton
-                        android:id="@+id/radio_ollama"
+                        android:id="@+id/radio_nativ"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Ollama"
-                        android:textColor="?android:attr/textColorPrimary" />
-
-                    <RadioButton
-                        android:id="@+id/radio_lm_studio"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="LM Studio"
-                        android:textColor="?android:attr/textColorPrimary" />
-
-                    <RadioButton
-                        android:id="@+id/radio_llama_cpp"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="llama.cpp"
-                        android:textColor="?android:attr/textColorPrimary" />
-
-                    <RadioButton
-                        android:id="@+id/radio_mlx_lm"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="MLX LM"
-                        android:textColor="?android:attr/textColorPrimary" />
-
-                    <RadioButton
-                        android:id="@+id/radio_hermes_agent"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="Hermes Agent"
+                        android:text="Nativ"
                         android:textColor="?android:attr/textColorPrimary" />
 
                     <RadioButton
@@ -210,18 +203,48 @@
                         android:textColor="?android:attr/textColorPrimary" />
 
                     <RadioButton
-                        android:id="@+id/radio_nativ"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="Nativ"
-                        android:textColor="?android:attr/textColorPrimary" />
-                    <RadioButton
                         android:id="@+id/radio_splash"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:text="Splash"
                         android:textColor="?android:attr/textColorPrimary" />
+
+                    <RadioButton
+                        android:id="@+id/radio_llama_cpp"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="llama.cpp (or generic OpenAI-compatible)"
+                        android:textColor="?android:attr/textColorPrimary" />
+
+                    <RadioButton
+                        android:id="@+id/radio_hermes_agent"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Hermes Agent"
+                        android:textColor="?android:attr/textColorPrimary" />
+
+                    <RadioButton
+                        android:id="@+id/radio_ollama"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Ollama"
+                        android:textColor="?android:attr/textColorPrimary" />
+
+                    <RadioButton
+                        android:id="@+id/radio_mlx_lm"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="MLX LM"
+                        android:textColor="?android:attr/textColorPrimary" />
+
+                    <RadioButton
+                        android:id="@+id/radio_lm_studio"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="LM Studio"
+                        android:textColor="?android:attr/textColorPrimary" />
                 </RadioGroup>
+
 
                 <View
                     android:layout_width="match_parent"
@@ -234,10 +257,11 @@
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="LAN API Key (optional)"
+                    android:text="API Key (optional)"
                     android:textColor="?android:attr/textColorPrimary"
                     android:textSize="16sp"
                     android:textStyle="bold" />
+
 
                 <com.google.android.material.textfield.TextInputLayout
                     style="@style/Widget.Material3.TextInputLayout.OutlinedBox"

@@ -354,7 +354,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
                     callTimeout(timeoutMs, TimeUnit.MILLISECONDS)
                     writeTimeout(30_000L, TimeUnit.MILLISECONDS)
-                    connectTimeout(3_500L, TimeUnit.MILLISECONDS)
+                    connectTimeout(lanConnectTimeoutMs(), TimeUnit.MILLISECONDS)
                 }
             }
         }
@@ -390,7 +390,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
                     callTimeout(timeoutMs, TimeUnit.MILLISECONDS)
                     writeTimeout(30_000L, TimeUnit.MILLISECONDS)
-                    connectTimeout(3_500L, TimeUnit.MILLISECONDS)
+                    connectTimeout(lanConnectTimeoutMs(), TimeUnit.MILLISECONDS)
                 }
             }
         }
@@ -1087,8 +1087,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 return
             }
             activeChatUrl = "$lanEndpoint/v1/chat/completions"
-            val lanKey = sharedPreferencesHelper.getLanApiKey()
-            activeChatApiKey = if (lanKey.isNullOrBlank()) "any-non-empty-string" else lanKey
+            activeChatApiKey = sharedPreferencesHelper.getLanApiKey() // "" when blank
         }
 
         val thinkingMessage = THINKING_MESSAGE
@@ -1242,7 +1241,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                             _toastUiEvent.postValue(Event("LAN endpoint not configured"))
                             return@withContext null
                         }
-                        val lanKey = sharedPreferencesHelper.getLanApiKey()
 
                         val response = executeWithLanFallback(null) { markConnected ->
                             lanTranscriptionHttpClient.submitFormWithBinaryData(
@@ -1258,10 +1256,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                     append("model", modelId)
                                 }
                             ) {
-                                header(
-                                    "Authorization",
-                                    "Bearer ${if (lanKey.isNullOrBlank()) "any-non-empty-string" else lanKey}"
-                                )
+                                applyOptionalBearer(sharedPreferencesHelper.getLanApiKey())
                                 header(HttpHeaders.Connection, "close")
                             }.also { markConnected() }
                         }
@@ -1380,8 +1375,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
         networkJob = viewModelScope.launch {
             try {
-                val lanKey = sharedPreferencesHelper.getLanApiKey()
-
                 val response = withContext(Dispatchers.IO) {
                     executeWithLanFallback(thinkingMessage) { markConnected ->
                         lanHttpClient.submitFormWithBinaryData(
@@ -1394,10 +1387,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                 append("model", modelId)
                             }
                         ) {
-                            header(
-                                "Authorization",
-                                "Bearer ${if (lanKey.isNullOrBlank()) "any-non-empty-string" else lanKey}"
-                            )
+                            applyOptionalBearer(sharedPreferencesHelper.getLanApiKey())
                         }.also { markConnected() }
                     }
                 }
@@ -1535,8 +1525,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 return
             }
             activeChatUrl = "$lanEndpoint/v1/chat/completions"
-            val lanKey = sharedPreferencesHelper.getLanApiKey()
-            activeChatApiKey = if (lanKey.isNullOrBlank()) "any-non-empty-string" else lanKey
+            activeChatApiKey = sharedPreferencesHelper.getLanApiKey() // "" when blank
         }
 
         networkJob = viewModelScope.launch {
@@ -3536,7 +3525,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
             try {
                 val response = lanHttpClient.post("$lanEndpoint/v1/web/search") {
-                    header("Authorization", lanAuthHeaderValue())
+                    applyOptionalBearer(sharedPreferencesHelper.getLanApiKey())
                     contentType(ContentType.Application.Json)
                     setBody(buildJsonObject {
                         put("query", JsonPrimitive(query))
@@ -4447,7 +4436,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 executeWithLanFallback(thinkingMessage) { markConnected ->
                     lanHttpClient.preparePost(activeChatUrl) {
-                        header("Authorization", "Bearer $activeChatApiKey")
+                        applyOptionalBearer(activeChatApiKey)
                         contentType(ContentType.Application.Json)
                         setBody(chatRequest)
                     }.execute { httpResponse ->
@@ -5239,7 +5228,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
                 val response = executeWithLanFallback(thinkingMessage) { markConnected ->
                     lanHttpClient.post(activeChatUrl) {
-                        header("Authorization", "Bearer $activeChatApiKey")
+                        applyOptionalBearer(activeChatApiKey)
                         contentType(ContentType.Application.Json)
                         setBody(chatRequest)
                     }.also { markConnected() }
@@ -5718,15 +5707,26 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }
+    private fun io.ktor.client.request.HttpRequestBuilder.applyOptionalBearer(apiKey: String?) {
+        val key = apiKey?.trim().orEmpty()
+        if (key.isNotEmpty() && key != LAN_KEY_PLACEHOLDER) {
+            header(HttpHeaders.Authorization, "Bearer $key")
+        }
+    }
+
+    private fun lanConnectTimeoutMs(): Long =
+        if (isWgAutoConfigured()) 3_500L else 15_000L
 
     fun refreshHttpClient() {
         httpClient.close()
         lanHttpClient.close()
+        lanTranscriptionHttpClient.close()
         httpClient = createHttpClient()
         lanHttpClient = createLanHttpClient()
         lanTranscriptionHttpClient = createTransLanHttpClient()
         llmService = LlmService(httpClient, activeChatUrl)
     }
+
 
     private fun handleSuccessResponse(
         chatResponse: ChatResponse,
@@ -6041,11 +6041,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 return null
             }
 
-            val lanKey = sharedPreferencesHelper.getLanApiKey()
             Triple(
                 activeModel.apiIdentifier,
                 "$lanEndpoint/v1/chat/completions",
-                if (lanKey.isNullOrBlank()) "any-non-empty-string" else lanKey
+                sharedPreferencesHelper.getLanApiKey()
             )
         } else {
             Triple(
@@ -6445,8 +6444,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             if (lanEndpoint.isNullOrBlank()) return null
 
             requestUrl = "$lanEndpoint/v1/chat/completions"
-            val lanKey = sharedPreferencesHelper.getLanApiKey()
-            requestKey = if (lanKey.isNullOrBlank()) "any-non-empty-string" else lanKey
+            requestKey = sharedPreferencesHelper.getLanApiKey()
             modelToUse = _activeChatModel.value ?: return null
         } else {
             if (activeChatApiKey.isBlank()) return null
@@ -6509,7 +6507,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         })
                     }
                     put("stream", JsonPrimitive(false))
-                  //  put("max_tokens", JsonPrimitive(4000))
+                    //  put("max_tokens", JsonPrimitive(4000))
 
                     if (reasoningEffortParam != null) {
                         put("reasoning_effort", JsonPrimitive(reasoningEffortParam))
@@ -6533,7 +6531,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 suspend fun doPost(markConnected: () -> Unit) =
                     withTimeout(23_000L.milliseconds) {
                         client.post(requestUrl) {
-                            header("Authorization", "Bearer $requestKey")
+                            applyOptionalBearer(requestKey)
                             contentType(ContentType.Application.Json)
                             setBody(requestBody)
                         }.also { markConnected() }
@@ -6590,8 +6588,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             if (lanEndpoint.isNullOrBlank()) return null
 
             requestUrl = "$lanEndpoint/v1/chat/completions"
-            val lanKey = sharedPreferencesHelper.getLanApiKey()
-            requestKey = if (lanKey.isNullOrBlank()) "any-non-empty-string" else lanKey
+            requestKey = sharedPreferencesHelper.getLanApiKey()
             modelToUse = _activeChatModel.value ?: return null
         } else {
             if (activeChatApiKey.isBlank()) return null
@@ -6655,7 +6652,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 suspend fun doPost(markConnected: () -> Unit) =
                     withTimeout(15_000L.milliseconds) {
                         client.post(requestUrl) {
-                            header("Authorization", "Bearer $requestKey")
+                            applyOptionalBearer(requestKey)
                             contentType(ContentType.Application.Json)
                             setBody(requestBody)
                         }.also { markConnected() }
@@ -7466,7 +7463,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 try {
                     val response = lanHttpClient.get("$lanEndpoint/v1/models") {
                         timeout { requestTimeoutMillis = 10000 }
-                        header("Authorization", lanAuthHeaderValue())
+                        applyOptionalBearer(sharedPreferencesHelper.getLanApiKey())
                     }
 
                     if (!response.status.isSuccess()) {
@@ -7518,7 +7515,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val response = lanHttpClient.get("$lanEndpoint/v1/models") {
                     timeout { requestTimeoutMillis = 10000 }
-                    header("Authorization", lanAuthHeaderValue())
+                    applyOptionalBearer(sharedPreferencesHelper.getLanApiKey())
                 }
 
                 if (!response.status.isSuccess()) {
@@ -7569,7 +7566,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val lanEndpoint = sharedPreferencesHelper.getLanEndpoint()
             ?: throw IllegalStateException("LAN endpoint not configured.")
         val response = lanHttpClient.post("$lanEndpoint/unload") {
-            header("Authorization", lanAuthHeaderValue())
+            applyOptionalBearer(sharedPreferencesHelper.getLanApiKey())
         }
         if (!response.status.isSuccess()) {
             val errorBody = try {
@@ -7588,7 +7585,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             ?: throw IllegalStateException("LAN endpoint not configured.")
         val response = lanHttpClient.post("$lanEndpoint/v1/models/load") {
             contentType(ContentType.Application.Json)
-            header("Authorization", lanAuthHeaderValue())
+            applyOptionalBearer(sharedPreferencesHelper.getLanApiKey())
             setBody(mapOf("model" to model.apiIdentifier))
         }
         if (!response.status.isSuccess()) {
@@ -7613,7 +7610,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val response = lanHttpClient.get("$lanEndpoint/v1/models/status") {
                     timeout { requestTimeoutMillis = 10000 }
-                    header("Authorization", lanAuthHeaderValue())
+                    applyOptionalBearer(sharedPreferencesHelper.getLanApiKey())
                 }
 
                 if (!response.status.isSuccess()) {
@@ -7707,7 +7704,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             "$lanEndpoint/v1/models/${encodeModelId(model.apiIdentifier)}/load"
         ) {
             contentType(ContentType.Application.Json)
-            header("Authorization", lanAuthHeaderValue())   // main LAN key / placeholder fallback
+            applyOptionalBearer(sharedPreferencesHelper.getLanApiKey())   // main LAN key, only if real
         }
         if (!response.status.isSuccess()) {
             val errorBody = try {
@@ -7727,7 +7724,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             "$lanEndpoint/v1/models/${encodeModelId(model.apiIdentifier)}/unload"
         ) {
             contentType(ContentType.Application.Json)
-            header("Authorization", lanAuthHeaderValue())
+            applyOptionalBearer(sharedPreferencesHelper.getLanApiKey())
         }
         // 400 "Model not loaded" → already unloaded; treat as success
         if (response.status.value == 400) return@withContext true
@@ -7782,7 +7779,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
             val response = lanHttpClient.get("$lanEndpoint/v1/models") {
                 timeout { requestTimeoutMillis = 10000 }
-                header("Authorization", lanAuthHeaderValue())
+                applyOptionalBearer(sharedPreferencesHelper.getLanApiKey())
             }
 
             if (!response.status.isSuccess()) {
@@ -7857,7 +7854,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val response = lanHttpClient.get("$lanEndpoint/v1/models") {
                     timeout { requestTimeoutMillis = 10000 }
-                    header("Authorization", lanAuthHeaderValue())
+                    applyOptionalBearer(sharedPreferencesHelper.getLanApiKey())
                 }
 
                 if (!response.status.isSuccess()) {
@@ -7957,7 +7954,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val response = lanHttpClient.get("$lanEndpoint/v1/models") {
                     timeout { requestTimeoutMillis = 10000 }
-                    header("Authorization", lanAuthHeaderValue())
+                    applyOptionalBearer(sharedPreferencesHelper.getLanApiKey())
                 }
                 if (!response.status.isSuccess()) {
                     throw Exception("Server returned ${response.status}: ${response.status.description}")
@@ -8015,7 +8012,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
         val response = lanHttpClient.post("$lanEndpoint/models/load") {
             contentType(ContentType.Application.Json)
-            header("Authorization", lanAuthHeaderValue())
+            applyOptionalBearer(sharedPreferencesHelper.getLanApiKey())
             setBody(mapOf("model" to model.apiIdentifier))
         }
 
@@ -8045,7 +8042,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
         val response = lanHttpClient.post("$lanEndpoint/models/unload") {
             contentType(ContentType.Application.Json)
-            header("Authorization", lanAuthHeaderValue())
+            applyOptionalBearer(sharedPreferencesHelper.getLanApiKey())
             setBody(mapOf("model" to model.apiIdentifier))
         }
 
@@ -9039,18 +9036,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             // Identity check: never clobber a NEWER pending approval
             if (approvalDeferred === deferred) approvalDeferred = null
         }
-    }
-
-    /**
-     * Bearer value for LAN requests. Real key if the user set one (trimmed);
-     * the historical placeholder otherwise. Never null — some LAN servers
-     * reject a missing Authorization header outright.
-     */
-    private fun lanAuthHeaderValue(): String {
-        val key = sharedPreferencesHelper.getLanApiKey().trim()
-        val effective =
-            if (key.isBlank() || key == LAN_KEY_PLACEHOLDER) LAN_KEY_PLACEHOLDER else key
-        return "Bearer $effective"
     }
 
     // =====================================================================
