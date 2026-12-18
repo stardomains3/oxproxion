@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
 import android.provider.Settings
+import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -17,10 +18,10 @@ import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.toColorInt
-import androidx.fragment.app.Fragment
-import com.google.android.material.materialswitch.MaterialSwitch
 import androidx.core.net.toUri
+import androidx.fragment.app.Fragment
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.materialswitch.MaterialSwitch
 import java.io.File
 
 class ToolsFragment : Fragment(R.layout.fragment_tools) {
@@ -37,11 +38,12 @@ class ToolsFragment : Fragment(R.layout.fragment_tools) {
         locationPermissionLauncher = registerForActivityResult(
             ActivityResultContracts.RequestPermission()
         ) { isGranted: Boolean ->
-            if (isGranted) {
-                Toast.makeText(requireContext(), "Location permission granted", Toast.LENGTH_SHORT).show()
+            val msg = if (isGranted) {
+                "Location permission granted"
             } else {
-                Toast.makeText(requireContext(), "Location permission is required for this tool", Toast.LENGTH_SHORT).show()
+                "Location permission is required for this tool"
             }
+            Toast.makeText(requireContext(), msg, Toast.LENGTH_SHORT).show()
             refreshUI()
         }
 
@@ -68,16 +70,14 @@ class ToolsFragment : Fragment(R.layout.fragment_tools) {
         super.onViewCreated(view, savedInstanceState)
         sharedPreferencesHelper = SharedPreferencesHelper(requireContext())
 
-        // 👇 NEW: Ensure the oxproxion folder exists when fragment opens
-        ensureOxproxionFolderExists()
+        ensureFolderExists()
 
         val toolbar = view.findViewById<com.google.android.material.appbar.MaterialToolbar>(R.id.toolbar)
         toolbar.setNavigationOnClickListener { parentFragmentManager.popBackStack() }
         setupToolsList(view)
     }
 
-    // 👇 NEW: Helper to create the oxproxion folder if it doesn't exist
-    private fun ensureOxproxionFolderExists() {
+    private fun ensureFolderExists() {
         val folderPath = File(
             Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
             "oxproxion"
@@ -99,92 +99,91 @@ class ToolsFragment : Fragment(R.layout.fragment_tools) {
             enabledTools
         }
 
-        var allItems = ToolItem.getAllToolItems(effectiveEnabledSet)
-
-        // Filter Brave
         val braveApiKey = sharedPreferencesHelper.getApiKeyFromPrefs("brave_search_api_key")
         val hasBraveKey = braveApiKey.isNotEmpty()
-        allItems = allItems.filter { item ->
-            if (item.name == "brave_search" || item.name == "brave_news" || item.name == "find_nearby_places") {
-                hasBraveKey
-            } else {
-                true
-            }
-        }
+
         val lanProvider = sharedPreferencesHelper.getLanProvider()
         val activeModelId = sharedPreferencesHelper.getPreferenceModelnew()
-        val activeIsLan = activeModelId?.let { id ->
+        val activeIsLan = activeModelId.let { id ->
             sharedPreferencesHelper.getCustomModels().any { it.apiIdentifier == id && it.isLANModel }
-        } ?: false
+        }
 
-        allItems = allItems.filter { item ->
-            when {
+        val allItems = ToolItem.getAllToolItems(effectiveEnabledSet).filter { item ->
+            val braveAllowed = item.name !in setOf("brave_search", "brave_news", "find_nearby_places") || hasBraveKey
+            val modelAllowed = when {
                 item.name.startsWith("openrouter:") -> !activeIsLan
                 item.name == "web_search" -> activeIsLan && lanProvider == SharedPreferencesHelper.LAN_PROVIDER_OMLX
                 else -> true
             }
+            braveAllowed && modelAllowed
         }
 
-
-        // Check Permissions
         val notificationManager = requireContext().getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
         val hasNotificationPolicy = notificationManager.isNotificationPolicyAccessGranted
-        val hasLocationPermission = ContextCompat.checkSelfPermission(requireContext(), Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        val hasLocationPermission = ContextCompat.checkSelfPermission(
+            requireContext(),
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
         val hasSafPermission = hasFolderPermission()
 
         val inflater = layoutInflater
 
-        for (item in allItems) {
+        for ((name, displayName, description, isEnabled) in allItems) {
             val row = inflater.inflate(R.layout.item_tool_toggle2, container, false)
             val checkBox = row.findViewById<MaterialSwitch>(R.id.checkbox_tool)
             val titleTv = row.findViewById<TextView>(R.id.text_tool_title)
             val descTv = row.findViewById<TextView>(R.id.text_tool_desc)
             val permissionWarning = row.findViewById<TextView>(R.id.text_permission_warning)
+
             checkBox.styleSwitch()
-            titleTv.text = item.displayName
-            descTv.text = item.description
+            titleTv.text = displayName
+            descTv.text = description
 
             var needsPermission = false
             var permissionGranted = true
             var permissionIntent: Intent? = null
             var isSafTool = false
 
-            if (item.name == "get_location") {
-                needsPermission = true
-                permissionGranted = hasLocationPermission
-            } else if (item.name == "set_sound_mode") {
-                needsPermission = true
-                permissionGranted = hasNotificationPolicy
-                permissionIntent = Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
-            }
-            // 👇 Handle SAF Tools
-            else if (item.name.contains("file") || item.name.contains("saf") || item.name == "list_files") {
-                needsPermission = true
-                permissionGranted = hasSafPermission
-                isSafTool = true
+            when {
+                name == "get_location" -> {
+                    needsPermission = true
+                    permissionGranted = hasLocationPermission
+                }
+                name == "set_sound_mode" -> {
+                    needsPermission = true
+                    permissionGranted = hasNotificationPolicy
+                    permissionIntent = Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+                }
+                name.contains("file") || name.contains("saf") || name == "list_files" -> {
+                    needsPermission = true
+                    permissionGranted = hasSafPermission
+                    isSafTool = true
+                }
             }
 
-            checkBox.isChecked = item.isEnabled
+            checkBox.isChecked = isEnabled
             checkBox.isEnabled = permissionGranted
 
             if (needsPermission && !permissionGranted) {
-                // 👇 UPDATED: Show oxproxion-specific message for SAF tools
-                if (isSafTool) {
-                    permissionWarning.text = "Tap to select Download/oxproxion folder"
+                permissionWarning.text = if (isSafTool) {
+                    "Tap to select Download/oxproxion folder"
                 } else {
-                    permissionWarning.text = "Permission required. Tap to grant."
+                    "Permission required. Tap to grant."
                 }
                 permissionWarning.visibility = View.VISIBLE
 
                 row.setOnClickListener {
-                    if (isSafTool) {
-                        // 👇 UPDATED: Ensure folder exists before launching picker
-                        ensureOxproxionFolderExists()
-                        folderPickerLauncher.launch(null)
-                    } else if (item.name == "get_location") {
-                        locationPermissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
-                    } else if (permissionIntent != null) {
-                        notificationPolicyLauncher.launch(permissionIntent)
+                    when {
+                        isSafTool -> {
+                            ensureFolderExists()
+                            folderPickerLauncher.launch(null)
+                        }
+                        name == "get_location" -> {
+                            locationPermissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+                        }
+                        permissionIntent != null -> {
+                            notificationPolicyLauncher.launch(permissionIntent)
+                        }
                     }
                 }
             } else {
@@ -193,16 +192,22 @@ class ToolsFragment : Fragment(R.layout.fragment_tools) {
                     checkBox.toggle()
                 }
             }
-// Web Fetch settings via long-press (only for the server tool)
-            if (item.name == "openrouter:web_fetch") {
+
+            if (name == "openrouter:web_fetch") {
                 row.setOnLongClickListener {
                     showWebFetchEngineDialog()
                     true
                 }
+            } else if (name == "openrouter:web_search") {
+                row.setOnLongClickListener {
+                    showWsServerEngineDialog()
+                    true
+                }
             }
+
             checkBox.setOnCheckedChangeListener { _, isChecked ->
                 val currentEnabled = sharedPreferencesHelper.getEnabledTools().toMutableSet()
-                if (isChecked) currentEnabled.add(item.name) else currentEnabled.remove(item.name)
+                if (isChecked) currentEnabled.add(name) else currentEnabled.remove(name)
                 sharedPreferencesHelper.saveEnabledTools(currentEnabled)
             }
 
@@ -210,18 +215,245 @@ class ToolsFragment : Fragment(R.layout.fragment_tools) {
         }
     }
 
-    // 👇 UPDATED: Oxproxion-specific folder permission check
+    private fun createCenteredDialogBuilder(
+        title: String,
+        subtitle: String? = null
+    ): MaterialAlertDialogBuilder {
+        val density = resources.displayMetrics.density
+        val horizontalPad = (24 * density).toInt()
+        val topPad = (20 * density).toInt()
+        val bottomPad = (12 * density).toInt()
+
+        val headerContainer = LinearLayout(requireContext()).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(horizontalPad, topPad, horizontalPad, bottomPad)
+        }
+
+        val titleView = TextView(requireContext()).apply {
+            text = title
+            gravity = Gravity.CENTER
+            textAlignment = View.TEXT_ALIGNMENT_CENTER
+            setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_HeadlineSmall)
+            maxLines = Int.MAX_VALUE
+            ellipsize = null
+        }
+        headerContainer.addView(titleView)
+
+        if (!subtitle.isNullOrBlank()) {
+            val subtitleView = TextView(requireContext()).apply {
+                text = subtitle
+                gravity = Gravity.CENTER
+                textAlignment = View.TEXT_ALIGNMENT_CENTER
+                setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodyMedium)
+                alpha = 0.75f
+                maxLines = Int.MAX_VALUE
+                ellipsize = null
+                setPadding(0, (6 * density).toInt(), 0, 0)
+            }
+            headerContainer.addView(subtitleView)
+        }
+
+        return MaterialAlertDialogBuilder(
+            requireContext(),
+            com.google.android.material.R.style.ThemeOverlay_Material3_MaterialAlertDialog_Centered
+        ).setCustomTitle(headerContainer)
+    }
+
+
+    private fun showWebFetchEngineDialog() {
+        val engines = listOf(
+            "openrouter" to "OpenRouter (Free — direct HTTP fetch)",
+            "exa" to "Exa ($1/1k or BYOK)",
+            "parallel" to "Parallel ($1/1k)",
+            "firecrawl" to "Firecrawl ($2.50/1k — OpenRouter credits)",
+            "native" to "Native (Provider's built-in fetch, falls back to OpenRouter)",
+            "auto" to "Auto (Native if available, falls back to Exa ($))"
+        )
+
+        val currentEngine = sharedPreferencesHelper.getWebFetchEngine()
+        var selectedEngine = currentEngine
+
+        createCenteredDialogBuilder("Web Fetch Engine")
+            .setSingleChoiceItems(
+                engines.map { it.second }.toTypedArray(),
+                engines.indexOfFirst { it.first == currentEngine }.takeIf { it >= 0 } ?: 0
+            ) { _, which -> selectedEngine = engines[which].first }
+            .setPositiveButton("Next") { _, _ ->
+                sharedPreferencesHelper.saveWebFetchEngine(selectedEngine)
+                showWebFetchMaxUsesDialog()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showWebFetchMaxUsesDialog() {
+        // 0 = no limit; 1-10 = caps fetches per request
+        val options = listOf(0, 1, 2, 3, 4, 5, 6, 8, 10)
+        val optionLabels = options.map {
+            if (it == 0) "No limit" else "$it ${if (it == 1) "fetch" else "fetches"} per request"
+        }.toTypedArray()
+
+        val currentMax = sharedPreferencesHelper.getWebFetchMaxUses()
+        var selectedMax = currentMax
+
+        createCenteredDialogBuilder(
+            title = "Max Fetches Per Request",
+            subtitle = "Higher values increase token usage"
+        )
+
+            .setSingleChoiceItems(
+                optionLabels,
+                options.indexOf(currentMax).takeIf { it >= 0 } ?: 0
+            ) { _, which -> selectedMax = options[which] }
+            .setPositiveButton("Save") { _, _ ->
+                sharedPreferencesHelper.saveWebFetchMaxUses(selectedMax)
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    // =====================================================================
+    // Web Search server tool (openrouter:web_search) — long-press options.
+    // Uses its own prefs; the legacy plugin's settings are never touched.
+    // Chain: engine → context size → max results → max uses → max total results
+    // =====================================================================
+
+    private fun showWsServerEngineDialog() {
+        val engines = listOf(
+            "auto" to "Auto (Native if available, falls back to Exa)",
+            "native" to "Native (Provider's built-in search)",
+            "exa" to "Exa ($ — always Exa search)",
+            "firecrawl" to "Firecrawl ($$ — charged to your OpenRouter credits)",
+            "parallel" to "Parallel ($ — always Parallel search)",
+            "perplexity" to "Perplexity ($ — ranked results via Perplexity Search)"
+        )
+
+        val currentEngine = sharedPreferencesHelper.getWsServerEngine()
+        var selectedEngine = currentEngine
+
+        createCenteredDialogBuilder("Web Search Engine (Server Tool)")
+            .setSingleChoiceItems(
+                engines.map { it.second }.toTypedArray(),
+                engines.indexOfFirst { it.first == currentEngine }.takeIf { it >= 0 } ?: 0
+            ) { _, which ->
+                selectedEngine = engines[which].first
+            }
+            .setPositiveButton("Next") { _, _ ->
+                sharedPreferencesHelper.saveWsServerEngine(selectedEngine)
+                showWsServerContextSizeDialog()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showWsServerContextSizeDialog() {
+        val sizes = listOf(
+            "low" to "Low (Minimal context, basic queries)",
+            "medium" to "Medium (Moderate context, general queries)",
+            "high" to "High (Extensive context, detailed research)"
+        )
+
+        val currentSize = sharedPreferencesHelper.getWsServerContextSize()
+        var selectedSize = currentSize
+
+        createCenteredDialogBuilder("Search Context Size (Server Tool)")
+            .setSingleChoiceItems(
+                sizes.map { it.second }.toTypedArray(),
+                sizes.indexOfFirst { it.first == currentSize }.takeIf { it >= 0 } ?: 1
+            ) { _, which ->
+                selectedSize = sizes[which].first
+            }
+            .setPositiveButton("Next") { _, _ ->
+                sharedPreferencesHelper.saveWsServerContextSize(selectedSize)
+                showWsServerMaxResultsDialog()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showWsServerMaxResultsDialog() {
+        val options = (1..20).toList()
+        val currentMax = sharedPreferencesHelper.getWsServerMaxResults()
+        var selectedMax = currentMax
+
+        createCenteredDialogBuilder(
+            title = "Max Results Per Search",
+            subtitle = "Higher values increase token usage"
+        )
+
+            .setSingleChoiceItems(
+                options.map { it.toString() }.toTypedArray(),
+                options.indexOf(currentMax).takeIf { it >= 0 } ?: 4 // Index 4 is '5'
+            ) { _, which ->
+                selectedMax = options[which]
+            }
+            .setPositiveButton("Next") { _, _ ->
+                sharedPreferencesHelper.saveWsServerMaxResults(selectedMax)
+                showWsServerMaxUsesDialog()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showWsServerMaxUsesDialog() {
+        // 0 = no limit; 1-10 = caps how many searches the model may run per request
+        val options = listOf(0, 1, 2, 3, 4, 5, 6, 8, 10)
+        val optionLabels = options.map {
+            if (it == 0) "No limit" else "$it ${if (it == 1) "search" else "searches"} per request"
+        }.toTypedArray()
+
+        val currentMax = sharedPreferencesHelper.getWsServerMaxUses()
+        var selectedMax = currentMax
+
+        createCenteredDialogBuilder(
+            title = "Max Searches Per Request",
+            subtitle = "Cost control — each search is billed"
+        )
+
+            .setSingleChoiceItems(
+                optionLabels,
+                options.indexOf(currentMax).takeIf { it >= 0 } ?: 0
+            ) { _, which -> selectedMax = options[which] }
+            .setPositiveButton("Next") { _, _ ->
+                sharedPreferencesHelper.saveWsServerMaxUses(selectedMax)
+                showWsServerMaxTotalResultsDialog()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showWsServerMaxTotalResultsDialog() {
+        // 0 = no limit; caps cumulative results across ALL searches in one request
+        val options = listOf(0, 5, 10, 15, 20, 30, 50)
+        val optionLabels = options.map {
+            if (it == 0) "No limit" else "$it ${if (it == 1) "result" else "results"} total"
+        }.toTypedArray()
+
+        val currentMax = sharedPreferencesHelper.getWsServerMaxTotalResults()
+        var selectedMax = currentMax
+
+        createCenteredDialogBuilder(
+            title = "Max Total Results Per Request",
+            subtitle = "Cost/context control — across all searches"
+        )
+
+            .setSingleChoiceItems(
+                optionLabels,
+                options.indexOf(currentMax).takeIf { it >= 0 } ?: 0
+            ) { _, which -> selectedMax = options[which] }
+            .setPositiveButton("Save") { _, _ ->
+                sharedPreferencesHelper.saveWsServerMaxTotalResults(selectedMax)
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
     private fun hasFolderPermission(): Boolean {
         val uriString = sharedPreferencesHelper.getSafFolderUri() ?: return false
         val treeUri = uriString.toUri()
         val persistedUriPermissions = requireContext().contentResolver.persistedUriPermissions
-
-        // Check if we have permission AND if it's pointing to the oxproxion folder
-        val hasPermission = persistedUriPermissions.any { it.uri == treeUri && it.isReadPermission }
-
-        // Optional: Verify the URI points to the oxproxion folder
-        // This ensures the user selected the correct folder
-        return hasPermission
+        return persistedUriPermissions.any { it.uri == treeUri && it.isReadPermission }
     }
 
     private fun MaterialSwitch.styleSwitch() {
@@ -250,60 +482,6 @@ class ToolsFragment : Fragment(R.layout.fragment_tools) {
         thumbTintList = thumbTintSelector
         thumbTintMode = PorterDuff.Mode.SRC_ATOP
         trackTintMode = PorterDuff.Mode.SRC_ATOP
-    }
-    private fun showWebFetchEngineDialog() {
-        val engines = listOf(
-            "openrouter" to "OpenRouter (Direct HTTP fetch)",
-            "exa" to "Exa($)",
-            "parallel" to "Parallel($)",
-            "firecrawl" to "Firecrawl (BYOK — your Firecrawl credits)",
-            "native" to "Native (Provider's built-in fetch, if available)",
-            "auto" to "Auto (Native if available, falls back to Exa($))"
-        )
-
-        val currentEngine = sharedPreferencesHelper.getWebFetchEngine()
-        var selectedEngine = currentEngine
-
-        MaterialAlertDialogBuilder(requireContext(),
-            com.google.android.material.R.style.ThemeOverlay_Material3_MaterialAlertDialog_Centered
-        )
-            .setTitle("Web Fetch Engine")
-            .setSingleChoiceItems(
-                engines.map { it.second }.toTypedArray(),
-                engines.indexOfFirst { it.first == currentEngine }.takeIf { it >= 0 } ?: 0
-            ) { _, which -> selectedEngine = engines[which].first }
-            .setPositiveButton("Next") { _, _ ->
-                sharedPreferencesHelper.saveWebFetchEngine(selectedEngine)
-                showWebFetchMaxUsesDialog()
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
-    }
-
-    private fun showWebFetchMaxUsesDialog() {
-        // 0 = no limit; 1-10 = caps fetches per request
-        val options = listOf(0, 1, 2, 3, 4, 5, 6, 8, 10)
-        val optionLabels = options.map {
-            if (it == 0) "No limit" else "$it ${if (it == 1) "fetch" else "fetches"} per request"
-        }.toTypedArray()
-
-        val currentMax = sharedPreferencesHelper.getWebFetchMaxUses()
-        var selectedMax = currentMax
-
-        MaterialAlertDialogBuilder(
-            requireContext(),
-            com.google.android.material.R.style.ThemeOverlay_Material3_MaterialAlertDialog_Centered
-        )
-            .setTitle("Max Fetches Per Request\n(Higher values increase token usage)")
-            .setSingleChoiceItems(
-                optionLabels,
-                options.indexOf(currentMax).takeIf { it >= 0 } ?: 0
-            ) { _, which -> selectedMax = options[which] }
-            .setPositiveButton("Save") { _, _ ->
-                sharedPreferencesHelper.saveWebFetchMaxUses(selectedMax)
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
     }
 
     private fun refreshUI() {

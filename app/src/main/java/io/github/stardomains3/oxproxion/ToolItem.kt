@@ -34,6 +34,12 @@ data class ToolItem(
                 isEnabled = "openrouter:web_fetch" in enabledSet
             ),
             ToolItem(
+                name = "openrouter:web_search",
+                displayName = "Web Search (Server)",
+                description = "OpenRouter gives the model real-time web search. The model decides when to search and cites its sources. Works with OpenRouter models only. Long-press to set options (engine, results, cost caps). Yields to the Web Search plugin toggle when both are on.",
+                isEnabled = "openrouter:web_search" in enabledSet
+            ),
+            ToolItem(
                 name = "openrouter:datetime",
                 displayName = "Date & Time (Server)",
                 description = "OpenRouter gives the model the current date and time (in your device's timezone). Useful for scheduling and time-sensitive questions.",
@@ -130,12 +136,12 @@ data class ToolItem(
                 description = "Copies a file to a new location or renames it. Automatically adds a timestamp if the destination exists to prevent overwriting.",
                 isEnabled = "copy_file" in enabledSet
             ),
-                    ToolItem(
-                    name = "process_plus_code",
-            displayName = "Plus Code Converter",
-            description = "Convert between geographic coordinates (Lat/Long) and Plus Codes",
-            isEnabled = "process_plus_code" in enabledSet
-        ),
+            ToolItem(
+                name = "process_plus_code",
+                displayName = "Plus Code Converter",
+                description = "Convert between geographic coordinates (Lat/Long) and Plus Codes",
+                isEnabled = "process_plus_code" in enabledSet
+            ),
             ToolItem(
                 name = "start_navigation",
                 displayName = "Start Navigation",

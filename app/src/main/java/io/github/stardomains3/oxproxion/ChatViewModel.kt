@@ -26,6 +26,7 @@ import android.os.Looper
 import android.provider.AlarmClock
 import android.provider.CalendarContract
 import android.provider.MediaStore
+import android.security.KeyChain
 import android.util.Log
 import android.widget.Toast
 import androidx.core.content.ContextCompat
@@ -127,11 +128,15 @@ import java.io.IOException
 import java.net.ConnectException
 import java.net.InetAddress
 import java.net.NoRouteToHostException
+import java.net.Socket
 import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.URLEncoder
 import java.net.UnknownHostException
+import java.security.KeyStore
+import java.security.Principal
+import java.security.PrivateKey
 import java.security.SecureRandom
 import java.security.cert.X509Certificate
 import java.text.SimpleDateFormat
@@ -144,8 +149,11 @@ import java.util.concurrent.TimeUnit
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import javax.net.ssl.KeyManager
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLException
+import javax.net.ssl.TrustManagerFactory
+import javax.net.ssl.X509KeyManager
 import javax.net.ssl.X509TrustManager
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.coroutines.resume
@@ -330,6 +338,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private fun createTransLanHttpClient(): HttpClient {
         val timeoutMs = sharedPreferencesHelper.getTimeoutMinutes().toLong() * 60_000L
         val allowInsecureTls = sharedPreferencesHelper.getAllowInsecureLanTls()
+        val clientCertAlias = sharedPreferencesHelper.getLanClientCertAlias()
         return HttpClient(OkHttp) {
             install(ContentNegotiation) {
                 json(Json {
@@ -345,11 +354,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     // Disable connection pooling specifically for STT to avoid stale socket errors
                     connectionPool(okhttp3.ConnectionPool(0, 1, TimeUnit.NANOSECONDS))
                     retryOnConnectionFailure(true)
-                    // --- START SSL BYPASS (Strictly for LAN) ---
-                    if (allowInsecureTls) {
-                        applyInsecureLanTlsIfEnabled()
-                    }
-                    // --- END SSL BYPASS ---
+                    // --- TLS: trust-all bypass (opt-in) and/or client cert (mTLS) ---
+                    applyLanTlsConfig(allowInsecureTls, clientCertAlias)
+                    // --- END TLS ---
                     addInterceptor(CompressionInterceptor(Brotli, Gzip))
                     readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
                     callTimeout(timeoutMs, TimeUnit.MILLISECONDS)
@@ -363,6 +370,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private fun createLanHttpClient(): HttpClient {
         val timeoutMs = sharedPreferencesHelper.getTimeoutMinutes().toLong() * 60_000L
         val allowInsecureTls = sharedPreferencesHelper.getAllowInsecureLanTls()
+        val clientCertAlias = sharedPreferencesHelper.getLanClientCertAlias()
         lanConnectionPool = okhttp3.ConnectionPool(3, 90, TimeUnit.SECONDS)
 
         return HttpClient(OkHttp) {
@@ -383,9 +391,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     pingInterval(56, TimeUnit.SECONDS)
                     retryOnConnectionFailure(true)
                     connectionPool(lanConnectionPool)
-                    if (allowInsecureTls) {
-                        applyInsecureLanTlsIfEnabled()
-                    }
+                    applyLanTlsConfig(allowInsecureTls, clientCertAlias)
                     addInterceptor(CompressionInterceptor(Brotli, Gzip))
                     readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
                     callTimeout(timeoutMs, TimeUnit.MILLISECONDS)
@@ -2026,6 +2032,21 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 }
             ),
             Tool(
+                type = "openrouter:web_search",
+                parameters = buildJsonObject {
+                    // "auto" (or unset) = native provider search when available, else Exa
+                    val engine = sharedPreferencesHelper.getWsServerEngine()
+                    if (engine != "auto") put("engine", engine)
+                    put("max_results", sharedPreferencesHelper.getWsServerMaxResults())
+                    put("search_context_size", sharedPreferencesHelper.getWsServerContextSize())
+                    // Cost caps: 0 = no limit → omit the field entirely
+                    val maxUses = sharedPreferencesHelper.getWsServerMaxUses()
+                    if (maxUses > 0) put("max_uses", maxUses)
+                    val maxTotal = sharedPreferencesHelper.getWsServerMaxTotalResults()
+                    if (maxTotal > 0) put("max_total_results", maxTotal)
+                }
+            ),
+            Tool(
                 type = "openrouter:datetime",
                 parameters = buildJsonObject {
                     // Use device timezone if it's a proper IANA name; otherwise let it default to UTC
@@ -2395,6 +2416,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             if (isLan) {
                 // Server tools are OpenRouter-specific — LAN servers reject/ignore them
                 add("openrouter:web_fetch")
+                add("openrouter:web_search")
                 add("openrouter:datetime")
                 // web_search runs on the oMLX server; other LAN providers don't have it
                 if (lanProvider != LAN_PROVIDER_OMLX) add("web_search")
@@ -2405,16 +2427,27 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
         // ------------------------------------------------------------
 
+        // Decider: when the legacy web search plugin toggle is ON, the plugin wins —
+        // don't also send the server-side search tool (avoids double searching and
+        // plugin/tool parameter precedence confusion). Stateless: decided per request,
+        // the user's saved tool checkbox is left untouched.
+        val effectiveExcluded: Set<String> =
+            if (sharedPreferencesHelper.getWebSearchBoolean() && !isLan) {
+                excluded + "openrouter:web_search"
+            } else {
+                excluded
+            }
+
         // First use: enable everything applicable (including server tools)
         if (!hasStoredPrefs) {
-            return allTools.filter { it.key() !in excluded }
+            return allTools.filter { it.key() !in effectiveExcluded }
         }
 
         // Otherwise, load and filter by user's explicit choices AND applicability
         val enabledToolNames = sharedPreferencesHelper.getEnabledTools()
         return allTools
             .filter { it.key() in enabledToolNames }
-            .filter { it.key() !in excluded }
+            .filter { it.key() !in effectiveExcluded }
 
     }
 
@@ -9443,29 +9476,70 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Trust-all TLS configuration, applied ONLY when the user has explicitly opted in
-     * via settings. Off by default — standard certificate validation is used otherwise.
+     * Configures TLS for LAN OkHttp clients:
+     * - Server trust: trust-all ONLY if [allowInsecureTls] is true; otherwise default system+user CAs.
+     * - Client cert (mTLS): if [clientCertAlias] is non-blank, supplies an X509KeyManager backed by
+     *   Android's KeyChain. Lookups run lazily on OkHttp's network thread, never on the main thread.
      */
-    private fun OkHttpClient.Builder.applyInsecureLanTlsIfEnabled(): OkHttpClient.Builder {
-        val trustAllCerts = object : X509TrustManager {
-            override fun checkClientTrusted(
-                chain: Array<out X509Certificate>?,
-                authType: String?
-            ) {
-            }
+    private fun OkHttpClient.Builder.applyLanTlsConfig(
+        allowInsecureTls: Boolean,
+        clientCertAlias: String
+    ): OkHttpClient.Builder {
+        val alias = clientCertAlias.trim()
+        if (!allowInsecureTls && alias.isEmpty()) return this
 
-            override fun checkServerTrusted(
-                chain: Array<out X509Certificate>?,
-                authType: String?
-            ) {
+        val trustManager: X509TrustManager = if (allowInsecureTls) {
+            object : X509TrustManager {
+                override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
+                override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
+                override fun getAcceptedIssuers(): Array<X509Certificate> = arrayOf()
             }
-
-            override fun getAcceptedIssuers(): Array<X509Certificate> = arrayOf()
+        } else {
+            val tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
+            tmf.init(null as KeyStore?)
+            tmf.trustManagers.filterIsInstance<X509TrustManager>().first()
         }
-        val sslContext = SSLContext.getInstance("SSL")
-        sslContext.init(null, arrayOf(trustAllCerts), SecureRandom())
-        sslSocketFactory(sslContext.socketFactory, trustAllCerts)
-        hostnameVerifier { _, _ -> true }
+
+        val keyManagers: Array<KeyManager>? = if (alias.isNotEmpty()) {
+            val appContext = getApplication<Application>().applicationContext
+            arrayOf(object : X509KeyManager {
+                override fun getClientAliases(keyType: String?, issuers: Array<out Principal>?) =
+                    arrayOf(alias)
+
+                override fun chooseClientAlias(
+                    keyType: Array<out String>?,
+                    issuers: Array<out Principal>?,
+                    socket: Socket?
+                ) = alias
+
+                override fun getServerAliases(keyType: String?, issuers: Array<out Principal>?): Array<String>? = null
+
+                override fun chooseServerAlias(
+                    keyType: String?,
+                    issuers: Array<out Principal>?,
+                    socket: Socket?
+                ): String? = null
+
+                override fun getCertificateChain(requestedAlias: String?): Array<X509Certificate>? {
+                    if (requestedAlias != alias) return null
+                    return runCatching { KeyChain.getCertificateChain(appContext, alias) }.getOrNull()
+                }
+
+                override fun getPrivateKey(requestedAlias: String?): PrivateKey? {
+                    if (requestedAlias != alias) return null
+                    return runCatching { KeyChain.getPrivateKey(appContext, alias) }.getOrNull()
+                }
+            })
+        } else {
+            null
+        }
+
+        val sslContext = SSLContext.getInstance("TLS")
+        sslContext.init(keyManagers, arrayOf(trustManager), SecureRandom())
+        sslSocketFactory(sslContext.socketFactory, trustManager)
+        if (allowInsecureTls) {
+            hostnameVerifier { _, _ -> true }
+        }
         return this
     }
     /**

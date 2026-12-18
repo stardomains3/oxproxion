@@ -8,11 +8,13 @@ import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Rect
 import android.os.Bundle
+import android.security.KeyChain
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.View
 import android.widget.RadioGroup
 import android.widget.ScrollView
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
@@ -69,6 +71,10 @@ class LanSettingsFragment : Fragment(R.layout.fragment_settings_lan) {
         val wgConfigContainer = view.findViewById<View>(R.id.wgConfigContainer)
         val wgTunnelNameInput = view.findViewById<TextInputEditText>(R.id.wgTunnelNameInput)
         val wgInfoIcon = view.findViewById<View>(R.id.wgInfoIcon)
+        val clientCertInfoIcon = view.findViewById<View>(R.id.clientCertInfoIcon)
+        val clientCertStatusText = view.findViewById<TextView>(R.id.clientCertStatusText)
+        val btnSelectClientCert = view.findViewById<MaterialButton>(R.id.button_select_client_cert)
+        val btnClearClientCert = view.findViewById<MaterialButton>(R.id.button_clear_client_cert)
 
         // ---- Single source of truth for provider <-> radio mapping ----
         val providerToRadio = mapOf(
@@ -101,6 +107,20 @@ class LanSettingsFragment : Fragment(R.layout.fragment_settings_lan) {
         wgTunnelNameInput.setText(initialWgTunnel)
         wgConfigContainer.isVisible = initialWgEnabled
 
+        val initialClientCertAlias = prefs.getLanClientCertAlias()
+        var selectedClientCertAlias = initialClientCertAlias
+
+        fun updateClientCertUi() {
+            val hasCert = selectedClientCertAlias.isNotBlank()
+            clientCertStatusText.text = if (hasCert) {
+                "Selected: $selectedClientCertAlias"
+            } else {
+                "None selected"
+            }
+            btnClearClientCert.isEnabled = hasCert
+        }
+        updateClientCertUi()
+
         fun updateAdminKeyVisibility(checkedId: Int) {
             val show = checkedId == R.id.radio_olmx
             adminKeyLabel.isVisible = show
@@ -128,7 +148,8 @@ class LanSettingsFragment : Fragment(R.layout.fragment_settings_lan) {
                     tlsSwitch.isChecked != initialTls ||
                     radioGroup.checkedRadioButtonId != initialRadioId ||
                     wgAutoSwitch.isChecked != initialWgEnabled ||
-                    wgTunnelNameInput.text?.toString()?.trim().orEmpty() != initialWgTunnel
+                    wgTunnelNameInput.text?.toString()?.trim().orEmpty() != initialWgTunnel ||
+                    selectedClientCertAlias != initialClientCertAlias
         }
 
         val defaultSaveStrokeColor = btnSave.strokeColor
@@ -192,6 +213,48 @@ class LanSettingsFragment : Fragment(R.layout.fragment_settings_lan) {
         }
 
         tlsSwitch.setOnCheckedChangeListener { _, _ -> updateSaveButtonState() }
+
+        btnSelectClientCert.setOnClickListener {
+            KeyChain.choosePrivateKeyAlias(
+                requireActivity(),
+                { alias ->
+                    activity?.runOnUiThread {
+                        if (!isAdded) return@runOnUiThread
+                        if (alias != null) {
+                            selectedClientCertAlias = alias
+                            updateClientCertUi()
+                            updateSaveButtonState()
+                        }
+                    }
+                },
+                null, // all key types
+                null, // all issuers
+                null, // host (optional)
+                -1,   // port (optional)
+                selectedClientCertAlias.ifBlank { null }
+            )
+        }
+
+        btnClearClientCert.setOnClickListener {
+            selectedClientCertAlias = ""
+            updateClientCertUi()
+            updateSaveButtonState()
+        }
+
+        clientCertInfoIcon.setOnClickListener {
+            val dialog = MaterialAlertDialogBuilder(requireContext())
+                .setTitle("Client Certificate (mTLS)")
+                .setMessage(
+                    "Optional. Use this only if your server or reverse proxy (e.g., nginx with ssl_verify_client on) requires a TLS client certificate.\n\n" +
+                            "Install your client certificate bundle (.p12 / .pfx) in Android Settings → Security → Encryption & credentials → Install a certificate → VPN & app user certificate, then select it here.\n\n" +
+                            "Tap Clear if you switch to a server that does not require a client certificate."
+                )
+                .setPositiveButton("Got it", null)
+                .create()
+
+            dialog.show()
+            dialog.window?.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg)
+        }
         val serverTypeInfoIcon = view.findViewById<View>(R.id.serverTypeInfoIcon)
         serverTypeInfoIcon.setOnClickListener {
             val dialog = MaterialAlertDialogBuilder(requireContext())
@@ -334,6 +397,7 @@ class LanSettingsFragment : Fragment(R.layout.fragment_settings_lan) {
             prefs.setLanAdminKey(adminKey)
             prefs.saveWgAutoEnabled(wgEnabled)
             prefs.saveWgTunnelName(wgTunnelName)
+            prefs.saveLanClientCertAlias(selectedClientCertAlias)
 
             viewModel.refreshHttpClient()
 

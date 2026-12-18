@@ -5020,12 +5020,14 @@ $cleanContent
 
     private fun showWebSearchEngineDialog() {
         val engines = listOf(
-            "default" to "Default (Native if available, fallback Exa)",
+            "default" to "Default (Native if available, falls back to Exa)",
             "native" to "Native (Provider's built-in search)",
-            "exa" to "Exa (Always use Exa search)",
-            "firecrawl" to "Firecrawl (Always use Firecrawl search. Uses your BYOK credits)",
-            "parallel" to "Parallel (Always use Parallel search)"
+            "exa" to "Exa ($0.007+ — highlights, adaptive context)",
+            "firecrawl" to "Firecrawl ($0.005 + $0.0125/result — OpenRouter credits)",
+            "parallel" to "Parallel ($0.001–$0.005/req — broad support)",
+            "perplexity" to "Perplexity ($0.005/req — ranked results, max 20)"
         )
+
 
         val currentEngine = sharedPreferencesHelper.getWebSearchEngine()
         var selectedEngine = currentEngine

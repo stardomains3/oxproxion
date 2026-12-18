@@ -51,6 +51,7 @@ class SharedPreferencesHelper(context: Context) {
         private const val KEY_WG_AUTO_ENABLED = "wg_auto_enabled"
         private const val KEY_WG_TUNNEL_NAME = "wg_tunnel_name"
         private const val PREF_ALLOW_INSECURE_LAN_TLS = "allow_insecure_lan_tls"
+        private const val KEY_LAN_CLIENT_CERT_ALIAS = "lan_client_cert_alias"
         private const val KEY_WATERMARK_STT_ENABLED = "watermark_stt_enabled"
         private const val KEY_WATERMARK_ICON_VISIBLE = "watermark_icon_visible"   // ← add
         private const val KEY_READING_FOCUS_DIM_ENABLED = "reading_focus_dim_enabled"
@@ -145,6 +146,13 @@ class SharedPreferencesHelper(context: Context) {
         const val LAN_PROVIDER_SPLASH = "splash"
         private const val KEY_WEB_SEARCH_ENGINE = "web_search_engine"
         private const val KEY_WEB_SEARCH_ENABLED = "web_search_enabled"
+        // Server-side web search tool (openrouter:web_search) — separate prefs so the
+        // legacy plugin's settings are never touched.
+        private const val KEY_WS_SERVER_ENGINE = "ws_server_engine"
+        private const val KEY_WS_SERVER_MAX_RESULTS = "ws_server_max_results"
+        private const val KEY_WS_SERVER_CONTEXT_SIZE = "ws_server_context_size"
+        private const val KEY_WS_SERVER_MAX_USES = "ws_server_max_uses"
+        private const val KEY_WS_SERVER_MAX_TOTAL_RESULTS = "ws_server_max_total_results"
         const val LAN_PROVIDER_LM_STUDIO = "lm_studio"
         private const val KEY_LAN_ENDPOINT = "lan_endpoint"
         private const val KEY_PRESETS = "user_presets"
@@ -442,6 +450,17 @@ class SharedPreferencesHelper(context: Context) {
 
     fun saveAllowInsecureLanTls(enabled: Boolean) {
         mainPrefs.edit { putBoolean(PREF_ALLOW_INSECURE_LAN_TLS, enabled) }
+    }
+
+    fun getLanClientCertAlias(): String =
+        mainPrefs.getString(KEY_LAN_CLIENT_CERT_ALIAS, "")?.trim().orEmpty()
+
+    fun saveLanClientCertAlias(alias: String?) {
+        val cleaned = alias?.trim().orEmpty()
+        mainPrefs.edit {
+            if (cleaned.isEmpty()) remove(KEY_LAN_CLIENT_CERT_ALIAS)
+            else putString(KEY_LAN_CLIENT_CERT_ALIAS, cleaned)
+        }
     }
 
     fun getUseCopyButton(): Boolean {
@@ -940,6 +959,41 @@ class SharedPreferencesHelper(context: Context) {
     fun saveWebSearchMaxResults(results: Int) = mainPrefs.edit {
         putInt("KEY_WEB_SEARCH_MAX_RESULTS", results)
     }
+
+    // --- Server-side web search tool (openrouter:web_search) prefs ---
+
+    /** "auto" = native provider search when available, else Exa. */
+    fun getWsServerEngine(): String =
+        mainPrefs.getString(KEY_WS_SERVER_ENGINE, "auto") ?: "auto"
+
+    fun saveWsServerEngine(engine: String) =
+        mainPrefs.edit { putString(KEY_WS_SERVER_ENGINE, engine) }
+
+    fun getWsServerMaxResults(): Int =
+        mainPrefs.getInt(KEY_WS_SERVER_MAX_RESULTS, 5)
+
+    fun saveWsServerMaxResults(results: Int) =
+        mainPrefs.edit { putInt(KEY_WS_SERVER_MAX_RESULTS, results) }
+
+    fun getWsServerContextSize(): String =
+        mainPrefs.getString(KEY_WS_SERVER_CONTEXT_SIZE, "medium") ?: "medium"
+
+    fun saveWsServerContextSize(size: String) =
+        mainPrefs.edit { putString(KEY_WS_SERVER_CONTEXT_SIZE, size) }
+
+    /** Max searches the model may run per request. 0 = no limit (field omitted). */
+    fun getWsServerMaxUses(): Int =
+        mainPrefs.getInt(KEY_WS_SERVER_MAX_USES, 0)
+
+    fun saveWsServerMaxUses(maxUses: Int) =
+        mainPrefs.edit { putInt(KEY_WS_SERVER_MAX_USES, maxUses) }
+
+    /** Max cumulative results across all searches in one request. 0 = no limit (field omitted). */
+    fun getWsServerMaxTotalResults(): Int =
+        mainPrefs.getInt(KEY_WS_SERVER_MAX_TOTAL_RESULTS, 0)
+
+    fun saveWsServerMaxTotalResults(maxTotal: Int) =
+        mainPrefs.edit { putInt(KEY_WS_SERVER_MAX_TOTAL_RESULTS, maxTotal) }
 
     fun getThemeMode(): Int {
         return mainPrefs.getInt(
