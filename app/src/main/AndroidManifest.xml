@@ -49,6 +49,7 @@
         android:name="android.hardware.camera"
         android:required="false" />
     <application
+        android:name=".MainApplication"
         android:allowBackup="true"
         android:usesCleartextTraffic="true"
         android:dataExtractionRules="@xml/data_extraction_rules"

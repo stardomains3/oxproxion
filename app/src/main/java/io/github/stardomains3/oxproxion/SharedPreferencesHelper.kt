@@ -1003,8 +1003,9 @@ class SharedPreferencesHelper(context: Context) {
     }
 
     fun saveThemeMode(mode: Int) {
-        mainPrefs.edit { putInt(KEY_THEME_MODE, mode) }
+        mainPrefs.edit(commit = true) { putInt(KEY_THEME_MODE, mode) }
     }
+
 
     fun hasMigratedMaverick(): Boolean {
         return mainPrefs.getBoolean("migrated_maverick_to_openrouter", false)
