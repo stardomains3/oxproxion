@@ -483,48 +483,50 @@ class ChatAdapter(
         private val imageView: ImageView = itemView.findViewById(R.id.userImageView)
         private val deleteButton: ImageButton = itemView.findViewById(R.id.deleteButton)
         private val collapseToggleButton: ImageButton = itemView.findViewById(R.id.collapseToggleButton)
-        private val multiImageRow: LinearLayout
-        private val multiImageScrollView: HorizontalScrollView
+        private var multiImageRow: LinearLayout? = null
+        private var multiImageScrollView: HorizontalScrollView? = null
 
-        init {
+        private fun ensureMultiImageStrip(): HorizontalScrollView? {
+            multiImageScrollView?.let { return it }
+            val parent = imageView.parent as? ViewGroup ?: return null
             val ctx = itemView.context
-            multiImageRow = LinearLayout(ctx).apply {
+            val row = LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL
             }
-            multiImageScrollView = HorizontalScrollView(ctx).apply {
+            val scroll = HorizontalScrollView(ctx).apply {
                 id = View.generateViewId()
                 isHorizontalScrollBarEnabled = false
                 visibility = View.GONE
                 addView(
-                    multiImageRow,
+                    row,
                     ViewGroup.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT
                     )
                 )
             }
-            val parent = imageView.parent as? ViewGroup
-            if (parent != null) {
-                val lp = imageView.layoutParams
-                if (lp is ConstraintLayout.LayoutParams) {
-                    val copy = ConstraintLayout.LayoutParams(lp).apply {
-                        width = ConstraintLayout.LayoutParams.WRAP_CONTENT
-                        height = ConstraintLayout.LayoutParams.WRAP_CONTENT
-                        constrainedWidth = true
-                    }
-                    parent.addView(multiImageScrollView, copy)
-                } else {
-                    val idx = parent.indexOfChild(imageView)
-                    parent.addView(
-                        multiImageScrollView,
-                        idx + 1,
-                        ViewGroup.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.WRAP_CONTENT
-                        )
-                    )
+            val lp = imageView.layoutParams
+            if (lp is ConstraintLayout.LayoutParams) {
+                val copy = ConstraintLayout.LayoutParams(lp).apply {
+                    width = ConstraintLayout.LayoutParams.WRAP_CONTENT
+                    height = ConstraintLayout.LayoutParams.WRAP_CONTENT
+                    constrainedWidth = true
                 }
+                parent.addView(scroll, copy)
+            } else {
+                val idx = parent.indexOfChild(imageView)
+                parent.addView(
+                    scroll,
+                    idx + 1,
+                    ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    )
+                )
             }
+            multiImageRow = row
+            multiImageScrollView = scroll
+            return scroll
         }
 
 
@@ -645,11 +647,12 @@ class ChatAdapter(
         }
 
         private fun retargetImageAnchor(targetId: Int) {
+            val scroll = multiImageScrollView ?: return
             val parent = imageView.parent as? ConstraintLayout ?: return
-            val fromId = if (targetId == R.id.userImageView) multiImageScrollView.id else R.id.userImageView
+            val fromId = if (targetId == R.id.userImageView) scroll.id else R.id.userImageView
             for (i in 0 until parent.childCount) {
                 val child = parent.getChildAt(i)
-                if (child === imageView || child === multiImageScrollView) continue
+                if (child === imageView || child === scroll) continue
                 val lp = child.layoutParams as? ConstraintLayout.LayoutParams ?: continue
                 var changed = false
                 if (lp.topToBottom == fromId) { lp.topToBottom = targetId; changed = true }
@@ -668,13 +671,13 @@ class ChatAdapter(
             when {
                 imageCount == 0 -> {
                     imageView.visibility = View.GONE
-                    multiImageScrollView.visibility = View.GONE
-                    multiImageRow.removeAllViews()
+                    multiImageScrollView?.visibility = View.GONE
+                    multiImageRow?.removeAllViews()
                     retargetImageAnchor(R.id.userImageView)
                 }
                 imageCount == 1 -> {
-                    multiImageScrollView.visibility = View.GONE
-                    multiImageRow.removeAllViews()
+                    multiImageScrollView?.visibility = View.GONE
+                    multiImageRow?.removeAllViews()
                     retargetImageAnchor(R.id.userImageView)
 
                     val uriStr = uris.firstOrNull()
@@ -696,10 +699,12 @@ class ChatAdapter(
                     imageView.setOnClickListener { openImageInExternalViewer(dataUrl) }
                 }
                 else -> {
+                    val scroll = ensureMultiImageStrip() ?: return
+                    val row = multiImageRow ?: return
                     imageView.visibility = View.GONE
-                    retargetImageAnchor(multiImageScrollView.id)
-                    multiImageScrollView.visibility = View.VISIBLE
-                    multiImageRow.removeAllViews()
+                    retargetImageAnchor(scroll.id)
+                    scroll.visibility = View.VISIBLE
+                    row.removeAllViews()
 
                     val ctx = itemView.context
                     val density = ctx.resources.displayMetrics.density
@@ -732,7 +737,7 @@ class ChatAdapter(
                         }
 
                         thumb.setOnClickListener { openImageInExternalViewer(dataUrl) }
-                        multiImageRow.addView(thumb)
+                        row.addView(thumb)
                     }
                 }
             }

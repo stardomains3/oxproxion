@@ -1,0 +1,1 @@
+- Fix bug with the new multi image attachment where if only one image was attached it wouldn't be shown in the chat.
