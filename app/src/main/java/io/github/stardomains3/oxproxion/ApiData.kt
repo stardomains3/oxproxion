@@ -73,6 +73,8 @@ data class FlexibleMessage(
     @Transient
     val imageUri: String? = null,  // For user/generated images (original Uri.toString())
     @Transient
+    val imageUris: List<String> = emptyList(),
+    @Transient
     val localId: String = java.util.UUID.randomUUID().toString()
 )
 

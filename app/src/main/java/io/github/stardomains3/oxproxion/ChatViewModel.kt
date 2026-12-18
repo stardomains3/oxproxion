@@ -603,7 +603,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     //val generatedImages = mutableMapOf<Int, String>()
-    private var pendingUserImageUri: String? = null  // String (toString())
+    private var pendingUserImageUris: List<String> = emptyList()  // List of String (Uri.toString())
     private var httpClient: HttpClient
     private var lanHttpClient: HttpClient
     private var lanConnectionPool = okhttp3.ConnectionPool(3, 90, TimeUnit.SECONDS)
@@ -1074,9 +1074,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         toolRecursionDepth = 0
         var userMessage = FlexibleMessage(role = "user", content = userContent)
 
-        pendingUserImageUri?.let { uriStr ->
-            userMessage = userMessage.copy(imageUri = uriStr)
-            pendingUserImageUri = null
+        if (pendingUserImageUris.isNotEmpty()) {
+            userMessage = userMessage.copy(
+                imageUri = pendingUserImageUris.firstOrNull(),
+                imageUris = pendingUserImageUris
+            )
+            pendingUserImageUris = emptyList()
         }
 
         activeChatUrl = "https://openrouter.ai/api/v1/chat/completions"
@@ -1470,13 +1473,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         // (No longer touches pendingUserImageUri, so no stale state leaks
         //  into the next message the user sends.)
         val displayImageUri = userMessage.imageUri
-            ?: (userMessage.content as? JsonArray)
-                ?.find { item ->
-                    (item as? JsonObject)?.get("type")?.jsonPrimitive?.contentOrNull == "image_url"
-                }
-                ?.jsonObject?.get("image_url")?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull
+            ?: extractImageDataUrls(userMessage).firstOrNull()
 
-        val messageWithImage = if (displayImageUri != null) {
+        val messageWithImage = if (displayImageUri != null && userMessage.imageUri == null) {
             userMessage.copy(imageUri = displayImageUri)
         } else {
             userMessage
@@ -5584,13 +5583,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     put("output_format", JsonPrimitive(it))
                 }
 
-                // Image-to-image: reuse the staged image from the user's message
+                // Image-to-image: reuse the staged image(s) from the user's message
                 val refUrls = extractImageDataUrls(
                     messagesForApiRequest.lastOrNull { it.role == "user" }
                 )
                 if (refUrls.isNotEmpty()) {
+                    val maxRefs = (imageGenCapsCache[modelForRequest]?.maxInputReferences ?: 1).coerceAtLeast(1)
                     putJsonArray("input_references") {
-                        refUrls.take(1).forEach { url ->
+                        refUrls.take(maxRefs).forEach { url ->
                             add(buildJsonObject {
                                 put("type", JsonPrimitive("image_url"))
                                 putJsonObject("image_url") {
@@ -6121,7 +6121,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     fun startNewChat() {
         _isChatLoading.value = true
         _chatMessages.value = emptyList()
-        pendingUserImageUri = null
+        pendingUserImageUris = emptyList()
         currentSessionId = null
     }
 
@@ -6209,9 +6209,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         activeChatApiKey = sharedPreferencesHelper.getApiKeyFromPrefs("openrouter_api_key")
     }
 
-    fun supportsWebp(modelName: String): Boolean {
-        return !modelName.lowercase().contains("grok")
-    }
+    fun supportsWebp(modelName: String): Boolean = true
 
     suspend fun getSuggestedChatTitle(): String? {
         // COMPACT EXCERPT: head + tail of the conversation, per-message truncation,
@@ -8289,7 +8287,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setPendingUserImageUri(uriStr: String?) {
-        pendingUserImageUri = uriStr
+        pendingUserImageUris = if (uriStr.isNullOrBlank()) emptyList() else listOf(uriStr)
+    }
+
+    fun setPendingUserImageUris(uris: List<String>) {
+        pendingUserImageUris = uris
     }
 
     /**

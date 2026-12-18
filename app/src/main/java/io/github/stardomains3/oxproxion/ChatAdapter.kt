@@ -22,6 +22,7 @@ import android.view.ViewGroup
 import android.widget.HorizontalScrollView
 import android.widget.ImageButton
 import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.constraintlayout.widget.ConstraintLayout
@@ -158,23 +159,18 @@ class ChatAdapter(
         }
         return ""
     }
-    private fun getImageDataUrl(content: JsonElement): String? {
+    private fun getImageDataUrls(content: JsonElement): List<String> {
         if (content is JsonArray) {
-            return content.firstNotNullOfOrNull { item ->
+            return content.mapNotNull { item ->
                 (item as? JsonObject)?.takeIf { it["type"]?.jsonPrimitive?.contentOrNull == "image_url" }
-                    ?.get("image_url")?.jsonObject?.get("url")?.jsonPrimitive?.content
+                    ?.get("image_url")?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull
             }
         }
-        return null
+        return emptyList()
     }
 
-    private fun getImageBase64(content: JsonElement): String? {
-        if (content is JsonArray) {
-            return content.firstNotNullOfOrNull { item ->
-                (item as? JsonObject)?.takeIf { it["type"]?.jsonPrimitive?.contentOrNull == "image_url" }?.get("image_url")?.jsonObject?.get("url")?.jsonPrimitive?.content?.substringAfter(",")
-            }
-        }
-        return null
+    private fun getImageBase64s(content: JsonElement): List<String> {
+        return getImageDataUrls(content).map { it.substringAfter(",") }
     }
     private fun renderMarkdown(
         rawText: String,
@@ -487,6 +483,49 @@ class ChatAdapter(
         private val imageView: ImageView = itemView.findViewById(R.id.userImageView)
         private val deleteButton: ImageButton = itemView.findViewById(R.id.deleteButton)
         private val collapseToggleButton: ImageButton = itemView.findViewById(R.id.collapseToggleButton)
+        private val multiImageRow: LinearLayout
+        private val multiImageScrollView: HorizontalScrollView
+
+        init {
+            val ctx = itemView.context
+            multiImageRow = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+            }
+            multiImageScrollView = HorizontalScrollView(ctx).apply {
+                id = View.generateViewId()
+                isHorizontalScrollBarEnabled = false
+                visibility = View.GONE
+                addView(
+                    multiImageRow,
+                    ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    )
+                )
+            }
+            val parent = imageView.parent as? ViewGroup
+            if (parent != null) {
+                val lp = imageView.layoutParams
+                if (lp is ConstraintLayout.LayoutParams) {
+                    val copy = ConstraintLayout.LayoutParams(lp).apply {
+                        width = ConstraintLayout.LayoutParams.WRAP_CONTENT
+                        height = ConstraintLayout.LayoutParams.WRAP_CONTENT
+                        constrainedWidth = true
+                    }
+                    parent.addView(multiImageScrollView, copy)
+                } else {
+                    val idx = parent.indexOfChild(imageView)
+                    parent.addView(
+                        multiImageScrollView,
+                        idx + 1,
+                        ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT
+                        )
+                    )
+                }
+            }
+        }
 
 
         fun bind(message: FlexibleMessage) {
@@ -563,29 +602,7 @@ class ChatAdapter(
 
             }
 
-            // Preview: prefer Coil with the cheap content:// URI when available,
-            // otherwise decode from base64 in content.
-            val imageUriStr = message.imageUri
-            if (!imageUriStr.isNullOrEmpty()) {
-                try {
-                    val userImageUri = imageUriStr.toUri()
-                    val request = ImageRequest.Builder(itemView.context)
-                        .data(userImageUri)
-                        .target(imageView)
-                        .build()
-                    ImageLoader(itemView.context).enqueue(request)
-                    imageView.visibility = View.VISIBLE
-                } catch (e: Exception) {
-                    showImageFromBase64(message)
-                }
-            } else {
-                showImageFromBase64(message)
-            }
-
-            // Tap-to-open: ALWAYS via FileProvider (uniform, works for
-            // fresh sends AND restored chats, avoids other apps'
-            // content:// handling bugs)
-            imageView.setOnClickListener { openImageInExternalViewer(message) }
+            bindUserImages(message)
 
 
             copyButtonuser.setOnClickListener { //rawUserContent
@@ -627,9 +644,103 @@ class ChatAdapter(
 
         }
 
-        private fun openImageInExternalViewer(message: FlexibleMessage) {
+        private fun retargetImageAnchor(targetId: Int) {
+            val parent = imageView.parent as? ConstraintLayout ?: return
+            val fromId = if (targetId == R.id.userImageView) multiImageScrollView.id else R.id.userImageView
+            for (i in 0 until parent.childCount) {
+                val child = parent.getChildAt(i)
+                if (child === imageView || child === multiImageScrollView) continue
+                val lp = child.layoutParams as? ConstraintLayout.LayoutParams ?: continue
+                var changed = false
+                if (lp.topToBottom == fromId) { lp.topToBottom = targetId; changed = true }
+                if (lp.topToTop == fromId) { lp.topToTop = targetId; changed = true }
+                if (lp.bottomToTop == fromId) { lp.bottomToTop = targetId; changed = true }
+                if (lp.bottomToBottom == fromId) { lp.bottomToBottom = targetId; changed = true }
+                if (changed) child.layoutParams = lp
+            }
+        }
+
+        private fun bindUserImages(message: FlexibleMessage) {
+            val dataUrls = getImageDataUrls(message.content)
+            val uris = message.imageUris.ifEmpty { listOfNotNull(message.imageUri) }
+            val imageCount = maxOf(uris.size, dataUrls.size)
+
+            when {
+                imageCount == 0 -> {
+                    imageView.visibility = View.GONE
+                    multiImageScrollView.visibility = View.GONE
+                    multiImageRow.removeAllViews()
+                    retargetImageAnchor(R.id.userImageView)
+                }
+                imageCount == 1 -> {
+                    multiImageScrollView.visibility = View.GONE
+                    multiImageRow.removeAllViews()
+                    retargetImageAnchor(R.id.userImageView)
+
+                    val uriStr = uris.firstOrNull()
+                    val dataUrl = dataUrls.firstOrNull()
+                    if (!uriStr.isNullOrEmpty()) {
+                        try {
+                            val request = ImageRequest.Builder(itemView.context)
+                                .data(uriStr.toUri())
+                                .target(imageView)
+                                .build()
+                            ImageLoader(itemView.context).enqueue(request)
+                            imageView.visibility = View.VISIBLE
+                        } catch (e: Exception) {
+                            showImageFromBase64(dataUrl, imageView)
+                        }
+                    } else {
+                        showImageFromBase64(dataUrl, imageView)
+                    }
+                    imageView.setOnClickListener { openImageInExternalViewer(dataUrl) }
+                }
+                else -> {
+                    imageView.visibility = View.GONE
+                    retargetImageAnchor(multiImageScrollView.id)
+                    multiImageScrollView.visibility = View.VISIBLE
+                    multiImageRow.removeAllViews()
+
+                    val ctx = itemView.context
+                    val density = ctx.resources.displayMetrics.density
+                    val thumbSize = (110 * density).toInt()
+                    val gap = (8 * density).toInt()
+                    val imageLoader = ImageLoader(ctx)
+
+                    for (i in 0 until imageCount) {
+                        val uriStr = uris.getOrNull(i)
+                        val dataUrl = dataUrls.getOrNull(i)
+                        val thumb = ImageView(ctx).apply {
+                            scaleType = ImageView.ScaleType.CENTER_CROP
+                            layoutParams = LinearLayout.LayoutParams(thumbSize, thumbSize).apply {
+                                if (i < imageCount - 1) marginEnd = gap
+                            }
+                        }
+
+                        if (!uriStr.isNullOrEmpty()) {
+                            try {
+                                val request = ImageRequest.Builder(ctx)
+                                    .data(uriStr.toUri())
+                                    .target(thumb)
+                                    .build()
+                                imageLoader.enqueue(request)
+                            } catch (e: Exception) {
+                                showImageFromBase64(dataUrl, thumb)
+                            }
+                        } else {
+                            showImageFromBase64(dataUrl, thumb)
+                        }
+
+                        thumb.setOnClickListener { openImageInExternalViewer(dataUrl) }
+                        multiImageRow.addView(thumb)
+                    }
+                }
+            }
+        }
+
+        private fun openImageInExternalViewer(dataUrl: String?) {
             try {
-                val dataUrl = getImageDataUrl(message.content) ?: return
+                if (dataUrl.isNullOrEmpty()) return
                 val mime = dataUrl.substringAfter("data:")
                     .substringBefore(";")
                     .ifBlank { "image/png" }
@@ -639,6 +750,7 @@ class ChatAdapter(
                 val ext = when (mime) {
                     "image/jpeg" -> "jpg"
                     "image/webp" -> "webp"
+                    "image/gif" -> "gif"
                     else -> "png"
                 }
                 val file = File(itemView.context.cacheDir, "view_${System.currentTimeMillis()}.$ext")
@@ -663,19 +775,19 @@ class ChatAdapter(
 
 
 
-        private fun showImageFromBase64(message: FlexibleMessage) {
-            val base64 = getImageBase64(message.content)
-            if (base64 != null) {
+        private fun showImageFromBase64(dataUrl: String?, target: ImageView) {
+            val base64 = dataUrl?.substringAfter(",")
+            if (!base64.isNullOrEmpty()) {
                 try {
                     val bytes = android.util.Base64.decode(base64, android.util.Base64.DEFAULT)
                     val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                    imageView.setImageBitmap(bitmap)
-                    imageView.visibility = View.VISIBLE
+                    target.setImageBitmap(bitmap)
+                    target.visibility = View.VISIBLE
                 } catch (e: Exception) {
-                    imageView.visibility = View.GONE
+                    target.visibility = View.GONE
                 }
             } else {
-                imageView.visibility = View.GONE
+                target.visibility = View.GONE
             }
         }
 

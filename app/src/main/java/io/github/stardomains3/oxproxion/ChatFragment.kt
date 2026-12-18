@@ -16,6 +16,7 @@ import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.content.res.Resources
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Color.luminance
@@ -60,6 +61,7 @@ import android.webkit.WebViewClient
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -141,6 +143,8 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
     companion object {
         // private const val READER_DIM_ALPHA = 0.35f
         const val UI_REQUEST_KEY = "chat_ui_request"
+        private const val MAX_ATTACHED_IMAGES = 8
+        private const val MAX_TOTAL_IMAGE_BYTES = 36_000_000
     }
 
     private var pendingReaderMode = false
@@ -192,8 +196,35 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
     // private lateinit var topConvoButton: MaterialButton
     private lateinit var topToolsButton: MaterialButton
 
-    private var selectedImageBytes: ByteArray? = null
-    private var selectedImageMime: String? = null
+    data class PendingImage(
+        val uri: Uri?,
+        val bytes: ByteArray,
+        val mime: String
+    ) {
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (javaClass != other?.javaClass) return false
+
+            other as PendingImage
+
+            if (uri != other.uri) return false
+            if (!bytes.contentEquals(other.bytes)) return false
+            if (mime != other.mime) return false
+
+            return true
+        }
+
+        override fun hashCode(): Int {
+            var result = uri?.hashCode() ?: 0
+            result = 31 * result + bytes.contentHashCode()
+            result = 31 * result + mime.hashCode()
+            return result
+        }
+    }
+
+    private val selectedImages = mutableListOf<PendingImage>()
+    private var multiPreviewScrollView: HorizontalScrollView? = null
+    private var multiPreviewRow: LinearLayout? = null
     private lateinit var audioPicker: ActivityResultLauncher<Array<String>>
     private var selectedAudioBytes: ByteArray? = null
     private var selectedAudioFormat: String? = null
@@ -284,7 +315,7 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
     private lateinit var folderPickerLauncher: ActivityResultLauncher<Uri?>
     private lateinit var layoutManager: LinearLayoutManager
     private lateinit var pdfPicker: ActivityResultLauncher<Array<String>>
-    private var currentTempImageFile: File? = null  // Tracks PDF PNG temp file
+    private val currentTempImageFiles = mutableListOf<File>()  // Tracks PDF PNG temp files
 
     data class AttachedFile(
         val fileName: String,
@@ -424,18 +455,13 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
                             return@registerForActivityResult
                         }
 
-                        selectedImageBytes = rawBytes  // Raw for send (EXIF intact)
-                        selectedImageMime = "image/jpeg"
-                        previewImageView.setImageURI(imageUri)  // Use Uri for preview (EXIF auto)
-                        attachmentPreviewContainer.visibility = View.VISIBLE
-                        Toast.makeText(
-                            requireContext(),
-                            "Photo saved to gallery",
-                            Toast.LENGTH_SHORT
-                        ).show()
-
-                        // NEW: Set pending as string for FlexibleMessage (MediaStore Uri already persistent)
-                        viewModel.setPendingUserImageUri(imageUri.toString())
+                        if (addPendingImage(imageUri, rawBytes, "image/jpeg")) {
+                            Toast.makeText(
+                                requireContext(),
+                                "Photo saved to gallery",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
 
                         // Notify for gallery refresh
                         requireContext().contentResolver.notifyChange(imageUri, null)
@@ -492,59 +518,72 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
         imagePicker =
             registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
                 if (result.resultCode == Activity.RESULT_OK) {
-                    val uri: Uri? = result.data?.data
-                    uri?.let { u ->
-                        requireContext().contentResolver.openInputStream(u)?.use { stream ->
-                            val bytes = stream.readBytes()
-                            if (bytes.size > 12_000_000) {
-                                Toast.makeText(
-                                    requireContext(),
-                                    "Image too large (max 12MB)",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                                return@use
-                            }
-                            val mime = requireContext().contentResolver.getType(u)
-                            when (mime) {
-                                "image/jpeg", "image/png", "image/webp" -> {
-                                    // Valid MIME type - proceed
-                                }
+                    val data = result.data ?: return@registerForActivityResult
+                    val uris = mutableListOf<Uri>()
+                    val clipData = data.clipData
+                    if (clipData != null) {
+                        for (i in 0 until clipData.itemCount) {
+                            clipData.getItemAt(i)?.uri?.let { uris.add(it) }
+                        }
+                    } else {
+                        data.data?.let { uris.add(it) }
+                    }
 
-                                else -> {
+                    for (u in uris) {
+                        if (selectedImages.size >= MAX_ATTACHED_IMAGES) {
+                            Toast.makeText(
+                                requireContext(),
+                                "Maximum $MAX_ATTACHED_IMAGES images allowed",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                            break
+                        }
+                        try {
+                            requireContext().contentResolver.openInputStream(u)?.use { stream ->
+                                val bytes = stream.readBytes()
+                                if (bytes.size > 12_000_000) {
                                     Toast.makeText(
                                         requireContext(),
-                                        "Unsupported image format",
+                                        "Image too large (max 12MB)",
                                         Toast.LENGTH_SHORT
                                     ).show()
                                     return@use
                                 }
+                                val mime = requireContext().contentResolver.getType(u)
+                                when (mime) {
+                                    "image/jpeg", "image/png", "image/webp", "image/gif" -> {
+                                        // Valid MIME type - proceed
+                                    }
+
+                                    else -> {
+                                        Toast.makeText(
+                                            requireContext(),
+                                            "Unsupported image format",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                        return@use
+                                    }
+                                }
+
+                                // Make URI persistent (no copy/save)
+                                try {
+                                    val takeFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION
+                                    requireContext().contentResolver.takePersistableUriPermission(
+                                        u,
+                                        takeFlags
+                                    )
+                                } catch (_: SecurityException) {
+                                    // Photo Picker URIs are temporary; Coil/base64 handles display
+                                }
+
+                                addPendingImage(u, bytes, mime)
                             }
-                            selectedImageBytes = bytes
-                            selectedImageMime = mime
-                            previewImageView.setImageURI(u)
-                            attachmentPreviewContainer.visibility = View.VISIBLE
-
-                            // NEW: Make URI persistent (no copy/save)
-                            try {
-                                val takeFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION
-                                requireContext().contentResolver.takePersistableUriPermission(
-                                    u,
-                                    takeFlags
-                                )
-
-                                // Set pending as string for FlexibleMessage
-                                viewModel.setPendingUserImageUri(u.toString())
-
-                                //  Log.d("ChatFragment", "Persistent URI granted for gallery: $u")
-                            } catch (e: SecurityException) {
-                                //   Log.e("ChatFragment", "Persistent permission failed: ${e.message}", e)
-                                Toast.makeText(
-                                    requireContext(),
-                                    "Image access limited; tap won't open full file",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                                // Fallback: No Uri set, use base64 display only
-                            }
+                        } catch (e: Exception) {
+                            Toast.makeText(
+                                requireContext(),
+                                "Failed to read image: ${e.message}",
+                                Toast.LENGTH_SHORT
+                            ).show()
                         }
                     }
                 }
@@ -898,7 +937,7 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
 
                 toolApprovalDialog = MaterialAlertDialogBuilder(
                     requireContext()
-                   // com.google.android.material.R.style.ThemeOverlay_Material3_MaterialAlertDialog_Centered
+                    // com.google.android.material.R.style.ThemeOverlay_Material3_MaterialAlertDialog_Centered
                 )
                     .setView(dialogView)
                     .setOnCancelListener { viewModel.denyPendingTools() }   // tap-outside = deny, never dangle
@@ -962,14 +1001,12 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
                     viewModel.toggleWebSearch()
                 }
 
-                // Clear staged image if model doesn't support vision
-                if (selectedImageBytes != null && !viewModel.isVisionModel(model)) {
-                    selectedImageBytes = null
-                    selectedImageMime = null
-                    attachmentPreviewContainer.visibility = View.GONE
+                // Clear staged images if model doesn't support vision
+                if (selectedImages.isNotEmpty() && !viewModel.isVisionModel(model)) {
+                    clearPendingImages()
                     Toast.makeText(
                         requireContext(),
-                        "Image removed: selected model doesn't support images.",
+                        "Images removed: selected model doesn't support images.",
                         Toast.LENGTH_SHORT
                     ).show()
                 }
@@ -1960,10 +1997,7 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
                         if (isReadingMode) toggleReadingMode()
 
                         // clear any pending attachment
-                        selectedImageBytes = null
-                        selectedImageMime = null
-                        attachmentPreviewContainer.visibility = View.GONE
-                        viewModel.setPendingUserImageUri(null)
+                        clearPendingImages()
 
                         viewModel.truncateHistory(position)
                         chatEditText.setText(text)
@@ -2166,15 +2200,9 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
     @SuppressLint("ClickableViewAccessibility")
     private fun setupClickListeners() {
         removeAttachmentButton.setOnClickListener {
-            selectedImageBytes = null
-            selectedImageMime = null
             selectedAudioBytes = null
             selectedAudioFormat = null
-            attachmentPreviewContainer.visibility = View.GONE
-            viewModel.setPendingUserImageUri(null)
-            previewImageView.setImageBitmap(null)
-            currentTempImageFile?.delete()
-            currentTempImageFile = null
+            clearPendingImages()
             Toast.makeText(requireContext(), "Attachment removed", Toast.LENGTH_SHORT).show()
         }
         webSearchButton.setOnClickListener {
@@ -2324,61 +2352,48 @@ $cleanContent
                 val substitutedSystemPrompt = substituteVariables(systemMessage.prompt).trim()
                     .takeIf { it.isNotBlank() }   // null if empty → no system role sent
                 //if (prompt.isNotBlank() || selectedImageBytes != null) { //#subpromptcode replaced
-                if (substitutedPrompt.isNotBlank() || selectedImageBytes != null) { //#subpromptcode
-                    /* if (!ForegroundService.isRunningForeground) {
-                         ChatServiceGate.shouldRunService = true
-                         startForegroundService()
-                     }*/
-
-                    /*  if (ForegroundService.isRunningForeground && sharedPreferencesHelper.getNotiPreference()) {
-                          val apiIdentifier = viewModel.activeChatModel.value ?: "Unknown Model"
-                          val displayName = viewModel.getModelDisplayName(apiIdentifier)
-                          ForegroundService.updateNotificationStatusSilently(displayName, "Prompt sent. Awaiting Response.")
-                      }*/
-
+                if (substitutedPrompt.isNotBlank() || selectedImages.isNotEmpty()) { //#subpromptcode
                     chatEditText.setText("")
                     chatEditText.text.clear()
 
-                    val userContent = if (selectedImageBytes != null) {
-                        val base64 = Base64.encodeToString(selectedImageBytes, Base64.NO_WRAP)
-                        val imageUrl = "data:$selectedImageMime;base64,$base64"
+                    val userContent = if (selectedImages.isNotEmpty()) {
                         buildJsonArray {
-                            // if (prompt.isNotBlank()) { //#subpromptcode replaced
                             if (substitutedPrompt.isNotBlank()) { //#subpromptcode
                                 add(
                                     JsonObject(
                                         mapOf(
                                             "type" to JsonPrimitive("text"),
-                                            // "text" to JsonPrimitive(prompt) //#subpromptcode replaced
                                             "text" to JsonPrimitive(substitutedPrompt) //#subpromptcode
                                         )
                                     )
                                 )
                             }
-                            add(
-                                JsonObject(
-                                    mapOf(
-                                        "type" to JsonPrimitive("image_url"),
-                                        "image_url" to JsonObject(
-                                            mapOf(
-                                                "url" to JsonPrimitive(imageUrl)
+                            selectedImages.forEach { img ->
+                                val base64 = Base64.encodeToString(img.bytes, Base64.NO_WRAP)
+                                val imageUrl = "data:${img.mime};base64,$base64"
+                                add(
+                                    JsonObject(
+                                        mapOf(
+                                            "type" to JsonPrimitive("image_url"),
+                                            "image_url" to JsonObject(
+                                                mapOf(
+                                                    "url" to JsonPrimitive(imageUrl)
+                                                )
                                             )
                                         )
                                     )
                                 )
-                            )
+                            }
                         }
                     } else {
-                        //  JsonPrimitive(prompt) //#subpromptcode replaced
                         JsonPrimitive(substitutedPrompt)  //#subpromptcode
                     }
-                    //   val systemMessage = sharedPreferencesHelper.getSelectedSystemMessage() //#subpromptcode commentedout
-                    //   viewModel.sendUserMessage(userContent, systemMessage.prompt) //#subpromptcode replaced
                     viewModel.sendUserMessage(userContent, substitutedSystemPrompt) //#subpromptcode
-                    //  chatEditText.clearFocus()
                     hideMenu()
-                    selectedImageBytes = null
-                    selectedImageMime = null
+                    selectedImages.clear()
+                    multiPreviewScrollView?.visibility = View.GONE
+                    multiPreviewRow?.removeAllViews()
+                    previewImageView.setImageBitmap(null)
                     attachmentPreviewContainer.visibility = View.GONE
                     pendingFiles.clear()
                     updateAttachmentButton()
@@ -2422,7 +2437,7 @@ $cleanContent
             val picker = BotModelPickerFragment().apply {
                 onModelSelected = { modelString ->
                     val newModelSupportsWebp = viewModel.supportsWebp(modelString)
-                    val isStagedImageWebp = selectedImageMime == "image/webp"
+                    val isStagedImageWebp = selectedImages.any { it.mime == "image/webp" }
                     val historyHasWebp = viewModel.hasWebpInHistory()
                     val hasImagesInCurrentChat = viewModel.hasImagesInChat()
                     if (!newModelSupportsWebp && (isStagedImageWebp || historyHasWebp)) {
@@ -2490,11 +2505,9 @@ $cleanContent
                  ForegroundService.updateNotificationStatusSilently(displayName, "oxproxion is Ready.")
              }*/
             viewModel.startNewChat()
-            currentTempImageFile?.delete()
-            currentTempImageFile = null
+            clearPendingImages()
             selectedAudioBytes = null
             selectedAudioFormat = null
-            previewImageView.setImageBitmap(null)
             // Add to reset logic
             pendingFiles.clear()
             chatAdapter.clearCache()
@@ -2526,11 +2539,9 @@ $cleanContent
                         ChatServiceGate.shouldRunService = false
                     }*/
                     viewModel.startNewChat()
-                    currentTempImageFile?.delete()
-                    currentTempImageFile = null
+                    clearPendingImages()
                     selectedAudioBytes = null
                     selectedAudioFormat = null
-                    previewImageView.setImageBitmap(null)
                     pendingFiles.clear()
                     updateAttachmentButton()
                     chatAdapter.clearCache()
@@ -2800,9 +2811,7 @@ $cleanContent
             backcopyButton.visibility = View.GONE
             updateHomeButtonVisibility()
             viewModel.startNewChat()
-            currentTempImageFile?.delete()
-            currentTempImageFile = null
-            previewImageView.setImageBitmap(null)
+            clearPendingImages()
             // Add to reset logic
             pendingFiles.clear()
             updateAttachmentButton()
@@ -2817,9 +2826,7 @@ $cleanContent
             backcopyButton.visibility = View.GONE
             updateHomeButtonVisibility()
             viewModel.startNewChat()
-            currentTempImageFile?.delete()
-            currentTempImageFile = null
-            previewImageView.setImageBitmap(null)
+            clearPendingImages()
             // Add to reset logic
             pendingFiles.clear()
             updateAttachmentButton()
@@ -3950,21 +3957,40 @@ $cleanContent
                         }
 
                         1 -> { // Gallery
-                            // Your existing gallery code...
-                            val allowedMimeTypes: Array<String> = when {
-                                model.lowercase().contains("grok") -> arrayOf(
+                            val remainingSlots = MAX_ATTACHED_IMAGES - selectedImages.size
+                            if (remainingSlots <= 0) {
+                                Toast.makeText(
+                                    requireContext(),
+                                    "Maximum $MAX_ATTACHED_IMAGES images allowed",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                                return@setItems
+                            }
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                val intent = Intent(MediaStore.ACTION_PICK_IMAGES).apply {
+                                    type = "image/*"
+                                    if (remainingSlots > 1) {
+                                        putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, remainingSlots)
+                                    }
+                                }
+                                imagePicker.launch(intent)
+                            } else {
+                                val allowedMimeTypes = arrayOf(
                                     "image/jpeg",
-                                    "image/png"
+                                    "image/png",
+                                    "image/webp",
+                                    "image/gif"
                                 )
-
-                                else -> arrayOf("image/jpeg", "image/png", "image/webp")
+                                val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                                    addCategory(Intent.CATEGORY_OPENABLE)
+                                    type = "image/*"
+                                    putExtra(Intent.EXTRA_MIME_TYPES, allowedMimeTypes)
+                                    if (remainingSlots > 1) {
+                                        putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                                    }
+                                }
+                                imagePicker.launch(intent)
                             }
-                            val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
-                                addCategory(Intent.CATEGORY_OPENABLE)
-                                type = "image/*"
-                                putExtra(Intent.EXTRA_MIME_TYPES, allowedMimeTypes)
-                            }
-                            imagePicker.launch(intent)
                         }
 
                         2 -> { // Choose PDF
@@ -4258,25 +4284,48 @@ $cleanContent
                 }
 
                 val pdfRenderer = PdfRenderer(parcelFd)
-                when (val pageCount = pdfRenderer.pageCount) {
-                    0 -> {
-                        Toast.makeText(requireContext(), "PDF has no pages.", Toast.LENGTH_SHORT)
-                            .show()
-                        pdfRenderer.close()
-                        parcelFd.close()
-                    }
+                val pageCount = pdfRenderer.pageCount
+                val remainingSlots = MAX_ATTACHED_IMAGES - selectedImages.size
 
-                    1 -> {
-                        val bitmap = renderPdfPageToBitmap(pdfRenderer, 0)
-                        processPdfBitmap(bitmap, "Page 1 of 1")
+                when {
+                    remainingSlots <= 0 -> {
+                        Toast.makeText(
+                            requireContext(),
+                            "Maximum $MAX_ATTACHED_IMAGES images allowed",
+                            Toast.LENGTH_SHORT
+                        ).show()
                         pdfRenderer.close()
                         parcelFd.close()
                         tempPdfFile?.delete()
                     }
 
+                    pageCount == 0 -> {
+                        Toast.makeText(requireContext(), "PDF has no pages.", Toast.LENGTH_SHORT)
+                            .show()
+                        pdfRenderer.close()
+                        parcelFd.close()
+                        tempPdfFile?.delete()
+                    }
+
+                    pageCount <= remainingSlots -> {
+                        try {
+                            renderPdfPageRange(pdfRenderer, 0 until pageCount)
+                        } finally {
+                            pdfRenderer.close()
+                            parcelFd.close()
+                            tempPdfFile?.delete()
+                        }
+                    }
+
                     else -> {
                         // Ownership transfers to the dialog: IT closes renderer + fd + temp file
-                        showPageSelectionDialog(pdfRenderer, parcelFd!!, pageCount, tempPdfFile)
+                        showPageSelectionDialog(
+                            pdfRenderer,
+                            parcelFd!!,
+                            pageCount,
+                            remainingSlots,
+                            tempPdfFile
+                        )
                         parcelFd = null      // prevent double-close if something throws later
                         tempPdfFile = null
                     }
@@ -4347,7 +4396,35 @@ $cleanContent
     }
 
 
-    private suspend fun processPdfBitmap(bitmap: Bitmap, description: String) {
+    private suspend fun renderPdfPageRange(pdfRenderer: PdfRenderer, range: IntRange) {
+        val total = range.last - range.first + 1
+        if (total > 1) {
+            Toast.makeText(requireContext(), "Converting $total PDF pages...", Toast.LENGTH_SHORT)
+                .show()
+        }
+        var added = 0
+        for (pageIndex in range) {
+            if (selectedImages.size >= MAX_ATTACHED_IMAGES) break
+            val bitmap = renderPdfPageToBitmap(pdfRenderer, pageIndex)
+            val ok = processPdfBitmap(bitmap, "Page ${pageIndex + 1}", showToast = false)
+            if (!ok) break
+            added++
+        }
+        if (added > 0) {
+            val msg = if (total == 1) {
+                "Page ${range.first + 1} converted to image"
+            } else {
+                "Attached $added PDF page(s)"
+            }
+            Toast.makeText(requireContext(), msg, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private suspend fun processPdfBitmap(
+        bitmap: Bitmap,
+        description: String,
+        showToast: Boolean = true
+    ): Boolean {
         // ✅ Bracket @WorkerThread calls (compress + copy) in one IO block
         val [bytes, previewBmp] = withContext(Dispatchers.IO) {
             val byteArrayOutputStream = ByteArrayOutputStream()
@@ -4358,16 +4435,13 @@ $cleanContent
         if (bytes.size > 12_000_000) {
             Toast.makeText(
                 requireContext(),
-                "PDF page too large (max 12MB). Try a different page.",
+                "$description too large (max 12MB).",
                 Toast.LENGTH_SHORT
             ).show()
             previewBmp.recycle()
             bitmap.recycle()
-            return
+            return false
         }
-
-        selectedImageBytes = bytes
-        selectedImageMime = "image/png"
 
         // Save PNG to temp file for chat preview
         val cacheDir = requireContext().cacheDir
@@ -4377,7 +4451,6 @@ $cleanContent
                 out.write(bytes)
             }
         }
-        currentTempImageFile = tempPngFile  // Track for cleanup
 
         val pngUri = FileProvider.getUriForFile(
             requireContext(),
@@ -4385,18 +4458,24 @@ $cleanContent
             tempPngFile
         )
 
-        // Set for ViewModel (enables bubble preview)
-        viewModel.setPendingUserImageUri(pngUri.toString())
-
-        // ✅ Lint now knows we're back on Main here → no more threading error
-        previewImageView.setImageBitmap(previewBmp)
-        attachmentPreviewContainer.visibility = View.VISIBLE
-
-        Toast.makeText(requireContext(), "$description converted to image", Toast.LENGTH_SHORT)
-            .show()
+        val added = addPendingImage(pngUri, bytes, "image/png")
+        if (added) {
+            currentTempImageFiles.add(tempPngFile)  // Track for cleanup
+            if (showToast) {
+                Toast.makeText(
+                    requireContext(),
+                    "$description converted to image",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        } else {
+            tempPngFile.delete()
+        }
 
         // Recycle originals
+        previewBmp.recycle()
         bitmap.recycle()
+        return added
     }
 
 
@@ -4404,19 +4483,29 @@ $cleanContent
         pdfRenderer: PdfRenderer,
         parcelFd: ParcelFileDescriptor,
         pageCount: Int,
+        chunkSize: Int,
         tempPdfFile: File?
     ) {
-        val pageTitles = (1..pageCount).map { "Page $it" }.toTypedArray()
-        var selectedPage = 0
+        val ranges = mutableListOf<IntRange>()
+        var start = 0
+        while (start < pageCount) {
+            val end = minOf(start + chunkSize - 1, pageCount - 1)
+            ranges.add(start..end)
+            start += chunkSize
+        }
+        val sectionTitles = ranges.map { range ->
+            if (range.first == range.last) "Page ${range.first + 1}"
+            else "Pages ${range.first + 1}–${range.last + 1}"
+        }.toTypedArray()
+        var selectedSection = 0
 
         MaterialAlertDialogBuilder(requireContext())
-            .setTitle("Select PDF Page")
-            .setSingleChoiceItems(pageTitles, 0) { _, which -> selectedPage = which }
+            .setTitle("Select PDF Pages ($pageCount total)")
+            .setSingleChoiceItems(sectionTitles, 0) { _, which -> selectedSection = which }
             .setPositiveButton("Convert") { _, _ ->
                 lifecycleScope.launch {
                     try {
-                        val bitmap = renderPdfPageToBitmap(pdfRenderer, selectedPage)
-                        processPdfBitmap(bitmap, "Page ${selectedPage + 1} of $pageCount")
+                        renderPdfPageRange(pdfRenderer, ranges[selectedSection])
                     } catch (e: Exception) {
                         Toast.makeText(
                             requireContext(),
@@ -4430,13 +4519,188 @@ $cleanContent
                     }
                 }
             }
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton("Cancel") { _, _ ->
+                pdfRenderer.close()
+                parcelFd.close()
+                tempPdfFile?.delete()
+            }
             .setOnCancelListener {
                 pdfRenderer.close()
                 parcelFd.close()
                 tempPdfFile?.delete()
             }
             .show()
+    }
+
+    private fun addPendingImage(uri: Uri?, bytes: ByteArray, mime: String): Boolean {
+        if (selectedImages.size >= MAX_ATTACHED_IMAGES) {
+            Toast.makeText(
+                requireContext(),
+                "Maximum $MAX_ATTACHED_IMAGES images allowed",
+                Toast.LENGTH_SHORT
+            ).show()
+            return false
+        }
+        val currentTotal = selectedImages.sumOf { it.bytes.size }
+        if (currentTotal + bytes.size > MAX_TOTAL_IMAGE_BYTES) {
+            Toast.makeText(
+                requireContext(),
+                "Total attached image size limit reached",
+                Toast.LENGTH_SHORT
+            ).show()
+            return false
+        }
+        selectedImages.add(PendingImage(uri, bytes, mime))
+        viewModel.setPendingUserImageUris(selectedImages.mapNotNull { it.uri?.toString() })
+        updateImageAttachmentPreview()
+        return true
+    }
+
+    private fun clearPendingImages() {
+        selectedImages.clear()
+        viewModel.setPendingUserImageUris(emptyList())
+        currentTempImageFiles.forEach { it.delete() }
+        currentTempImageFiles.clear()
+        updateImageAttachmentPreview()
+    }
+
+    private fun ensureMultiPreviewStrip() {
+        if (multiPreviewScrollView != null) return
+        val container = attachmentPreviewContainer as? ViewGroup ?: return
+        val ctx = requireContext()
+
+        val row = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val scroll = HorizontalScrollView(ctx).apply {
+            id = View.generateViewId()
+            isHorizontalScrollBarEnabled = false
+            visibility = View.GONE
+            addView(
+                row,
+                ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            )
+        }
+
+        if (container is ConstraintLayout) {
+            val lp = ConstraintLayout.LayoutParams(0, ConstraintLayout.LayoutParams.WRAP_CONTENT).apply {
+                startToStart = ConstraintLayout.LayoutParams.PARENT_ID
+                endToStart = removeAttachmentButton.id
+                topToTop = ConstraintLayout.LayoutParams.PARENT_ID
+                bottomToBottom = ConstraintLayout.LayoutParams.PARENT_ID
+            }
+            container.addView(scroll, lp)
+        } else {
+            val idx = container.indexOfChild(previewImageView).coerceAtLeast(0)
+            val lp = if (container is LinearLayout) {
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            } else {
+                ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            }
+            container.addView(scroll, idx, lp)
+        }
+
+        multiPreviewRow = row
+        multiPreviewScrollView = scroll
+    }
+
+    private fun updateImageAttachmentPreview() {
+        if (selectedImages.isEmpty()) {
+            multiPreviewScrollView?.visibility = View.GONE
+            multiPreviewRow?.removeAllViews()
+            previewImageView.setImageBitmap(null)
+            previewImageView.visibility = View.VISIBLE
+            if (selectedAudioBytes == null) {
+                attachmentPreviewContainer.visibility = View.GONE
+            }
+            return
+        }
+
+        if (selectedImages.size == 1) {
+            multiPreviewScrollView?.visibility = View.GONE
+            multiPreviewRow?.removeAllViews()
+            previewImageView.visibility = View.VISIBLE
+            val img = selectedImages.first()
+            if (img.uri != null) {
+                previewImageView.setImageURI(img.uri)
+            } else {
+                val bmp = BitmapFactory.decodeByteArray(img.bytes, 0, img.bytes.size)
+                previewImageView.setImageBitmap(bmp)
+            }
+            attachmentPreviewContainer.visibility = View.VISIBLE
+            return
+        }
+
+        ensureMultiPreviewStrip()
+        val row = multiPreviewRow ?: return
+        val scroll = multiPreviewScrollView ?: return
+
+        previewImageView.visibility =
+            if (attachmentPreviewContainer is ConstraintLayout) View.INVISIBLE else View.GONE
+        scroll.visibility = View.VISIBLE
+        row.removeAllViews()
+
+        val ctx = requireContext()
+        val density = ctx.resources.displayMetrics.density
+        val thumbSize = (60 * density).toInt()
+        val gap = (8 * density).toInt()
+        val badgeSize = (20 * density).toInt()
+
+        selectedImages.forEachIndexed { index, img ->
+            val wrapper = FrameLayout(ctx).apply {
+                layoutParams = LinearLayout.LayoutParams(thumbSize, thumbSize).apply {
+                    if (index < selectedImages.lastIndex) marginEnd = gap
+                }
+            }
+
+            val thumb = ImageView(ctx).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+                if (img.uri != null) {
+                    setImageURI(img.uri)
+                } else {
+                    val bmp = BitmapFactory.decodeByteArray(img.bytes, 0, img.bytes.size)
+                    setImageBitmap(bmp)
+                }
+            }
+
+            val removeOneBtn = TextView(ctx).apply {
+                text = "✕"
+                textSize = 11f
+                setTextColor(Color.WHITE)
+                gravity = Gravity.CENTER
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.argb(180, 0, 0, 0))
+                }
+                layoutParams = FrameLayout.LayoutParams(badgeSize, badgeSize).apply {
+                    gravity = Gravity.TOP or Gravity.END
+                }
+                setOnClickListener {
+                    if (index in selectedImages.indices) {
+                        selectedImages.removeAt(index)
+                        viewModel.setPendingUserImageUris(selectedImages.mapNotNull { it.uri?.toString() })
+                        updateImageAttachmentPreview()
+                    }
+                }
+            }
+
+            wrapper.addView(thumb)
+            wrapper.addView(removeOneBtn)
+            row.addView(wrapper)
+        }
+
+        attachmentPreviewContainer.visibility = View.VISIBLE
     }
 
     private fun processTextFile(uri: Uri) {
