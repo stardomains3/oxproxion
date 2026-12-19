@@ -1787,18 +1787,18 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
             insets
         }
         ViewCompat.setOnApplyWindowInsetsListener(chatRecyclerView) { v, insets ->
+            if (isReadingMode && readerFocusPosition != null) {
+                return@setOnApplyWindowInsetsListener insets
+            }
             val statusBars = insets.getInsets(WindowInsetsCompat.Type.statusBars())
             val basePadding = (8 * resources.displayMetrics.density).toInt()
             val hidden = topBarLayout.isGone
             val topPadding = if (hidden) statusBars.top + basePadding else basePadding
             v.setPadding(v.paddingLeft, topPadding, v.paddingRight, v.paddingBottom)
-
-            // clipToPadding=false (XML default) lets items draw INTO the padding —
-            // the "immersive" look. When the top bar is hidden, clip at the status
-            // bar instead so messages stop there.
             chatRecyclerView.clipToPadding = hidden
             insets
         }
+
         ViewCompat.setOnApplyWindowInsetsListener(chatInputContainer) { v, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
             val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
@@ -5233,23 +5233,31 @@ $cleanContent
         installReaderLayoutListener()
 
         chatRecyclerView.doOnPreDraw {
+            layoutManager.scrollToPositionWithOffset(position, 0)
             chatRecyclerView.alpha = 1f
         }
         return true
     }
     private fun installReaderLayoutListener() {
         if (readerLayoutListener != null) return
-        readerLayoutListener = View.OnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+        readerLayoutListener = View.OnLayoutChangeListener { _, _, top, _, bottom, _, _, _, _ ->
             val pos = readerFocusPosition ?: return@OnLayoutChangeListener
             val rvH = bottom - top
             val vh = chatRecyclerView.findViewHolderForAdapterPosition(pos) ?: return@OnLayoutChangeListener
             val itemH = vh.itemView.height
-            if (rvH > 0 && itemH > 0 && (rvH != lastCenteredRvH || itemH != lastCenteredItemH || pos != lastCenteredPos)) {
+            if (rvH <= 0 || itemH <= 0) return@OnLayoutChangeListener
+
+            val expectedPad = if (itemH >= rvH) 0 else (rvH - itemH) / 2
+            val geometryChanged = rvH != lastCenteredRvH || itemH != lastCenteredItemH || pos != lastCenteredPos
+            val paddingDrifted = chatRecyclerView.paddingTop != expectedPad || chatRecyclerView.paddingBottom != expectedPad
+
+            if (geometryChanged || paddingDrifted) {
                 applyCenterPadding(pos, rvH, itemH)
             }
         }
         chatRecyclerView.addOnLayoutChangeListener(readerLayoutListener)
     }
+
 
     private fun removeReaderLayoutListener() {
         readerLayoutListener?.let { chatRecyclerView.removeOnLayoutChangeListener(it) }

@@ -1,5 +1,5 @@
 [versions]
-activityKtx = "1.13.0"
+activityKtx = "1.13.1"
 agp = "9.5.3"
 oss-licenses-plugin = "0.13.0"
 oss-licenses-parser = "1.2.0"

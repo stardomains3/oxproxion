@@ -1,0 +1,2 @@
+- Improvement to entering singular reader mode from notification
+- Updated activityKtx dependency
