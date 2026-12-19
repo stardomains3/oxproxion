@@ -209,6 +209,19 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
     private val _sharedText = MutableStateFlow<String?>(null)
     val sharedText: StateFlow<String?> = _sharedText
+
+    // Shared image (attach-only) delivered from the "Attach Image" share target.
+    // Holds a single URI string; ChatFragment consumes it and resets to null.
+    private val _sharedImageUri = MutableStateFlow<String?>(null)
+    val sharedImageUri: StateFlow<String?> = _sharedImageUri
+
+    fun consumeSharedImage(uri: String) {
+        _sharedImageUri.value = uri
+    }
+
+    fun imageConsumed() {
+        _sharedImageUri.value = null
+    }
     private var shouldAutoOffWebSearch = false
     private fun getWebSearchEngine(): String = sharedPreferencesHelper.getWebSearchEngine()
     private var allOpenRouterModels: List<LlmModel> = emptyList()
@@ -2463,8 +2476,18 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         toolCallsHandledForTurn = true
         toolRecursionDepth++
 
-        if (toolRecursionDepth > 8) {  // Prevent infinite recursion
-
+        val maxToolRounds = sharedPreferencesHelper.getMaxToolRounds()
+        if (toolRecursionDepth > maxToolRounds) {
+            withContext(Dispatchers.Main) {
+                updateMessages { list ->
+                    val stopMsg = FlexibleMessage(
+                        role = "assistant",
+                        content = JsonPrimitive("Stopped after $maxToolRounds tool rounds in this turn. You can raise this limit in Settings → AI Behavior.")
+                    )
+                    val idx = thinkingMessage?.let { indexOfMessage(list, it) } ?: -1
+                    if (idx != -1) list[idx] = stopMsg else list.add(stopMsg)
+                }
+            }
             return
         }
 
@@ -3325,10 +3348,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         withContext(Dispatchers.Main) {
             updateMessages { it.addAll(toolResults) }
         }
-        // Decrement so the depth reflects ACTIVE tool chains, not lifetime history.
-        // Without this, depth only ever grows and continueConversation eventually
-        // refuses to run (> 14), stranding the "working..." bubble.
-        toolRecursionDepth--
         // All tool calls now continue the conversation to report their status.
         val messagesForApi = _chatMessages.value?.toMutableList() ?: mutableListOf()
         val systemMessage = sharedPreferencesHelper.getSelectedSystemMessage().prompt.trim()
@@ -3344,7 +3363,18 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun continueConversation(messages: List<FlexibleMessage>) {
-        if (toolRecursionDepth > 12) {
+        val maxToolRounds = sharedPreferencesHelper.getMaxToolRounds()
+        if (toolRecursionDepth >= maxToolRounds) {
+            withContext(Dispatchers.Main) {
+                updateMessages { list ->
+                    list.add(
+                        FlexibleMessage(
+                            role = "assistant",
+                            content = JsonPrimitive("Reached the $maxToolRounds tool-round limit for this turn. You can raise this in Settings → AI Behavior.")
+                        )
+                    )
+                }
+            }
             return
         }
         toolCallsHandledForTurn = false

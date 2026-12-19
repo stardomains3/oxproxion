@@ -320,9 +320,18 @@ class ChatAdapter(
         // Case 2: STREAMING - Same size, only last message content changed
         if (messages.size == newMessages.size &&
             messages.dropLast(1) == newMessages.dropLast(1)) {
-            updateLastMessage(newMessages.last())
+            val last = newMessages.last()
+            if (!last.toolCalls.isNullOrEmpty()) {
+                val lastIndex = messages.lastIndex
+                renderCache.remove(messages[lastIndex].localId)
+                messages[lastIndex] = last
+                notifyItemChanged(lastIndex)
+            } else {
+                updateLastMessage(last)
+            }
             return
         }
+
 
         // Fallback: Full refresh
         messages.clear()
@@ -680,6 +689,15 @@ class ChatAdapter(
                     multiImageRow?.removeAllViews()
                     retargetImageAnchor(R.id.userImageView)
 
+                    // Cap a single sent image to ~60% of the screen width (keeps aspect ratio;
+                    // small images are not upscaled since width stays wrap_content).
+                    val maxImageWidth =
+                        (itemView.resources.displayMetrics.widthPixels * 0.6f).toInt()
+                    if (imageView.maxWidth != maxImageWidth) {
+                        imageView.maxWidth = maxImageWidth
+                        imageView.requestLayout()
+                    }
+
                     val uriStr = uris.firstOrNull()
                     val dataUrl = dataUrls.firstOrNull()
                     if (!uriStr.isNullOrEmpty()) {
@@ -859,8 +877,23 @@ class ChatAdapter(
                 text
             }
             messageTextView.text = displayText*/
-            messageTextView.text = getMessageText(message.content)
+            val contentText = getMessageText(message.content)
+            messageTextView.text = if (
+                message.role == "assistant" &&
+                !message.toolCalls.isNullOrEmpty() &&
+                contentText.isBlank()
+            ) {
+                "🔧 Tool Used: ${
+                    message.toolCalls
+                        .map { it.function.name }
+                        .distinct()
+                        .joinToString()
+                }"
+            } else {
+                contentText
+            }
             bindReasoning(message)
+
 
         }
 

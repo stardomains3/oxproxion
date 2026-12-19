@@ -10,6 +10,9 @@ import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.textfield.TextInputEditText
+import android.text.InputType
+import android.widget.EditText
+import android.widget.FrameLayout
 
 class AiBehaviorSettingsFragment : Fragment(R.layout.fragment_settings_ai_behavior) {
     private val viewModel: ChatViewModel by activityViewModels()
@@ -34,6 +37,8 @@ class AiBehaviorSettingsFragment : Fragment(R.layout.fragment_settings_ai_behavi
             view.findViewById<MaterialButton>(R.id.advancedReasoningButton)
         val toolApprovalSwitch = view.findViewById<MaterialSwitch>(R.id.toolApprovalSwitch)
         val chatMemoryInfoButton = view.findViewById<ImageButton>(R.id.chatMemoryInfoButton)
+        val maxToolRoundsButton = view.findViewById<MaterialButton>(R.id.maxToolRoundsButton)
+        val maxToolRoundsInfoButton = view.findViewById<ImageButton>(R.id.maxToolRoundsInfoButton)
 
 
         // Show only when the active model supports reasoning.
@@ -68,6 +73,7 @@ class AiBehaviorSettingsFragment : Fragment(R.layout.fragment_settings_ai_behavi
         openRouterTransformsSwitch.isChecked = prefs.getOpenRouterTransformsEnabled()
         autoDisableWebSearchSwitch.isChecked = prefs.getDisableWebSearchAfterSend()
         toolApprovalSwitch.isChecked = prefs.getToolApprovalEnabled()
+        maxToolRoundsButton.text = "${prefs.getMaxToolRounds()} rounds"
 
 
         // ---- Listeners (verbatim from your original) ----
@@ -170,6 +176,66 @@ class AiBehaviorSettingsFragment : Fragment(R.layout.fragment_settings_ai_behavi
         }
         toolApprovalSwitch.setOnCheckedChangeListener { _, isChecked ->
             prefs.saveToolApprovalEnabled(isChecked)
+        }
+
+        maxToolRoundsButton.setOnClickListener {
+            val current = prefs.getMaxToolRounds()
+            val input = EditText(requireContext()).apply {
+                inputType = InputType.TYPE_CLASS_NUMBER
+                setText(current.toString())
+                setSelection(text.length)
+                hint = "Default: ${SharedPreferencesHelper.DEFAULT_MAX_TOOL_ROUNDS}"
+            }
+            val padH = (24 * resources.displayMetrics.density).toInt()
+            val padV = (8 * resources.displayMetrics.density).toInt()
+            val container = FrameLayout(requireContext()).apply {
+                setPadding(padH, padV, padH, 0)
+                addView(input)
+            }
+
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle("Max Tool Rounds Per Turn")
+                .setMessage("Enter the maximum number of tool-call rounds allowed before stopping (1–100):")
+                .setView(container)
+                .setPositiveButton("Save") { _, _ ->
+                    val entered = input.text?.toString()?.trim()?.toIntOrNull()
+                    if (entered != null && entered in 1..100) {
+                        prefs.saveMaxToolRounds(entered)
+                        maxToolRoundsButton.text = "$entered rounds"
+                    }
+                }
+                .setNeutralButton("Default (${SharedPreferencesHelper.DEFAULT_MAX_TOOL_ROUNDS})") { _, _ ->
+                    val def = SharedPreferencesHelper.DEFAULT_MAX_TOOL_ROUNDS
+                    prefs.saveMaxToolRounds(def)
+                    maxToolRoundsButton.text = "$def rounds"
+                }
+                .setNegativeButton("Cancel", null)
+                .create()
+                .also { dialog ->
+                    dialog.show()
+                    dialog.window?.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg)
+                }
+        }
+
+        maxToolRoundsInfoButton.setOnClickListener {
+            val current = prefs.getMaxToolRounds()
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle("Max Tool Rounds")
+                .setMessage(
+                    "Sets how many times the AI can run local/client-side tools in a row during a single message before stopping automatically.\n\n" +
+                            "• A single round can execute one or more tools at the same time.\n" +
+                            "• Higher values give the AI more room for multi-step tasks (like reading, searching, and editing several files).\n" +
+                            "• Lower values stop runaway loops sooner.\n\n" +
+                            "Note: This limit does NOT apply to server-side tools (such as OpenRouter web search, web fetch, or datetime), which are controlled by their own server settings.\n\n" +
+                            "Default: ${SharedPreferencesHelper.DEFAULT_MAX_TOOL_ROUNDS} rounds\n" +
+                            "Currently: $current rounds"
+                )
+                .setPositiveButton("Got it", null)
+                .create()
+                .also { dialog ->
+                    dialog.show()
+                    dialog.window?.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg)
+                }
         }
 
 

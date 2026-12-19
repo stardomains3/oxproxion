@@ -1037,6 +1037,15 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
                 }
             }
         }
+        // Attach-only image delivered from the "Attach Image" share target.
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                viewModel.sharedImageUri.filterNotNull().collect { uriString ->
+                    handleSharedImage(uriString)
+                    viewModel.imageConsumed()
+                }
+            }
+        }
         viewModel.isExtendedDockEnabled.observe(viewLifecycleOwner) { isEnabled ->
             utilityButton.visibility = if (isEnabled) View.VISIBLE else View.GONE
 
@@ -4530,6 +4539,72 @@ $cleanContent
                 tempPdfFile?.delete()
             }
             .show()
+    }
+
+    /**
+     * Handles an image shared to the "Attach Image" share target. The image is simply
+     * attached to the composer (never auto-sent), mirroring what the gallery picker does.
+     */
+    private fun handleSharedImage(uriString: String) {
+        val uri = try {
+            Uri.parse(uriString)
+        } catch (e: Exception) {
+            null
+        }
+        if (uri == null) {
+            Toast.makeText(requireContext(), "Failed to attach shared image", Toast.LENGTH_SHORT)
+                .show()
+            return
+        }
+        // The chosen preset's model must support vision, otherwise the preview would be
+        // cleared immediately by the activeChatModel observer.
+        val model = viewModel.activeChatModel.value
+        if (model == null || !viewModel.isVisionModel(model)) {
+            Toast.makeText(
+                requireContext(),
+                "Selected preset's model doesn't support images.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+        try {
+            requireContext().contentResolver.openInputStream(uri)?.use { stream ->
+                val bytes = stream.readBytes()
+                if (bytes.size > 12_000_000) {
+                    Toast.makeText(
+                        requireContext(),
+                        "Image too large (max 12MB)",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    return
+                }
+                val mime = requireContext().contentResolver.getType(uri)
+                if (mime !in listOf("image/jpeg", "image/png", "image/webp", "image/gif")) {
+                    Toast.makeText(
+                        requireContext(),
+                        "Unsupported image format",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    return
+                }
+                // Keep the URI readable across recycle if the provider allows it; the
+                // FileProvider cache copy from AttachImageActivity stays readable regardless.
+                try {
+                    requireContext().contentResolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                } catch (_: SecurityException) {
+                }
+                addPendingImage(uri, bytes, mime!!)
+            }
+        } catch (e: Exception) {
+            Toast.makeText(
+                requireContext(),
+                "Failed to attach image: ${e.message}",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
     }
 
     private fun addPendingImage(uri: Uri?, bytes: ByteArray, mime: String): Boolean {

@@ -70,6 +70,8 @@ class SharedPreferencesHelper(context: Context) {
 
         private const val KEY_VOICE_INPUT_MODEL = "voice_input_model"
         private const val KEY_VOICE_INPUT_PROVIDER = "voice_input_provider" // "lan", "cloud", "off"
+        private const val KEY_MAX_TOOL_ROUNDS = "max_tool_rounds"
+        const val DEFAULT_MAX_TOOL_ROUNDS = 16
         private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_MODEL_LIST_SCHEMA_VERSION = "model_list_schema_version"
         const val THEME_SYSTEM = 0
@@ -304,6 +306,14 @@ class SharedPreferencesHelper(context: Context) {
     fun saveMinimalItemButtons(isEnabled: Boolean) {
         mainPrefs.edit {
             putBoolean(KEY_MINIMAL_ITEM_BUTTONS, isEnabled)
+        }
+    }
+    fun getMaxToolRounds(): Int =
+        mainPrefs.getInt(KEY_MAX_TOOL_ROUNDS, DEFAULT_MAX_TOOL_ROUNDS).coerceAtLeast(1)
+
+    fun saveMaxToolRounds(rounds: Int) {
+        mainPrefs.edit {
+            putInt(KEY_MAX_TOOL_ROUNDS, rounds.coerceAtLeast(1))
         }
     }
     // --- Inference Parameter Methods ---

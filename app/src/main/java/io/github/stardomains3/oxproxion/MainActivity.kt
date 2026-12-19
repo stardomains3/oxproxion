@@ -248,6 +248,13 @@ class MainActivity : AppCompatActivity() {
                 val systemMessageTitle = prefs.getSelectedSystemMessage().title
                 Toast.makeText(this, systemMessageTitle, Toast.LENGTH_SHORT).show()
             }
+        } else if (intent.getBooleanExtra("attach_image", false)) {
+            // From the "Attach Image" share target: apply preset (done above), optionally
+            // clear the chat, then hand the image URI to ChatFragment to attach (no send).
+            intent.getStringExtra("shared_image")?.let { imageUri ->
+                if (intent.getBooleanExtra("clear_chat", false)) vm.startNewChat()
+                vm.consumeSharedImage(imageUri)
+            }
         }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -342,6 +349,13 @@ class MainActivity : AppCompatActivity() {
 
                 val systemMessageTitle = prefs.getSelectedSystemMessage().title
                 Toast.makeText(this, systemMessageTitle, Toast.LENGTH_SHORT).show()
+            }
+        } else if (intent.getBooleanExtra("attach_image", false)) {
+            // From the "Attach Image" share target: apply preset (done earlier), optionally
+            // clear the chat, then hand the image URI to ChatFragment to attach (no send).
+            intent.getStringExtra("shared_image")?.let { imageUri ->
+                if (intent.getBooleanExtra("clear_chat", false)) vm.startNewChat()
+                vm.consumeSharedImage(imageUri)
             }
         }
 

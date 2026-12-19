@@ -20,7 +20,7 @@
             <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
         </intent>
         <intent>
-                <action android:name="android.media.action.IMAGE_CAPTURE" />
+            <action android:name="android.media.action.IMAGE_CAPTURE" />
         </intent>
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT" />
@@ -89,10 +89,10 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
-           <!-- <intent-filter>
-                <action android:name="android.intent.action.ASSIST" />
-                <category android:name="android.intent.category.DEFAULT" />
-            </intent-filter>-->
+            <!-- <intent-filter>
+                 <action android:name="android.intent.action.ASSIST" />
+                 <category android:name="android.intent.category.DEFAULT" />
+             </intent-filter>-->
         </activity>
         <activity
             android:name=".AssistantActivity"
@@ -125,12 +125,10 @@
             android:exported="true"
             android:excludeFromRecents="true"
             android:noHistory="true"
-            android:taskAffinity=":share"
             android:windowSoftInputMode="stateHidden" >
 
-            <intent-filter android:priority="100">
+            <intent-filter >
                 <action android:name="android.intent.action.PROCESS_TEXT" />
-                <category android:name="android.intent.category.SELECTED_TEXT" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
@@ -186,6 +184,20 @@
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name=".AttachImageActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:launchMode="singleTop"
+
+            android:windowSoftInputMode="stateAlwaysHidden"
+            android:theme="@style/Theme.Oxproxion">
+            <intent-filter android:label="Attach Image">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
             </intent-filter>
         </activity>
     </application>
