@@ -1,0 +1,1142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Neon Xylophone Pro - Mix Edition</title>
+    <style>
+        :root {
+            --bg-color: #050505;
+            --record-green: #2ecc71;
+            --stop-red: #e74c3c;
+            --random-blue: #3498db;
+            --fx-purple: #9b59b6;
+        }
+
+	    body {
+	             background-color: var(--bg-color);
+	             display: flex;
+	             flex-direction: column;
+	             min-height: 100vh; /* Allow it to grow beyond the screen */
+	             margin: 0;
+	             font-family: sans-serif;
+	             color: white;
+	             overflow-y: auto; /* Allow the whole page to scroll */
+	         }
+
+        /* Xylophone Section */
+		.header-section {
+		            height: 35vh; 
+		            display: flex;
+		            flex-direction: column;
+		            padding: 5px;
+		            box-sizing: border-box;
+		            flex-shrink: 0; /* Prevents it from squishing */
+		        }
+
+        .xylophone {
+            display: flex;
+            flex: 1;
+            gap: 6px;
+            background: #111;
+            padding: 10px;
+            border-radius: 8px;
+            align-items: stretch;
+        }
+
+        .key {
+            flex: 1;
+            border-radius: 4px;
+            cursor: pointer;
+            transition: filter 0.1s;
+            user-select: none;
+            touch-action: manipulation;
+        }
+
+        .key:active, .key.playing {
+            filter: brightness(1.8) saturate(1.5);
+            transform: scaleY(0.98);
+        }
+
+		.tone-section {
+		            height: auto; /* Let it expand naturally */
+		            display: grid;
+		            grid-template-columns: repeat(4, 1fr);
+		            gap: 6px;
+		            padding: 8px;
+		            background: #161616;
+		            overflow: visible; /* No internal scrollbar */
+		        }
+        .tone-btn {
+            padding: 6px;
+            border-radius: 6px;
+            border: 1px solid #333;
+            color: white;
+            font-weight: bold;
+            font-size: 10px;
+            cursor: pointer;
+            background-color: #222;
+            transition: all 0.2s;
+            text-transform: uppercase;
+        }
+
+        .tone-btn.selected {
+            background-color: var(--fx-purple);
+            border-color: #fff;
+            box-shadow: 0 0 8px var(--fx-purple);
+        }
+
+        /* Controls */
+		.controls-section {
+		            height: auto; /* Let it expand naturally */
+		            display: flex;
+		            flex-direction: column;
+		            align-items: center;
+		            padding: 10px;
+		            background: linear-gradient(to bottom, #111, #050505);
+		            border-top: 1px solid #333;
+		            flex-shrink: 0; /* Prevents it from squishing */
+		        }
+       
+
+        .button-group {
+            display: flex;
+            gap: 15px;
+            justify-content: center;
+            align-items: center;
+            margin-bottom: 10px;
+        }
+
+        .circle-btn {
+            width: 60px;
+            height: 60px;
+            border-radius: 50%;
+            border: none;
+            color: white;
+            font-weight: bold;
+            font-size: 9px;
+            cursor: pointer;
+            box-shadow: 0 4px 10px rgba(0,0,0,0.5);
+            text-transform: uppercase;
+        }
+
+        /* Toggle Switch Styling */
+        .mix-container {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 5px;
+        }
+
+        .switch {
+            position: relative;
+            display: inline-block;
+            width: 50px;
+            height: 24px;
+        }
+
+        .switch input { opacity: 0; width: 0; height: 0; }
+
+        .slider {
+            position: absolute;
+            cursor: pointer;
+            top: 0; left: 0; right: 0; bottom: 0;
+            background-color: #333;
+            transition: .4s;
+            border-radius: 24px;
+        }
+
+        .slider:before {
+            position: absolute;
+            content: "";
+            height: 18px; width: 18px;
+            left: 3px; bottom: 3px;
+            background-color: white;
+            transition: .4s;
+            border-radius: 50%;
+        }
+
+        input:checked + .slider { background-color: var(--fx-purple); }
+        input:checked + .slider:before { transform: translateX(26px); }
+
+        .label-text { font-size: 9px; text-transform: uppercase; letter-spacing: 1px; }
+
+        .btn-record { background-color: var(--record-green); }
+        .btn-random { background-color: var(--random-blue); }
+        .btn-stop { background-color: var(--stop-red); }
+
+        .hidden { display: none !important; }
+
+	    .list-container {
+	              width: 100%;
+	              height: auto; /* Let it grow as long as the recordings are */
+	              overflow: visible; /* No internal scrollbar */
+	              border-top: 1px solid #222;
+	              margin-top: 10px;
+	          }
+       
+
+        .recording-item {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 8px;
+            border-bottom: 1px solid #222;
+            background: rgba(255,255,255,0.02);
+            font-size: 12px;
+        }
+
+        .play-btn { border: none; padding: 5px 10px; border-radius: 12px; color: white; font-weight: bold; cursor: pointer; }
+        .bg-green { background-color: var(--record-green); }
+        .bg-red { background-color: var(--stop-red); }
+    </style>
+</head>
+<body>
+
+    <div class="header-section">
+        <div class="xylophone" id="xylo"></div>
+    </div>
+
+    <div class="tone-section" id="toneSection">
+        <button class="tone-btn" data-mode="classic">Classic</button>
+        <button class="tone-btn" data-mode="qwen">Qwen Wood</button>
+        <button class="tone-btn" data-mode="chime">Chime</button>
+        <button class="tone-btn" data-mode="space">Space</button>
+        <button class="tone-btn" data-mode="organ">Organ</button>
+        <button class="tone-btn" data-mode="sine">Sine Pure</button>
+        <button class="tone-btn" data-mode="sawtooth">Buzz</button>
+        <button class="tone-btn" data-mode="square">Retro</button>
+
+        <!-- Effects row 1 -->
+        <button class="tone-btn" data-mode="vibrato">Vibrato</button>
+        <button class="tone-btn" data-mode="tremolo">Tremolo</button>
+        <button class="tone-btn" data-mode="distortion">Distortion</button>
+        <button class="tone-btn" data-mode="phaser">Phaser</button>
+
+        <!-- Effects row 2 -->
+        <button class="tone-btn" data-mode="echo">Echo</button>
+        <button class="tone-btn" data-mode="flanger">Flanger</button>
+        <button class="tone-btn" data-mode="reverb">Reverb</button>
+        <button class="tone-btn" data-mode="wah">Wah-Wah</button>
+
+        <!-- Effects row 3 -->
+        <button class="tone-btn" data-mode="crunch">Crunch</button>
+        <button class="tone-btn" data-mode="ethereal">Ethereal</button>
+        <button class="tone-btn" data-mode="bitcrush">Bitcrush</button>
+        <button class="tone-btn" data-mode="glide">Glide</button>
+
+        <!-- Effects row 4 -->
+        <button class="tone-btn" data-mode="overdrive">Overdrive</button>
+        <button class="tone-btn" data-mode="ringmod">Ring Mod</button>
+        <button class="tone-btn" data-mode="pulse">Pulse</button>
+        <button class="tone-btn" data-mode="extra">Extra</button>
+
+        <!-- Effects row 5 - From Money -->
+        <button class="tone-btn" data-mode="chorus">Chorus</button>
+        <button class="tone-btn" data-mode="delay">Delay</button>
+        <button class="tone-btn" data-mode="autopan">Auto Pan</button>
+        <button class="tone-btn" data-mode="filtersweep">Filter Sweep</button>
+
+        <!-- Effects row 6 - From Groker -->
+        <button class="tone-btn" data-mode="haunted">Haunted</button>
+        <button class="tone-btn" data-mode="laser">Laser</button>
+        <button class="tone-btn" data-mode="vortex">Vortex</button>
+        <button class="tone-btn" data-mode="glitch">Glitch</button>
+
+        <!-- Effects row 7 - New Unique Effects -->
+        <button class="tone-btn" data-mode="cryo">Cryo</button>
+        <button class="tone-btn" data-mode="plasma">Plasma</button>
+        <button class="tone-btn" data-mode="doppler">Doppler</button>
+        <button class="tone-btn" data-mode="nebula">Nebula</button>
+
+        <!-- Effects row 8 - Animal Sounds! -->
+        <button class="tone-btn" data-mode="duck">🦆 Duck</button>
+        <button class="tone-btn" data-mode="dog">🐕 Dog</button>
+        <button class="tone-btn" data-mode="cat">🐱 Cat</button>
+        <button class="tone-btn" data-mode="cow">🐄 Cow</button>
+		
+		<button class="tone-btn" data-mode="classic_alt">Classic (Alt)</button>
+		        <button class="tone-btn" data-mode="qwen_alt">Qwen (Alt)</button>
+		        <button class="tone-btn" data-mode="chime_alt">Chime (Alt)</button>
+		        <button class="tone-btn" data-mode="space_alt">Space (Alt)</button>
+    </div>
+
+    <div class="controls-section">
+        <div class="button-group">
+            <button id="recordBtn" class="circle-btn btn-record">Record</button>
+            <button id="randomBtn" class="circle-btn btn-random">Random<br>Play</button>
+            <div class="mix-container">
+                <span class="label-text">Random Mix</span>
+                <label class="switch">
+                    <input type="checkbox" id="mixToggle">
+                    <span class="slider"></span>
+                </label>
+            </div>
+        </div>
+        <div class="list-container" id="recordingsList"></div>
+    </div>
+
+    <script>
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const colors = ['#FF0000', '#FF7F00', '#FFFF00', '#00FF00', '#0000FF', '#4B0082', '#9400D3', '#FF00FF'];
+        const freqs = [523.25, 587.33, 659.25, 698.46, 783.99, 880.00, 987.77, 1046.50];
+const modes = ['classic', 'qwen', 'chime', 'space', 'organ', 'sine', 'sawtooth', 'square',
+               'vibrato', 'tremolo', 'distortion', 'phaser', 'echo', 'flanger', 'reverb', 'wah',
+               'crunch', 'ethereal', 'bitcrush', 'glide', 'overdrive', 'ringmod', 'pulse', 'extra',
+               'chorus', 'delay', 'autopan', 'filtersweep',
+               'haunted', 'laser', 'vortex', 'glitch',
+               'cryo', 'plasma', 'doppler', 'nebula',
+               'duck', 'dog', 'cat', 'cow',
+               'classic_alt', 'qwen_alt', 'chime_alt', 'space_alt'];
+        
+
+        let isRecording = false;
+        let isRandomPlaying = false;
+        let startTime = 0;
+        let currentRecording = [];
+        let activePlaybackTimeouts = [];
+        let randomTimeout = null;
+        let randomStopTimer = null;
+        let currentMode = 'classic';
+
+        const recordBtn = document.getElementById('recordBtn');
+        const randomBtn = document.getElementById('randomBtn');
+        const mixToggle = document.getElementById('mixToggle');
+        const toneButtons = document.querySelectorAll('.tone-btn');
+
+        toneButtons.forEach(btn => {
+            btn.addEventListener('click', () => {
+                toneButtons.forEach(b => b.classList.remove('selected'));
+                btn.classList.add('selected');
+                currentMode = btn.getAttribute('data-mode');
+            });
+        });
+        document.querySelector('.tone-btn[data-mode="classic"]').classList.add('selected');
+
+        function playNote(index, isAuto = false, specificMode = null) {
+            if (ctx.state === 'suspended') ctx.resume();
+
+            const t = ctx.currentTime;
+            const freq = freqs[index];
+            const modeToUse = specificMode || currentMode;
+
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.frequency.setValueAtTime(freq, t);
+
+            switch (modeToUse) {
+                case 'classic':
+                    osc.type = 'triangle';
+                    gain.gain.setValueAtTime(0, t);
+                    gain.gain.linearRampToValueAtTime(0.6, t + 0.01);
+                    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.8);
+                    osc.start(t); osc.stop(t + 0.8);
+                    break;
+                case 'qwen':
+					osc.type = 'triangle';
+					                    gain.gain.setValueAtTime(0, t);
+					                    gain.gain.linearRampToValueAtTime(1, t + 0.02);
+					                    gain.gain.exponentialRampToValueAtTime(0.3, t + 0.5);
+					                    gain.gain.exponentialRampToValueAtTime(0.001, t + 1.5);
+					                    osc.start(t); osc.stop(t + 1.6);
+                    break;
+                case 'chime':
+					osc.type = 'sine';
+					                    const osc2 = ctx.createOscillator();
+					                    const g2 = ctx.createGain();
+					                    osc2.type = 'sine';
+					                    osc2.frequency.setValueAtTime(freq * 2.01, t);
+					                    osc2.connect(g2); g2.connect(ctx.destination);
+					                    gain.gain.setValueAtTime(0.5, t);
+					                    gain.gain.exponentialRampToValueAtTime(0.001, t + 2.0);
+					                    g2.gain.setValueAtTime(0.2, t);
+					                    g2.gain.exponentialRampToValueAtTime(0.001, t + 1.5);
+					                    osc.start(t); osc2.start(t);
+					                    osc.stop(t + 2.1); osc2.stop(t + 2.1);
+                    break;
+				case 'space':
+				    osc.type = 'sawtooth';
+				    const spaceLfo = ctx.createOscillator(); // Renamed from lfo
+				    const spaceLfoG = ctx.createGain();     // Renamed from lfoG
+				    spaceLfo.frequency.setValueAtTime(5, t);
+				    spaceLfoG.gain.setValueAtTime(15, t);
+				    spaceLfo.connect(spaceLfoG); 
+				    spaceLfoG.connect(osc.frequency);
+				    gain.gain.setValueAtTime(0.3, t);
+				    gain.gain.exponentialRampToValueAtTime(0.001, t + 1.0);
+				    spaceLfo.start(t); 
+				    osc.start(t); 
+				    osc.stop(t + 1.1);
+				    break;
+                case 'classic_alt':
+                    osc.type = 'sine';
+                    gain.gain.setValueAtTime(0, t);
+                    gain.gain.linearRampToValueAtTime(0.8, t + 0.01);
+                    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.6);
+                    osc.start(t); osc.stop(t + 0.6);
+                    break;
+                case 'qwen_alt':
+                    osc.type = 'triangle';
+                    gain.gain.setValueAtTime(0.7, t);
+                    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.9);
+                    osc.start(t); osc.stop(t + 0.9);
+                    break;
+                case 'chime_alt':
+                    osc.type = 'sine';
+                    const chimeAltGain = ctx.createGain(); // Renamed to be unique
+                    osc.connect(chimeAltGain);
+                    chimeAltGain.connect(ctx.destination);
+                    chimeAltGain.gain.setValueAtTime(0.6, t);
+                    chimeAltGain.gain.exponentialRampToValueAtTime(0.001, t + 1.8);
+                    osc.start(t); osc.stop(t + 1.8);
+                    break;
+                case 'space_alt':
+                    osc.type = 'sawtooth';
+                    const spaceAltFilter = ctx.createBiquadFilter(); // Renamed to be unique
+                    spaceAltFilter.type = 'lowpass';
+                    spaceAltFilter.frequency.setValueAtTime(800, t);
+                    osc.connect(spaceAltFilter);
+                    spaceAltFilter.connect(gain);
+                    gain.gain.setValueAtTime(0.4, t);
+                    gain.gain.exponentialRampToValueAtTime(0.001, t + 1.1);
+                    osc.start(t); osc.stop(t + 1.1);
+                    break;
+					
+                case 'organ':
+                   
+					
+                    osc.type = 'square';
+                    gain.gain.setValueAtTime(0, t);
+                    gain.gain.linearRampToValueAtTime(0.4, t + 0.1);
+                    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.8);
+                    osc.start(t); osc.stop(t + 0.8);
+                    break;
+                case 'sine':
+                    osc.type = 'sine';
+                    gain.gain.setValueAtTime(0.6, t);
+                    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.8);
+                    osc.start(t); osc.stop(t + 0.8);
+                    break;
+                case 'sawtooth':
+                    osc.type = 'sawtooth';
+                    gain.gain.setValueAtTime(0.2, t);
+                    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.5);
+                    osc.start(t); osc.stop(t + 0.5);
+                    break;
+                case 'square':
+                    osc.type = 'square';
+                    gain.gain.setValueAtTime(0.15, t);
+                    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.4);
+                    osc.start(t); osc.stop(t + 0.4);
+                    break;
+					
+                case 'vibrato':
+                    osc.type = 'sine';
+                    const lfo = ctx.createOscillator();
+                    const lfoGain = ctx.createGain();
+                    lfo.frequency.value = 6;
+                    lfoGain.gain.value = 8;
+                    lfo.connect(lfoGain);
+                    lfoGain.connect(osc.frequency);
+                    gain.gain.setValueAtTime(0.5, t);
+                    gain.gain.exponentialRampToValueAtTime(0.001, t + 1.0);
+                    lfo.start(t);
+                    osc.start(t); osc.stop(t + 1.0);
+                    lfo.stop(t + 1.0);
+                    break;
+                case 'tremolo':
+                    osc.type = 'sine';
+                    const tremLfo = ctx.createOscillator();
+                    const tremGain = ctx.createGain();
+                    tremLfo.frequency.value = 8;
+                    tremGain.gain.value = 0.4;
+                    tremLfo.connect(tremGain);
+                    tremGain.connect(gain.gain);
+                    gain.gain.setValueAtTime(0.6, t);
+                    osc.start(t); osc.stop(t + 1.2);
+                    tremLfo.start(t);
+                    tremLfo.stop(t + 1.2);
+                    break;
+                case 'distortion':
+                    osc.type = 'sawtooth';
+                    const waveShaper = ctx.createWaveShaper();
+                    waveShaper.curve = new Float32Array(44100).map((v,i) => Math.tanh(i/44100*10));
+                    osc.connect(waveShaper);
+                    waveShaper.connect(gain);
+                    gain.gain.setValueAtTime(0.6, t);
+                    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.8);
+                    osc.start(t); osc.stop(t + 0.8);
+                    break;
+                case 'phaser':
+                    osc.type = 'sawtooth';
+                    const phaserFilter = ctx.createBiquadFilter();
+                    phaserFilter.type = 'allpass';
+                    phaserFilter.frequency.value = 1200;
+                    osc.connect(phaserFilter);
+                    phaserFilter.connect(gain);
+                    gain.gain.setValueAtTime(0.5, t);
+                    gain.gain.exponentialRampToValueAtTime(0.001, t + 1.3);
+                    osc.start(t); osc.stop(t + 1.3);
+                    break;
+                case 'echo':
+                    osc.type = 'triangle';
+                    const echoDelay = ctx.createDelay(0.4);
+                    const feedback = ctx.createGain();
+                    echoDelay.delayTime.value = 0.35;
+                    feedback.gain.value = 0.5;
+                    osc.connect(gain);
+                    osc.connect(echoDelay);
+                    echoDelay.connect(feedback);
+                    feedback.connect(echoDelay);
+                    gain.gain.setValueAtTime(0.5, t);
+                    gain.gain.exponentialRampToValueAtTime(0.001, t + 1.4);
+                    osc.start(t); osc.stop(t + 1.4);
+                    break;
+                case 'flanger':
+                    osc.type = 'sawtooth';
+                    const flangerDelay = ctx.createDelay(0.005);
+                    const flangerLfo = ctx.createOscillator();
+                    const flangerGain = ctx.createGain();
+                    flangerLfo.frequency.value = 0.4;
+                    flangerGain.gain.value = 0.003;
+                    flangerLfo.connect(flangerGain);
+                    flangerGain.connect(flangerDelay.delayTime);
+                    osc.connect(flangerDelay);
+                    flangerDelay.connect(gain);
+                    gain.gain.setValueAtTime(0.45, t);
+                    gain.gain.exponentialRampToValueAtTime(0.001, t + 1.1);
+                    flangerLfo.start(t);
+                    osc.start(t); osc.stop(t + 1.1);
+                    flangerLfo.stop(t + 1.1);
+                    break;
+                case 'reverb':
+                    osc.type = 'sine';
+                    gain.gain.setValueAtTime(0.5, t);
+                    gain.gain.exponentialRampToValueAtTime(0.001, t + 2.5);
+                    osc.start(t); osc.stop(t + 2.5);
+                    break;
+                case 'wah':
+                    osc.type = 'sawtooth';
+                    const wahFilter = ctx.createBiquadFilter();
+                    wahFilter.type = 'lowpass';
+                    wahFilter.Q.value = 15;
+                    const wahLfo = ctx.createOscillator();
+                    wahLfo.frequency.value = 1.8;
+                    const wahDepth = ctx.createGain();
+                    wahDepth.gain.value = 800;
+                    wahLfo.connect(wahDepth);
+                    wahDepth.connect(wahFilter.frequency);
+                    wahFilter.frequency.value = 400;
+                    osc.connect(wahFilter);
+                    wahFilter.connect(gain);
+                    gain.gain.setValueAtTime(0.5, t);
+                    gain.gain.exponentialRampToValueAtTime(0.001, t + 1.0);
+                    wahLfo.start(t);
+                    osc.start(t); osc.stop(t + 1.0);
+                    wahLfo.stop(t + 1.0);
+                    break;
+                case 'crunch':
+                    osc.type = 'square';
+                    gain.gain.setValueAtTime(0.7, t);
+                    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.3);
+                    osc.start(t); osc.stop(t + 0.3);
+                    break;
+                case 'ethereal':
+                    osc.type = 'sine';
+                    gain.gain.setValueAtTime(0.4, t);
+                    gain.gain.exponentialRampToValueAtTime(0.001, t + 2.2);
+                    osc.start(t); osc.stop(t + 2.2);
+                    break;
+                case 'bitcrush':
+                    osc.type = 'square';
+                    const bitReducer = ctx.createWaveShaper();
+                    bitReducer.curve = new Float32Array(256).map((_,i) => Math.floor(i/32)*32/128-1);
+                    osc.connect(bitReducer);
+                    bitReducer.connect(gain);
+                    gain.gain.setValueAtTime(0.6, t);
+                    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.9);
+                    osc.start(t); osc.stop(t + 0.9);
+                    break;
+                case 'glide':
+                    osc.type = 'sawtooth';
+                    osc.frequency.setValueAtTime(freq*2, t);
+                    osc.frequency.exponentialRampToValueAtTime(freq, t + 0.6);
+                    gain.gain.setValueAtTime(0.5, t);
+                    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.9);
+                    osc.start(t); osc.stop(t + 0.9);
+                    break;
+                case 'overdrive':
+                    osc.type = 'sawtooth';
+                    const drive = ctx.createWaveShaper();
+                    drive.curve = new Float32Array(44100).map((v,i) => Math.tanh((i-22050)/4410));
+                    osc.connect(drive);
+                    drive.connect(gain);
+                    gain.gain.setValueAtTime(0.55, t);
+                    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.7);
+                    osc.start(t); osc.stop(t + 0.7);
+                    break;
+                case 'ringmod':
+                    osc.type = 'sine';
+                    const ringOsc = ctx.createOscillator();
+                    ringOsc.frequency.value = 80;
+                    const ringMod = ctx.createGain();
+                    osc.connect(ringMod);
+                    ringOsc.connect(ringMod.gain);
+                    ringMod.connect(gain);
+                    gain.gain.setValueAtTime(0.5, t);
+                    gain.gain.exponentialRampToValueAtTime(0.001, t + 1.1);
+                    ringOsc.start(t); osc.start(t); osc.stop(t + 1.1); ringOsc.stop(t + 1.1);
+                    break;
+                case 'pulse':
+                    osc.type = 'square';
+                    gain.gain.setValueAtTime(0.6, t);
+                    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.45);
+                    osc.start(t); osc.stop(t + 0.45);
+                    break;
+                case 'extra':
+                default:
+                    osc.type = 'triangle';
+                    gain.gain.setValueAtTime(0, t);
+                    gain.gain.linearRampToValueAtTime(0.6, t + 0.01);
+                    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.8);
+                    osc.start(t); osc.stop(t + 0.8);
+                    break;
+
+                // === EFFECTS FROM MONEY ===
+                case 'chorus':
+                    osc.type = 'sawtooth';
+                    const chorusDelay = ctx.createDelay(0.02);
+                    const chorusLfo = ctx.createOscillator();
+                    const chorusGainNode = ctx.createGain();
+                    chorusLfo.frequency.setValueAtTime(0.6, t);
+                    chorusGainNode.gain.setValueAtTime(0.008, t);
+                    chorusLfo.connect(chorusGainNode);
+                    chorusGainNode.connect(chorusDelay.delayTime);
+                    osc.connect(gain);
+                    osc.connect(chorusDelay);
+                    chorusDelay.connect(ctx.destination);
+                    gain.gain.setValueAtTime(0.35, t);
+                    gain.gain.exponentialRampToValueAtTime(0.001, t + 1.2);
+                    chorusLfo.start(t);
+                    osc.start(t); osc.stop(t + 1.2);
+                    chorusLfo.stop(t + 1.2);
+                    break;
+
+                case 'delay':
+                    osc.type = 'triangle';
+                    const dly = ctx.createDelay(0.6);
+                    const fb = ctx.createGain();
+                    dly.delayTime.setValueAtTime(0.35, t);
+                    fb.gain.setValueAtTime(0.45, t);
+                    osc.connect(gain);
+                    osc.connect(dly);
+                    dly.connect(fb);
+                    fb.connect(dly);
+                    gain.gain.setValueAtTime(0.5, t);
+                    gain.gain.exponentialRampToValueAtTime(0.001, t + 1.0);
+                    osc.start(t); osc.stop(t + 1.4);
+                    break;
+
+                case 'autopan':
+                    osc.type = 'sine';
+                    const pan = ctx.createStereoPanner();
+                    const panLfo = ctx.createOscillator();
+                    const panGain = ctx.createGain();
+                    panLfo.frequency.setValueAtTime(0.8, t);
+                    panGain.gain.setValueAtTime(0.9, t);
+                    panLfo.connect(panGain);
+                    panGain.connect(pan.pan);
+                    osc.connect(pan);
+                    pan.connect(gain);
+                    gain.gain.setValueAtTime(0.45, t);
+                    gain.gain.exponentialRampToValueAtTime(0.001, t + 1.3);
+                    panLfo.start(t);
+                    osc.start(t); osc.stop(t + 1.3);
+                    panLfo.stop(t + 1.3);
+                    break;
+
+                case 'filtersweep':
+                    osc.type = 'sawtooth';
+                    const sweepFilter = ctx.createBiquadFilter();
+                    const sweepLfo = ctx.createOscillator();
+                    const sweepGain = ctx.createGain();
+                    sweepFilter.type = 'lowpass';
+                    sweepFilter.Q.setValueAtTime(8, t);
+                    sweepLfo.frequency.setValueAtTime(1.2, t);
+                    sweepGain.gain.setValueAtTime(2200, t);
+                    sweepLfo.connect(sweepGain);
+                    sweepGain.connect(sweepFilter.frequency);
+                    osc.connect(sweepFilter);
+                    sweepFilter.connect(gain);
+                    sweepFilter.frequency.setValueAtTime(400, t);
+                    gain.gain.setValueAtTime(0.4, t);
+                    gain.gain.exponentialRampToValueAtTime(0.001, t + 1.6);
+                    sweepLfo.start(t);
+                    osc.start(t); osc.stop(t + 1.6);
+                    sweepLfo.stop(t + 1.6);
+                    break;
+
+                // === EFFECTS FROM GROKER ===
+                case 'haunted':
+                    osc.type = 'sawtooth';
+                    osc.frequency.setValueAtTime(90, t);
+                    const noise = ctx.createBufferSource();
+                    const noiseBuffer = ctx.createBuffer(1, ctx.sampleRate*2, ctx.sampleRate);
+                    const noiseData = noiseBuffer.getChannelData(0);
+                    for (let i = 0; i < noiseData.length; i++) noiseData[i] = Math.random()*2-1;
+                    noise.buffer = noiseBuffer;
+                    const noiseGain = ctx.createGain();
+                    const noiseFilter = ctx.createBiquadFilter();
+                    noiseFilter.type = 'lowpass';
+                    noiseFilter.frequency.value = 600;
+                    noise.connect(noiseFilter);
+                    noiseFilter.connect(noiseGain);
+                    noiseGain.gain.setValueAtTime(0.15, t);
+                    noiseGain.gain.exponentialRampToValueAtTime(0.001, t + 3.5);
+                    noise.start(t);
+                    gain.gain.setValueAtTime(0.45, t);
+                    gain.gain.exponentialRampToValueAtTime(0.001, t + 3.5);
+                    osc.start(t); osc.stop(t + 3.5);
+                    break;
+
+                case 'laser':
+                    // UPDATED: Now uses the specific key frequency (freq) for the pitch drop
+                    osc.type = 'sawtooth';
+                    // Start high relative to the key pressed, drop low relative to the key pressed
+                    osc.frequency.setValueAtTime(freq * 3.5, t); 
+                    osc.frequency.exponentialRampToValueAtTime(freq * 0.2, t + 0.8);
+                    
+                    const laserFilter = ctx.createBiquadFilter();
+                    laserFilter.type = 'bandpass';
+                    laserFilter.Q.value = 4;
+                    // Center the filter around the key frequency for better tone variation
+                    laserFilter.frequency.value = freq; 
+                    
+                    osc.connect(laserFilter);
+                    laserFilter.connect(gain);
+                    gain.gain.setValueAtTime(0.6, t);
+                    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.9);
+                    osc.start(t); osc.stop(t + 0.9);
+                    break;
+
+                case 'vortex':
+                    osc.type = 'triangle';
+                    const vortexFilter = ctx.createBiquadFilter();
+                    vortexFilter.type = 'lowpass';
+                    vortexFilter.Q.value = 12;
+                    const vortexLfo = ctx.createOscillator();
+                    vortexLfo.frequency.value = 0.35;
+                    const vortexDepth = ctx.createGain();
+                    vortexDepth.gain.value = 1800;
+                    vortexLfo.connect(vortexDepth);
+                    vortexDepth.connect(vortexFilter.frequency);
+                    vortexFilter.frequency.value = 700;
+                    osc.connect(vortexFilter);
+                    vortexFilter.connect(gain);
+                    gain.gain.setValueAtTime(0.5, t);
+                    gain.gain.exponentialRampToValueAtTime(0.001, t + 2.4);
+                    vortexLfo.start(t);
+                    osc.start(t); osc.stop(t + 2.4);
+                    vortexLfo.stop(t + 2.4);
+                    break;
+
+                case 'glitch':
+                    osc.type = 'square';
+                    const glitchGain = ctx.createGain();
+                    glitchGain.gain.setValueAtTime(0.8, t);
+                    glitchGain.gain.setValueAtTime(0.01, t + 0.03);
+                    glitchGain.gain.setValueAtTime(0.7, t + 0.07);
+                    glitchGain.gain.setValueAtTime(0.02, t + 0.12);
+                    glitchGain.gain.setValueAtTime(0.6, t + 0.18);
+                    glitchGain.gain.exponentialRampToValueAtTime(0.001, t + 0.65);
+                    osc.connect(glitchGain);
+                    glitchGain.connect(gain);
+                    gain.gain.setValueAtTime(0.55, t);
+                    osc.start(t); osc.stop(t + 0.7);
+                    break;
+
+                // === NEW UNIQUE EFFECTS ===
+                case 'cryo':
+                    // Icy crystalline shimmer with high harmonics
+                    osc.type = 'sine';
+                    const cryoOsc2 = ctx.createOscillator();
+                    const cryoOsc3 = ctx.createOscillator();
+                    cryoOsc2.type = 'sine';
+                    cryoOsc3.type = 'sine';
+                    cryoOsc2.frequency.setValueAtTime(freq * 2.01, t);
+                    cryoOsc3.frequency.setValueAtTime(freq * 3.02, t);
+                    const cryoGain2 = ctx.createGain();
+                    const cryoGain3 = ctx.createGain();
+                    const cryoShimmer = ctx.createOscillator();
+                    const cryoShimmerGain = ctx.createGain();
+                    cryoShimmer.frequency.value = 5.5;
+                    cryoShimmerGain.gain.value = 0.15;
+                    cryoShimmer.connect(cryoShimmerGain);
+                    cryoShimmerGain.connect(gain.gain);
+                    cryoGain2.gain.setValueAtTime(0.25, t);
+                    cryoGain3.gain.setValueAtTime(0.12, t);
+                    osc.connect(gain);
+                    cryoOsc2.connect(cryoGain2);
+                    cryoOsc3.connect(cryoGain3);
+                    cryoGain2.connect(gain);
+                    cryoGain3.connect(gain);
+                    gain.gain.setValueAtTime(0.35, t);
+                    gain.gain.exponentialRampToValueAtTime(0.001, t + 2.0);
+                    cryoShimmer.start(t);
+                    osc.start(t); cryoOsc2.start(t); cryoOsc3.start(t);
+                    osc.stop(t + 2.0); cryoOsc2.stop(t + 2.0); cryoOsc3.stop(t + 2.0);
+                    cryoShimmer.stop(t + 2.0);
+                    break;
+
+                case 'plasma':
+                    // Electric sizzling arc with noise burst
+                    osc.type = 'sawtooth';
+                    const plasmaNoise = ctx.createBufferSource();
+                    const plasmaBuffer = ctx.createBuffer(1, ctx.sampleRate * 0.8, ctx.sampleRate);
+                    const plasmaData = plasmaBuffer.getChannelData(0);
+                    for (let i = 0; i < plasmaData.length; i++) plasmaData[i] = (Math.random()*2-1) * Math.exp(-i/(plasmaData.length*0.3));
+                    plasmaNoise.buffer = plasmaBuffer;
+                    const plasmaFilter = ctx.createBiquadFilter();
+                    plasmaFilter.type = 'bandpass';
+                    plasmaFilter.frequency.value = 2000;
+                    plasmaFilter.Q.value = 2;
+                    const plasmaNoiseGain = ctx.createGain();
+                    plasmaNoiseGain.gain.value = 0.35;
+                    plasmaNoise.connect(plasmaFilter);
+                    plasmaFilter.connect(plasmaNoiseGain);
+                    plasmaNoiseGain.connect(gain);
+                    const plasmaOscFilter = ctx.createBiquadFilter();
+                    plasmaOscFilter.type = 'highpass';
+                    plasmaOscFilter.frequency.value = 800;
+                    osc.connect(plasmaOscFilter);
+                    plasmaOscFilter.connect(gain);
+                    gain.gain.setValueAtTime(0.5, t);
+                    gain.gain.exponentialRampToValueAtTime(0.001, t + 1.1);
+                    plasmaNoise.start(t);
+                    osc.start(t); osc.stop(t + 1.1);
+                    break;
+
+                case 'doppler':
+                    // Simulated doppler pass-by effect
+                    osc.type = 'sine';
+                    const dopplerPan = ctx.createStereoPanner();
+                    const dopplerFreq = ctx.createOscillator();
+                    const dopplerFreqGain = ctx.createGain();
+                    dopplerFreq.frequency.value = 0.6;
+                    dopplerFreqGain.gain.value = freq * 0.15;
+                    dopplerFreq.connect(dopplerFreqGain);
+                    dopplerFreqGain.connect(osc.frequency);
+                    osc.frequency.setValueAtTime(freq * 1.15, t);
+                    osc.frequency.exponentialRampToValueAtTime(freq * 0.85, t + 1.5);
+                    const dopplerPanLfo = ctx.createOscillator();
+                    const dopplerPanGain = ctx.createGain();
+                    dopplerPanLfo.frequency.value = 0.6;
+                    dopplerPanGain.gain.value = 0.9;
+                    dopplerPanLfo.connect(dopplerPanGain);
+                    dopplerPanGain.connect(dopplerPan.pan);
+                    dopplerPan.pan.setValueAtTime(-0.9, t);
+                    dopplerPan.pan.linearRampToValueAtTime(0.9, t + 1.5);
+                    osc.connect(dopplerPan);
+                    dopplerPan.connect(gain);
+                    gain.gain.setValueAtTime(0.5, t);
+                    gain.gain.setValueAtTime(0.7, t + 0.75);
+                    gain.gain.exponentialRampToValueAtTime(0.001, t + 1.8);
+                    dopplerFreq.start(t);
+                    dopplerPanLfo.start(t);
+                    osc.start(t); osc.stop(t + 1.8);
+                    dopplerFreq.stop(t + 1.8);
+                    dopplerPanLfo.stop(t + 1.8);
+                    break;
+
+                case 'nebula':
+                    // Cosmic ambient pad with layered detuned oscillators
+                    osc.type = 'sine';
+                    const nebOsc2 = ctx.createOscillator();
+                    const nebOsc3 = ctx.createOscillator();
+                    nebOsc2.type = 'triangle';
+                    nebOsc3.type = 'sine';
+                    nebOsc2.frequency.setValueAtTime(freq * 0.995, t);
+                    nebOsc3.frequency.setValueAtTime(freq * 0.502, t);
+                    const nebGain2 = ctx.createGain();
+                    const nebGain3 = ctx.createGain();
+                    const nebFilter = ctx.createBiquadFilter();
+                    nebFilter.type = 'lowpass';
+                    nebFilter.frequency.value = 1200;
+                    nebFilter.Q.value = 3;
+                    const nebLfo = ctx.createOscillator();
+                    const nebLfoGain = ctx.createGain();
+                    nebLfo.frequency.value = 0.08;
+                    nebLfoGain.gain.value = 400;
+                    nebLfo.connect(nebLfoGain);
+                    nebLfoGain.connect(nebFilter.frequency);
+                    nebGain2.gain.setValueAtTime(0.2, t);
+                    nebGain3.gain.setValueAtTime(0.3, t);
+                    osc.connect(nebFilter);
+                    nebOsc2.connect(nebGain2);
+                    nebGain2.connect(nebFilter);
+                    nebOsc3.connect(nebGain3);
+                    nebGain3.connect(nebFilter);
+                    nebFilter.connect(gain);
+                    gain.gain.setValueAtTime(0, t);
+                    gain.gain.linearRampToValueAtTime(0.4, t + 0.3);
+                    gain.gain.setValueAtTime(0.4, t + 1.5);
+                    gain.gain.exponentialRampToValueAtTime(0.001, t + 3.0);
+                    nebLfo.start(t);
+                    osc.start(t); nebOsc2.start(t); nebOsc3.start(t);
+                    osc.stop(t + 3.0); nebOsc2.stop(t + 3.0); nebOsc3.stop(t + 3.0);
+                    nebLfo.stop(t + 3.0);
+                    break;
+
+                // === 🎉 ANIMAL SOUNDS! 🎉 ===
+                case 'duck':
+                    // Quack quack! - Nasal formant with pitch bend
+                    osc.type = 'sawtooth';
+                    osc.frequency.setValueAtTime(freq * 1.2, t);
+                    osc.frequency.exponentialRampToValueAtTime(freq * 0.8, t + 0.15);
+                    osc.frequency.setValueAtTime(freq * 1.15, t + 0.2);
+                    osc.frequency.exponentialRampToValueAtTime(freq * 0.75, t + 0.35);
+                    
+                    const duckFilter = ctx.createBiquadFilter();
+                    duckFilter.type = 'bandpass';
+                    duckFilter.frequency.value = 1100;
+                    duckFilter.Q.value = 3;
+                    
+                    const duckGain = ctx.createGain();
+                    duckGain.gain.setValueAtTime(0.7, t);
+                    duckGain.gain.setValueAtTime(0.65, t + 0.15);
+                    duckGain.gain.setValueAtTime(0.7, t + 0.2);
+                    duckGain.gain.exponentialRampToValueAtTime(0.001, t + 0.45);
+                    
+                    osc.connect(duckFilter);
+                    duckFilter.connect(duckGain);
+                    duckGain.connect(gain);
+                    gain.gain.setValueAtTime(0.5, t);
+                    osc.start(t); osc.stop(t + 0.5);
+                    break;
+
+                case 'dog':
+                    // Woof woof! - Bark bark with growl texture
+                    osc.type = 'sawtooth';
+                    osc.frequency.setValueAtTime(freq * 0.5, t);
+                    osc.frequency.exponentialRampToValueAtTime(freq * 0.3, t + 0.1);
+                    
+                    const dogNoise = ctx.createBufferSource();
+                    const dogBuffer = ctx.createBuffer(1, ctx.sampleRate * 0.3, ctx.sampleRate);
+                    const dogData = dogBuffer.getChannelData(0);
+                    for (let i = 0; i < dogData.length; i++) {
+                        dogData[i] = (Math.random() * 2 - 1) * Math.exp(-i / (dogData.length * 0.2));
+                    }
+                    dogNoise.buffer = dogBuffer;
+                    
+                    const dogFilter = ctx.createBiquadFilter();
+                    dogFilter.type = 'lowpass';
+                    dogFilter.frequency.value = 800;
+                    
+                    const dogNoiseGain = ctx.createGain();
+                    dogNoiseGain.gain.value = 0.4;
+                    
+                    dogNoise.connect(dogFilter);
+                    dogFilter.connect(dogNoiseGain);
+                    dogNoiseGain.connect(gain);
+                    
+                    const dogGain = ctx.createGain();
+                    dogGain.gain.setValueAtTime(0.6, t);
+                    dogGain.gain.exponentialRampToValueAtTime(0.001, t + 0.35);
+                    osc.connect(dogGain);
+                    dogGain.connect(gain);
+                    gain.gain.setValueAtTime(0.45, t);
+                    
+                    dogNoise.start(t);
+                    osc.start(t); osc.stop(t + 0.4);
+                    break;
+
+                case 'cat':
+                    // Meow! - Sliding sine with vibrato
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(freq * 0.9, t);
+                    osc.frequency.linearRampToValueAtTime(freq * 1.3, t + 0.25);
+                    osc.frequency.linearRampToValueAtTime(freq * 0.85, t + 0.5);
+                    
+                    const catVibrato = ctx.createOscillator();
+                    const catVibGain = ctx.createGain();
+                    catVibrato.frequency.value = 7;
+                    catVibGain.gain.value = 15;
+                    catVibrato.connect(catVibGain);
+                    catVibGain.connect(osc.frequency);
+                    
+                    const catFilter = ctx.createBiquadFilter();
+                    catFilter.type = 'bandpass';
+                    catFilter.frequency.value = 1500;
+                    catFilter.Q.value = 2;
+                    
+                    osc.connect(catFilter);
+                    catFilter.connect(gain);
+                    gain.gain.setValueAtTime(0, t);
+                    gain.gain.linearRampToValueAtTime(0.5, t + 0.08);
+                    gain.gain.setValueAtTime(0.5, t + 0.35);
+                    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.6);
+                    
+                    catVibrato.start(t);
+                    osc.start(t); osc.stop(t + 0.65);
+                    catVibrato.stop(t + 0.65);
+                    break;
+
+                case 'cow':
+                    // Moooo! - Low rumbling moose with formants
+                    osc.type = 'sawtooth';
+                    osc.frequency.setValueAtTime(freq * 0.25, t);
+                    
+                    const cowOsc2 = ctx.createOscillator();
+                    cowOsc2.type = 'sawtooth';
+                    cowOsc2.frequency.setValueAtTime(freq * 0.26, t);
+                    
+                    const cowFormant1 = ctx.createBiquadFilter();
+                    cowFormant1.type = 'bandpass';
+                    cowFormant1.frequency.value = 600;
+                    cowFormant1.Q.value = 5;
+                    
+                    const cowFormant2 = ctx.createBiquadFilter();
+                    cowFormant2.type = 'bandpass';
+                    cowFormant2.frequency.value = 1100;
+                    cowFormant2.Q.value = 4;
+                    
+                    const cowGain1 = ctx.createGain();
+                    const cowGain2 = ctx.createGain();
+                    cowGain1.gain.value = 0.35;
+                    cowGain2.gain.value = 0.25;
+                    
+                    osc.connect(cowFormant1);
+                    cowFormant1.connect(cowGain1);
+                    cowOsc2.connect(cowFormant2);
+                    cowFormant2.connect(cowGain2);
+                    cowGain1.connect(gain);
+                    cowGain2.connect(gain);
+                    
+                    // Slow pitch wobble for that cow vibe
+                    const cowLfo = ctx.createOscillator();
+                    const cowLfoGain = ctx.createGain();
+                    cowLfo.frequency.value = 0.4;
+                    cowLfoGain.gain.value = 3;
+                    cowLfo.connect(cowLfoGain);
+                    cowLfoGain.connect(osc.frequency);
+                    
+                    gain.gain.setValueAtTime(0, t);
+                    gain.gain.linearRampToValueAtTime(0.5, t + 0.2);
+                    gain.gain.setValueAtTime(0.5, t + 0.8);
+                    gain.gain.exponentialRampToValueAtTime(0.001, t + 1.2);
+                    
+                    cowLfo.start(t);
+                    osc.start(t); cowOsc2.start(t);
+                    osc.stop(t + 1.3); cowOsc2.stop(t + 1.3);
+                    cowLfo.stop(t + 1.3);
+                    break;
+            }
+
+            const keyEl = document.querySelectorAll('.key')[index];
+            if (keyEl) {
+                keyEl.classList.add('playing');
+                setTimeout(() => keyEl.classList.remove('playing'), 150);
+            }
+
+            if (isRecording && !isAuto) {
+                currentRecording.push({ index, time: performance.now() - startTime, mode: modeToUse });
+            }
+        }
+
+        const container = document.getElementById('xylo');
+        freqs.forEach((freq, i) => {
+            const el = document.createElement('div');
+            el.className = 'key';
+            el.style.backgroundColor = colors[i];
+            el.style.boxShadow = `inset 0 0 20px rgba(0,0,0,0.3), 0 0 10px ${colors[i]}44`;
+            el.addEventListener('mousedown', () => playNote(i));
+            el.addEventListener('touchstart', (e) => { e.preventDefault(); playNote(i); });
+            container.appendChild(el);
+        });
+
+        recordBtn.onclick = () => {
+            if (!isRecording) {
+                isRecording = true;
+                currentRecording = [];
+                startTime = performance.now();
+                recordBtn.innerText = "Stop";
+                recordBtn.className = "circle-btn btn-stop";
+                randomBtn.classList.add('hidden');
+            } else {
+                isRecording = false;
+                recordBtn.innerText = "Record";
+                recordBtn.className = "circle-btn btn-record";
+                randomBtn.classList.remove('hidden');
+                if (currentRecording.length > 0) addRecordingToList(currentRecording);
+            }
+        };
+
+        function triggerRandomNote() {
+            if (!isRandomPlaying) return;
+            let modeToPlay = currentMode;
+            if (mixToggle.checked) {
+                if (Math.random() > 0.6) {
+                    modeToPlay = modes[Math.floor(Math.random() * modes.length)];
+                }
+            }
+            playNote(Math.floor(Math.random() * freqs.length), true, modeToPlay);
+            const nextInterval = Math.random() * 380 + 120;
+            randomTimeout = setTimeout(triggerRandomNote, nextInterval);
+        }
+
+        randomBtn.onclick = () => {
+            if (!isRandomPlaying) {
+                isRandomPlaying = true;
+                randomBtn.innerHTML = "Stop";
+                randomBtn.className = "circle-btn btn-stop";
+                recordBtn.classList.add('hidden');
+                triggerRandomNote();
+                clearTimeout(randomStopTimer);
+                randomStopTimer = setTimeout(() => { if (isRandomPlaying) stopRandomPlay(); }, 480000);
+            } else {
+                stopRandomPlay();
+            }
+        };
+
+        function stopRandomPlay() {
+            isRandomPlaying = false;
+            clearTimeout(randomTimeout);
+            randomBtn.innerHTML = "Random<br>Play";
+            randomBtn.className = "circle-btn btn-random";
+            recordBtn.classList.remove('hidden');
+        }
+
+        function addRecordingToList(data) {
+            const timestamp = new Date().toLocaleTimeString();
+            const id = Date.now();
+            const item = document.createElement('div');
+            item.className = 'recording-item';
+            item.innerHTML = `<span>Tune ${timestamp}</span><button class="play-btn bg-green" id="play-${id}">Play</button>`;
+            document.getElementById('recordingsList').insertBefore(item, document.getElementById('recordingsList').firstChild);
+            const pBtn = document.getElementById(`play-${id}`);
+            let playing = false;
+            pBtn.onclick = () => {
+                if (!playing) {
+                    playing = true;
+                    pBtn.innerText = "Stop"; pBtn.className = "play-btn bg-red";
+                    activePlaybackTimeouts.forEach(clearTimeout);
+                    activePlaybackTimeouts = [];
+                    data.forEach((n) => {
+                        const t = setTimeout(() => playNote(n.index, true, n.mode), n.time);
+                        activePlaybackTimeouts.push(t);
+                    });
+                    const dur = data[data.length - 1].time + 1000;
+                    activePlaybackTimeouts.push(setTimeout(() => {
+                        playing = false; pBtn.innerText = "Play"; pBtn.className = "play-btn bg-green";
+                    }, dur));
+                } else {
+                    activePlaybackTimeouts.forEach(clearTimeout);
+                    playing = false; pBtn.innerText = "Play"; pBtn.className = "play-btn bg-green";
+                }
+            };
+        }
+    </script>
+</body>
+</html>

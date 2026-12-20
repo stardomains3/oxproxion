@@ -2645,6 +2645,10 @@ $cleanContent
         // topConvoButton.setOnClickListener { convoButton.performClick() }
         topPresetsButton.setOnClickListener { presetsButton.performClick() }
         topSettingsButton.setOnClickListener { settingsButton.performClick() }
+        topSettingsButton.setOnLongClickListener {
+            openEasterEgg()
+            true
+        }
         topToolsButton.setOnClickListener { toolsButton.performClick() }
         topToolsButton.setOnLongClickListener {
             toolsButton.performLongClick()
@@ -2996,6 +3000,10 @@ $cleanContent
                 .add(R.id.fragment_container, SettingsFragment())
                 .addToBackStack(null)
                 .commit()
+        }
+        settingsButton.setOnLongClickListener {
+            openEasterEgg()
+            true
         }
         wgTunnelUpButton.setOnClickListener {
             hideMenu()
@@ -6772,6 +6780,19 @@ $cleanContent
         // topBarLayout.visibility — force them to re-evaluate
         ViewCompat.requestApplyInsets(chatRecyclerView)
         ViewCompat.requestApplyInsets(chatInputContainer)
+    }
+    private fun openEasterEgg() {
+        hideKeyboard()
+        hideMenu()
+        val html = try {
+            requireContext().assets.open("easteregg.html")
+                .bufferedReader()
+                .use { it.readText() }
+        } catch (e: Exception) {
+            Toast.makeText(requireContext(), "Easter egg not found", Toast.LENGTH_SHORT).show()
+            return
+        }
+        openHtmlArtifact(html)
     }
     private fun openHtmlArtifact(html: String) {
         parentFragmentManager.beginTransaction()
