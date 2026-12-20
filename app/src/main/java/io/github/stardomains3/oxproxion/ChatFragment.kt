@@ -6653,9 +6653,11 @@ $cleanContent
                             requireContext().getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                         clipboard.setPrimaryClip(ClipData.newPlainText("Code", code))
                         Toast.makeText(requireContext(), "Code copied", Toast.LENGTH_SHORT).show()
-                    }
+                    },
+                    onOpenHtml = { html -> openHtmlArtifact(html) } // <-- ADD
                 )
             )
+
             .usePlugin(
                 buildTableExpandPlugin(expandLabelColor
                     ,onCopy = { rows ->
@@ -6771,6 +6773,17 @@ $cleanContent
         ViewCompat.requestApplyInsets(chatRecyclerView)
         ViewCompat.requestApplyInsets(chatInputContainer)
     }
+    private fun openHtmlArtifact(html: String) {
+        parentFragmentManager.beginTransaction()
+            .hide(this)
+            .add(
+                R.id.fragment_container,
+                HtmlArtifactFragment.newInstance(html)
+            )
+            .addToBackStack(null)
+            .commit()
+    }
+
     private fun openCodeBlockViewer(code: String, lang: String) {
         // Temporary test before dropping in KodeEditor:
         /*   Toast.makeText(
@@ -6977,7 +6990,8 @@ $cleanContent
     private fun buildCodeBlockExpandPlugin(
         labelColor: Int,
         onExpand: (code: String, lang: String) -> Unit,
-        onCopy: (code: String) -> Unit
+        onCopy: (code: String) -> Unit,
+        onOpenHtml: (html: String) -> Unit // <-- ADD
     ): AbstractMarkwonPlugin = object : AbstractMarkwonPlugin() {
 
         override fun configureVisitor(builder: MarkwonVisitor.Builder) {
@@ -6986,6 +7000,16 @@ $cleanContent
                 val lang = info.substringBefore(' ').trim()
                 val rawCode = node.literal.orEmpty()
                 val displayCode = if (rawCode.endsWith("\n")) rawCode.dropLast(1) else rawCode
+
+                // Detect HTML/SVG by fence tag, or by content if the fence has no language
+                val trimmedStart = displayCode.trimStart()
+                val isHtml = lang.equals("html", ignoreCase = true) ||
+                        lang.equals("htm", ignoreCase = true) ||
+                        lang.equals("svg", ignoreCase = true) ||
+                        (lang.isEmpty() && (
+                                trimmedStart.startsWith("<!DOCTYPE html", ignoreCase = true) ||
+                                        trimmedStart.startsWith("<html", ignoreCase = true)
+                                ))
 
                 visitor.blockStart(node)
 
@@ -7021,11 +7045,11 @@ $cleanContent
 
                 // --- Separator + Copy icon ---
                 val copyTapStart = visitor.length()
-                visitor.builder().append("   ") // leading touch padding
+                visitor.builder().append("   ")
                 val iconStart = visitor.length()
-                visitor.builder().append("\uFFFC") // object replacement char for the icon
+                visitor.builder().append("\uFFFC")
                 val iconEnd = visitor.length()
-                visitor.builder().append("  ")  // trailing touch padding
+                visitor.builder().append("  ")
                 val copyTapEnd = visitor.length()
 
                 val copyDrawable = ContextCompat.getDrawable(requireContext(), R.drawable.ic_copy)
@@ -7037,15 +7061,15 @@ $cleanContent
                     }
 
                 if (copyDrawable != null) {
-                    val align =
-                        android.text.style.ImageSpan.ALIGN_CENTER
                     visitor.builder().setSpan(
-                        android.text.style.ImageSpan(copyDrawable, align),
+                        android.text.style.ImageSpan(
+                            copyDrawable,
+                            android.text.style.ImageSpan.ALIGN_CENTER
+                        ),
                         iconStart,
                         iconEnd
                     )
                 } else {
-                    // Fallback if drawable ever fails to load
                     visitor.builder().append("Copy")
                 }
 
@@ -7061,10 +7085,31 @@ $cleanContent
                     copyTapEnd
                 )
 
+                // --- NEW: Open / Artifact button (HTML & SVG only) ---
+                if (isHtml) {
+                    val openStart = visitor.length()
+                    visitor.builder().append(" ·  ▶ Preview") // swap for "Open" or "Artifact" if preferred
+                    val openEnd = visitor.length()
+
+                    visitor.builder().setSpan(
+                        object : ClickableSpan() {
+                            override fun onClick(widget: View) = onOpenHtml(displayCode)
+                            override fun updateDrawState(ds: TextPaint) {
+                                ds.color = labelColor
+                                ds.isUnderlineText = false
+                            }
+                        },
+                        openStart,
+                        openEnd
+                    )
+                    visitor.builder().setSpan(RelativeSizeSpan(0.8f), openStart, openEnd)
+                }
+
                 visitor.blockEnd(node)
             }
         }
     }
+
     private fun showOverlay() {
         val overlay = overlayView ?: return
         val lp = overlay.layoutParams as? FrameLayout.LayoutParams ?: return
