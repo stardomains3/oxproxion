@@ -198,7 +198,7 @@ class HelpFragment : Fragment(R.layout.fragment_help) {
 
             Welcome! This guide will help you understand how to use the **oxproxion** app.
 
-            **oxproxion** is an open-source Android app for chatting with OpenRouter LLMs, supporting both text and image inputs for compatible models. It now also allows chat with Ollama, LM Studio, llama.cpp, MLX LM and Hermes Agent models served on your LAN.
+            **oxproxion** is an open-source Android app for chatting with OpenRouter LLMs, supporting both text and image inputs for compatible models. It also allows chat with local models served on your LAN.
 
             ---
 
@@ -264,7 +264,7 @@ class HelpFragment : Fragment(R.layout.fragment_help) {
             *   **Clear Chat**(button on bottom left) {{ic_rechat}} : Starts a new chat with the current model. Long-press to start a new chat without a warning alert.
             *   **System Message Button** {{ic_tune}} : Opens your library of system messages. If you currently are on a non-default System Message you can long-press and it will auto switch to your default.
             *   **Saved Chats** {{ic_schats}} : Opens a list of your saved conversations.
-            *   **Save Chat** {{ic_savechat}} : Saves the chat. Only text chats can be saved. You can name it yourself or let an AI generate a title(google/gemma-4-26b-a4b-it is used and the entire chat is sent to it for this function.)
+            *   **Save Chat** {{ic_savechat}} : Saves the chat. Only text chats can be saved. You can name it yourself or let an AI generate a title(google/gemma-4-26b-a4b-it as default model for OpenRouter chats is used and the snippets of the chat is sent to it for this function.)
             
             ---
 
@@ -315,8 +315,8 @@ class HelpFragment : Fragment(R.layout.fragment_help) {
             *   **Brave Search API Key Button** {{ic_key}} : Opens a dialog to enter your Brave Search API key. The option for the tool will appear when long-pressing tools button. Allows for local or cloud models to have Brave search results injected into context.
             *   **OpenRouter Transforms** : To help with prompts that exceed the maximum context size of a model, OpenRouter supports a custom parameter called transforms. https://openrouter.ai/docs/guides/features/message-transforms
             *   **Extended Top Bar** : Allows the reasoning, web search, streaming, tools, presets, and setting buttons to be on chat screen all the time below the top bar for convenient access. Also includes a Home button to bring to Android Home screen.
-            *   **Auto Back after receiving a Share** : If on, when you share text to a share target of the app, it will automatically take you back to the app you shared it from.
-            *   **Copy Button on Notification** : If on it will replace the standard button with a Copy button on the notification which will copy the last AI response and dismiss the notification.
+            *   **Auto Back after receiving a Share** : If on, when you share text to a share target of the app, it will automatically take you back to the app you shared it from. (Might not work with some launchers.)
+            *   **Copy Button on Notification** : If on, it will replace the standard button with a Copy button on the notification which will copy the last AI response and dismiss the notification.
             
             ### Inference Parameters
             Fine-tune the model's response behavior:
@@ -344,6 +344,7 @@ class HelpFragment : Fragment(R.layout.fragment_help) {
 
             ### "OpenRouter Models" Screen
             *   **Sort**: Toggle between **Alphabetical** and **Newest**.
+            *   **Filter**: Filters between different models capabilities.
             *   **Search**: Tap to search through the models.
             *   **Add to Your List**: Tap any model to add it to your "Your Model" screen.
             *   **View Model Info**: Tap the icon on the right of the model to open its info page on the OpenRouter website.
@@ -389,10 +390,10 @@ class HelpFragment : Fragment(R.layout.fragment_help) {
             
             ## Audio Transcription Models
             
-             *   Support for audio transcription models for OpenRouter and oMLX(Other LAN model servers don't support it as far as I know.)
+             *   Support for audio transcription models for OpenRouter and whatever LAN servers support it.
              *   Click the mic icon on the main chat screen to load your audio file and then click send button.
              *   Only returns the transcript. These models do not chat.
-             *   For a transcription model on oMLX, toggle the Transcription toggle in the edit model screen for it to be allowed to attach an audio file.
+             *   For a transcription model for a LAN model, toggle the Transcription toggle in the edit model screen for it to be allowed to attach an audio file.
              *   Different models may support a different set of audio file formats.
              *   Non-streaming only. No tools are available for use.
              *   You can use one of these models as an alternate STT by long-pressing the microphone icon in the chat box. Set your STT model in Settings.
@@ -402,9 +403,8 @@ class HelpFragment : Fragment(R.layout.fragment_help) {
             
             ## Advanced Reasoning Settings
             
-             *   You can enable it and make additional reasoing settings here. Long-press on reasoning button to make its screen appear.
+             *   You can enable it and make additional reasoning settings here. Long-press on reasoning button to make its screen appear.
              *   Enable reasoning traces in response, max reasoning tokens, and effort can be set here.
-             *   Reasoning traces are not passed in the chat(they display only). Nor are they included in the whole chat pdf(but they will be in a singular response pdf). They are not saved when you save a chat.
              *   When enabled the Reasoning button will have a bright orange outline.
              
             ---
@@ -427,8 +427,7 @@ class HelpFragment : Fragment(R.layout.fragment_help) {
             *   This open-source app is provided 'as-is' without any warranty, express or implied. Use at your own discretion.
             *   OpenRouter allows Presets which allow you to manage your LLM configurations—models, provider routing, and other features. You can use Presets in oxproxion by just manually adding them in your model list. [https://openrouter.ai/docs/features/presets/](https://openrouter.ai/docs/features/presets/)
             *   The app is a target for multiple text shares: "Prompt"(set the prompt to the shared text), "System Message Chooser"(set the prompt to the shared text and sets the System Message as chosen in the popup), "Auto Send"(Auto sends the prompt to current model with current settings), and "Presets"(Allows the user to apply a chosen preset and options for the shared text.) You can also press the volume up or down buttons on this screen to stop/send the recording for transcription.
-            *   Ollama, LM Studio, llama.cpp, MLX LM, and Hermes Agent endpoint default is plain http, therefore the chat is passed via unencrypted text on your LAN. Unless you have an https endpoint for them.
-            *   Ollama, LM Studio, llama.cpp, MLX LM, and Hermes Agent function is nascent and might not support all capabilities at this time. Furthermore you must set them to be served properly on your LAN.
+            *   Endpoint default is plain http, therefore the chat is passed via unencrypted text on your LAN. Unless you have an https endpoint for them.
             *   Notifications and Connectivity Service: The "Connectivity Service Channel" runs and you can hide that; go into your app settings in the system and go to notifications and you can toggle that notification off. ("Connectivity Service Channel") And the only notifications you will receive(if in the app you have the notification bell active) is if the app is back-grounded and there's either an error or you receive the response from the model. Notifications won't show if app is in the foreground. Notifications are auto-dismissed when returning to the app. Closing the app by swiping it away in Recents will shut down the service properly.
             *   Notifications Buttons: "Dismiss" closes the notification. "Open" will bring oxproxion to the foreground. "Speak" will speak aloud the last AI response. You stop the audio here too by pressing stop, dismissing, or swiping the notification away. This is separate from the main app's text-to-speak function.
             *   If you make a preset titled "Digital Assistant"(case-insensitive), and have oxproxion as your system digital assistant in your Android settings(Settings->Apps->Default apps), this preset will be applied for when you use it as the system digital assistant.
