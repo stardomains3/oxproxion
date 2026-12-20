@@ -1,0 +1,1 @@
+- Improved code and table viewing: You can now copy or expand code blocks and tables to a full-screen view to prevent text wrapping and improve readability.

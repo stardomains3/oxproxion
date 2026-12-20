@@ -1164,7 +1164,7 @@
                     app:iconPadding="0dp"
                     app:iconSize="24dp"
                     android:layout_marginBottom="2dp"
-                    app:iconTint="#A8A8A8"
+                    app:iconTint="?attr/colorOnSurfaceVariant"
                     android:insetLeft="0dp"
                     android:insetTop="0dp"
                     android:insetRight="0dp"
@@ -1201,7 +1201,7 @@
                     android:insetBottom="0dp"
                     android:insetLeft="0dp"
                     android:insetRight="0dp"
-                    app:iconTint="#A8A8A8"
+                    app:iconTint="?attr/colorOnSurfaceVariant"
                     app:backgroundTint="@color/button_background_col" />
             </LinearLayout>
         </LinearLayout>

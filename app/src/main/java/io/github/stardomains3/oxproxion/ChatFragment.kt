@@ -42,8 +42,12 @@ import android.provider.Settings
 import android.speech.RecognizerIntent
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.text.Spanned
+import android.text.TextPaint
 import android.text.method.LinkMovementMethod
 import android.text.style.BackgroundColorSpan
+import android.text.style.ClickableSpan
+import android.text.style.RelativeSizeSpan
 import android.text.util.Linkify
 import android.util.Base64
 import android.util.TypedValue
@@ -101,10 +105,13 @@ import io.noties.markwon.AbstractMarkwonPlugin
 import io.noties.markwon.LinkResolverDef
 import io.noties.markwon.Markwon
 import io.noties.markwon.MarkwonConfiguration
+import io.noties.markwon.MarkwonVisitor
 import io.noties.markwon.SoftBreakAddsNewLinePlugin
+import io.noties.markwon.core.CoreProps
 import io.noties.markwon.core.MarkwonTheme
 import io.noties.markwon.ext.strikethrough.StrikethroughPlugin
 import io.noties.markwon.ext.tables.TablePlugin
+import io.noties.markwon.ext.tables.TableRowSpan
 import io.noties.markwon.ext.tables.TableTheme
 import io.noties.markwon.ext.tasklist.TaskListPlugin
 import io.noties.markwon.html.HtmlPlugin
@@ -124,6 +131,17 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
+import org.commonmark.ext.gfm.tables.TableBlock
+import org.commonmark.ext.gfm.tables.TableBody
+import org.commonmark.ext.gfm.tables.TableCell
+import org.commonmark.ext.gfm.tables.TableHead
+import org.commonmark.ext.gfm.tables.TableRow
+import org.commonmark.node.AbstractVisitor
+import org.commonmark.node.Code
+import org.commonmark.node.CustomBlock
+import org.commonmark.node.FencedCodeBlock
+import org.commonmark.node.Node
+import org.commonmark.node.Text
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -706,7 +724,12 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
             buttonsRow2.setBackgroundResource(R.drawable.bg_charcoal_rounded)
             headerContainer.setBackgroundResource(R.drawable.rounded_dialog_bg)
         }
-        val colorRes = if (amoledBg) R.color.button_background_col_amoled else R.color.send_colors
+        val colorRes = if (amoledBg || sharedPreferencesHelper.getThemeMode() == SharedPreferencesHelper.THEME_LIGHT) {
+            R.color.button_background_col_amoled
+        } else {
+            R.color.send_colors
+        }
+
         sendChatButton.backgroundTintList = ContextCompat.getColorStateList(requireContext(), colorRes)
         //applyHeaderButtonStrokes(amoledBg)
         topBarLayout.setBackgroundResource(
@@ -1827,11 +1850,18 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
     }
     private fun updateSystemMessageButtonState() {
         val selectedSystemMessage = sharedPreferencesHelper.getSelectedSystemMessage()
-        val colorRes = if (isAmoledActive()) R.color.button_background_col_amoled else R.color.button_background_col
+
+        val colorRes = if (isAmoledActive() || sharedPreferencesHelper.getThemeMode() == SharedPreferencesHelper.THEME_LIGHT) {
+            R.color.button_background_col_amoled
+        } else {
+            R.color.button_background_col
+        }
+
         systemMessageButton.backgroundTintList = ContextCompat.getColorStateList(requireContext(), colorRes)
         systemMessageButton.isSelected = !selectedSystemMessage.isDefault
         updateChatEditTextHint()
     }
+
 
     private fun updateChatEditTextHint() {
         val selectedMessage = sharedPreferencesHelper.getSelectedSystemMessage()
@@ -6589,7 +6619,7 @@ $cleanContent
             ?: if (sharedPreferencesHelper.isNightMode(requireContext())) 0xFF2C2C2C.toInt()
             else 0xFFFFFFFF.toInt()
         val darkBubble = luminance(aiBubble) < 128
-
+        val expandLabelColor = if (darkBubble) "#A0A8B0".toColorInt() else "#555555".toColorInt()
         val codeBg = if (darkBubble) 0xFF22272E.toInt()      // your rgb(34,39,46)
         else Color.argb(128, 0, 0, 0)           // current day behavior
         val quoteColor = if (darkBubble) 0xFF22272E.toInt()
@@ -6614,6 +6644,37 @@ $cleanContent
                 )
             )
             .usePlugin(syntaxHighlightPlugin)
+            .usePlugin(
+                buildCodeBlockExpandPlugin(
+                    labelColor = expandLabelColor,
+                    onExpand = { code, lang -> openCodeBlockViewer(code, lang) },
+                    onCopy = { code ->
+                        val clipboard =
+                            requireContext().getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        clipboard.setPrimaryClip(ClipData.newPlainText("Code", code))
+                        Toast.makeText(requireContext(), "Code copied", Toast.LENGTH_SHORT).show()
+                    }
+                )
+            )
+            .usePlugin(
+                buildTableExpandPlugin(expandLabelColor
+                    ,onCopy = { rows ->
+                        val clipboard =
+                            requireContext().getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        clipboard.setPrimaryClip(ClipData.newPlainText("Table", formatTableAsMarkdown(rows)))
+                        Toast.makeText(requireContext(), "Table copied", Toast.LENGTH_SHORT).show()
+                    }
+                ) { rows ->
+                    parentFragmentManager.beginTransaction()
+                        .hide(this)
+                        .add(
+                            R.id.fragment_container,
+                            TableViewerFragment.newInstance(rows)
+                        )
+                        .addToBackStack(null)
+                        .commit()
+                }
+            )
             // ✅ Images AFTER table/syntax
             .usePlugin(CoilImagesPlugin.create(requireContext()))
             //.usePlugin(MovementMethodPlugin.create())
@@ -6710,7 +6771,300 @@ $cleanContent
         ViewCompat.requestApplyInsets(chatRecyclerView)
         ViewCompat.requestApplyInsets(chatInputContainer)
     }
+    private fun openCodeBlockViewer(code: String, lang: String) {
+        // Temporary test before dropping in KodeEditor:
+        /*   Toast.makeText(
+              requireContext(),
+              "Expand [$lang]: ${code.length} chars",
+              Toast.LENGTH_SHORT
+          ).show() */
 
+        // Later, swap the Toast for your read-only KodeEditor fragment:
+
+        parentFragmentManager.beginTransaction()
+            .hide(this)
+            .add(
+                R.id.fragment_container,
+                CodeViewerFragment.newInstance(code, lang)
+            )
+            .addToBackStack(null)
+            .commit()
+
+    }
+    fun formatTableAsMarkdown(rows: List<List<String>>): String {
+        if (rows.isEmpty()) return ""
+        val header = rows.first()
+        val separator = header.map { "---" }
+        return buildString {
+            appendLine("| ${header.joinToString(" | ")} |")
+            appendLine("| ${separator.joinToString(" | ")} |")
+            rows.drop(1).forEach { row ->
+                appendLine("| ${row.joinToString(" | ")} |")
+            }
+        }.trimEnd()
+    }
+
+    private class TableExpandMarkerSpan(val rows: ArrayList<ArrayList<String>>)
+
+    private fun buildTableExpandPlugin(
+        labelColor: Int,
+        onCopy: (rows: ArrayList<ArrayList<String>>) -> Unit,
+        onExpand: (rows: ArrayList<ArrayList<String>>) -> Unit
+    ): AbstractMarkwonPlugin = object : AbstractMarkwonPlugin() {
+
+        override fun afterRender(node: Node, visitor: MarkwonVisitor) {
+            val tables = mutableListOf<ArrayList<ArrayList<String>>>()
+            node.accept(object : AbstractVisitor() {
+                override fun visit(customBlock: CustomBlock) {
+                    if (customBlock is TableBlock) {
+                        tables.add(extractTableRows(customBlock))
+                    } else {
+                        super.visit(customBlock)
+                    }
+                }
+            })
+            if (tables.isEmpty()) return
+
+            val builder = visitor.builder()
+            val spans = builder.getSpans(0, builder.length)
+                .filter { it.what is TableRowSpan }
+                .sortedBy { it.start }
+
+            // Group consecutive TableRowSpans into individual tables
+            val tableRanges = mutableListOf<Pair<Int, Int>>()
+            var currentStart = -1
+            var currentEnd = -1
+            for (span in spans) {
+                if (currentEnd == -1) {
+                    currentStart = span.start
+                    currentEnd = span.end
+                } else if (span.start <= currentEnd + 2) {
+                    currentEnd = maxOf(currentEnd, span.end)
+                } else {
+                    tableRanges.add(currentStart to currentEnd)
+                    currentStart = span.start
+                    currentEnd = span.end
+                }
+            }
+            if (currentEnd != -1) tableRanges.add(currentStart to currentEnd)
+
+            val count = minOf(tables.size, tableRanges.size)
+            for (i in 0 until count) {
+                val [start, end] = tableRanges[i]
+                builder.setSpan(TableExpandMarkerSpan(tables[i]), start, end)
+            }
+        }
+
+
+        override fun beforeSetText(textView: TextView, markdown: Spanned) {
+            val ssb = markdown as? android.text.SpannableStringBuilder ?: return
+            val markers = ssb.getSpans(0, ssb.length, TableExpandMarkerSpan::class.java)
+            if (markers.isEmpty()) return
+
+            // Insert from the bottom up so earlier character offsets never shift
+            markers.sortedByDescending { ssb.getSpanEnd(it) }.forEach { marker ->
+                val insertAt = ssb.getSpanEnd(marker).coerceAtMost(ssb.length)
+                ssb.removeSpan(marker)
+
+                val label = "\n↗ Expand table"
+                ssb.insert(insertAt, label)
+
+                val spanStart = insertAt + 1 // skip '\n'
+                val spanEnd = insertAt + label.length
+                ssb.setSpan(
+                    object : ClickableSpan() {
+                        override fun onClick(widget: View) = onExpand(marker.rows)
+                        override fun updateDrawState(ds: TextPaint) {
+                            ds.color = labelColor
+                            ds.isUnderlineText = false
+                        }
+                    },
+                    spanStart,
+                    spanEnd,
+                    android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+                ssb.setSpan(
+                    RelativeSizeSpan(0.8f),
+                    spanStart,
+                    spanEnd,
+                    android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+                // Add `onCopy: (rows: ArrayList<ArrayList<String>>) -> Unit` to buildTableExpandPlugin params
+
+                val copyTapStart = ssb.length
+                val copyInsert = "   \uFFFC  "
+                val iconOffset = copyTapStart + 3
+                ssb.insert(insertAt + label.length, copyInsert)
+
+                val copyStart = insertAt + label.length
+                val copyEnd = copyStart + copyInsert.length
+                val iconStart = copyStart + 3
+                val iconEnd = iconStart + 1
+
+                val copyDrawable = ContextCompat.getDrawable(requireContext(), R.drawable.ic_copy)
+                    ?.mutate()
+                    ?.apply {
+                        val sizePx = (16 * resources.displayMetrics.density).toInt()
+                        setBounds(0, 0, sizePx, sizePx)
+                        setTint(labelColor)
+                    }
+
+                if (copyDrawable != null) {
+                    val align =
+                        android.text.style.ImageSpan.ALIGN_CENTER
+                    ssb.setSpan(
+                        android.text.style.ImageSpan(copyDrawable, align),
+                        iconStart,
+                        iconEnd,
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                    )
+                }
+
+                ssb.setSpan(
+                    object : ClickableSpan() {
+                        override fun onClick(widget: View) = onCopy(marker.rows)
+                        override fun updateDrawState(ds: TextPaint) {
+                            ds.color = labelColor
+                            ds.isUnderlineText = false
+                        }
+                    },
+                    copyStart,
+                    copyEnd,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+
+            }
+        }
+
+        private fun extractTableRows(tableBlock: TableBlock): ArrayList<ArrayList<String>> {
+            val rows = ArrayList<ArrayList<String>>()
+            var child = tableBlock.firstChild
+            while (child != null) {
+                if (child is TableHead || child is TableBody) {
+                    var rowNode = child.firstChild
+                    while (rowNode != null) {
+                        if (rowNode is TableRow) {
+                            val cells = ArrayList<String>()
+                            var cellNode = rowNode.firstChild
+                            while (cellNode != null) {
+                                if (cellNode is TableCell) {
+                                    cells.add(extractPlainText(cellNode).trim())
+                                }
+                                cellNode = cellNode.next
+                            }
+                            if (cells.isNotEmpty()) rows.add(cells)
+                        }
+                        rowNode = rowNode.next
+                    }
+                }
+                child = child.next
+            }
+            return rows
+        }
+
+        private fun extractPlainText(root: Node): String {
+            val sb = StringBuilder()
+            root.accept(object : AbstractVisitor() {
+                override fun visit(text: Text) { sb.append(text.literal) }
+                override fun visit(code: Code) { sb.append(code.literal) }
+            })
+            return sb.toString()
+        }
+    }
+
+
+
+    private fun buildCodeBlockExpandPlugin(
+        labelColor: Int,
+        onExpand: (code: String, lang: String) -> Unit,
+        onCopy: (code: String) -> Unit
+    ): AbstractMarkwonPlugin = object : AbstractMarkwonPlugin() {
+
+        override fun configureVisitor(builder: MarkwonVisitor.Builder) {
+            builder.on(FencedCodeBlock::class.java) { visitor, node ->
+                val info = node.info?.trim().orEmpty()
+                val lang = info.substringBefore(' ').trim()
+                val rawCode = node.literal.orEmpty()
+                val displayCode = if (rawCode.endsWith("\n")) rawCode.dropLast(1) else rawCode
+
+                visitor.blockStart(node)
+
+                val codeStart = visitor.length()
+                val highlighted = visitor.configuration()
+                    .syntaxHighlight()
+                    .highlight(info, displayCode)
+
+                visitor.builder().append(highlighted)
+                visitor.forceNewLine()
+
+                CoreProps.CODE_BLOCK_INFO.set(visitor.renderProps(), info)
+                visitor.setSpansForNodeOptional(node, codeStart)
+
+                // --- Expand link ---
+                val expandStart = visitor.length()
+                val expandText = if (lang.isNotEmpty()) "$lang · ↗ Expand" else "↗ Expand"
+                visitor.builder().append(expandText)
+                val expandEnd = visitor.length()
+
+                visitor.builder().setSpan(
+                    object : ClickableSpan() {
+                        override fun onClick(widget: View) = onExpand(displayCode, lang)
+                        override fun updateDrawState(ds: TextPaint) {
+                            ds.color = labelColor
+                            ds.isUnderlineText = false
+                        }
+                    },
+                    expandStart,
+                    expandEnd
+                )
+                visitor.builder().setSpan(RelativeSizeSpan(0.8f), expandStart, expandEnd)
+
+                // --- Separator + Copy icon ---
+                val copyTapStart = visitor.length()
+                visitor.builder().append("   ") // leading touch padding
+                val iconStart = visitor.length()
+                visitor.builder().append("\uFFFC") // object replacement char for the icon
+                val iconEnd = visitor.length()
+                visitor.builder().append("  ")  // trailing touch padding
+                val copyTapEnd = visitor.length()
+
+                val copyDrawable = ContextCompat.getDrawable(requireContext(), R.drawable.ic_copy)
+                    ?.mutate()
+                    ?.apply {
+                        val sizePx = (16 * resources.displayMetrics.density).toInt()
+                        setBounds(0, 0, sizePx, sizePx)
+                        setTint(labelColor)
+                    }
+
+                if (copyDrawable != null) {
+                    val align =
+                        android.text.style.ImageSpan.ALIGN_CENTER
+                    visitor.builder().setSpan(
+                        android.text.style.ImageSpan(copyDrawable, align),
+                        iconStart,
+                        iconEnd
+                    )
+                } else {
+                    // Fallback if drawable ever fails to load
+                    visitor.builder().append("Copy")
+                }
+
+                visitor.builder().setSpan(
+                    object : ClickableSpan() {
+                        override fun onClick(widget: View) = onCopy(displayCode)
+                        override fun updateDrawState(ds: TextPaint) {
+                            ds.color = labelColor
+                            ds.isUnderlineText = false
+                        }
+                    },
+                    copyTapStart,
+                    copyTapEnd
+                )
+
+                visitor.blockEnd(node)
+            }
+        }
+    }
     private fun showOverlay() {
         val overlay = overlayView ?: return
         val lp = overlay.layoutParams as? FrameLayout.LayoutParams ?: return
