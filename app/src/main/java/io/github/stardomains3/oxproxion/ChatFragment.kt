@@ -800,13 +800,45 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
 
                                     // 🎯 MAIN THREAD TOAST (Auto-switched!)
                                     withContext(Dispatchers.Main) {
-                                        val message = if (success) {
-                                            "✅ Saved to Downloads: $fileName"
+                                        if (success) {
+                                            val rootView = view   // nullable — safe if fragment view is gone
+                                            if (rootView != null) {
+                                                val ctx = rootView.context
+                                                val path = File(
+                                                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                                                    "oxproxion"
+                                                )
+                                                if (!path.exists()) path.mkdirs()
+
+                                                val intent = Intent(Intent.ACTION_VIEW)
+                                                try {
+                                                    val m = StrictMode::class.java
+                                                        .getMethod("disableDeathOnFileUriExposure")
+                                                    m.invoke(null)
+                                                } catch (e: Exception) {
+                                                    e.printStackTrace()
+                                                }
+                                                intent.setDataAndType(
+                                                    "file://${path.absolutePath}".toUri(),
+                                                    "resource/folder"
+                                                )
+                                                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                val chooserIntent = Intent.createChooser(intent, "Open with File Manager")
+
+                                                Snackbar.make(rootView, "✅ Saved to Downloads: $fileName", Snackbar.LENGTH_LONG)
+                                                    .setAction("Open Folder") {
+                                                        ctx.startActivity(chooserIntent)
+                                                    }
+                                                    .show()
+                                            } else {
+                                                // Fragment view destroyed — fall back to plain Toast
+                                                Toast.makeText(context, "✅ Saved to Downloads: $fileName", Toast.LENGTH_LONG).show()
+                                            }
                                         } else {
-                                            "❌ Save failed"
+                                            Toast.makeText(context, "❌ Save failed", Toast.LENGTH_LONG).show()
                                         }
-                                        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
                                     }
+
                                 }
                             }
                         } else {
@@ -1226,6 +1258,9 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
         viewModel.isAwaitingResponse.observe(viewLifecycleOwner) { isAwaiting ->
             if (isAwaiting) {
                 sawAwaitingResponse = true          // a real request started this session
+                // Safety net: collapse the extended input on every send path
+                // (send button, autosend, PTT, redo, etc.). Safe if already collapsed.
+                collapseExpandedInput()
             }
             // If the request chain died (stop button, timeout) while the
 // approval dialog was open, close the orphaned dialog.
@@ -1977,11 +2012,32 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
         btn.layoutParams = params
     }
 
+    // Single deterministic collapse: clear focus, collapse state, hide keyboard.
+    // Safe to call even when already collapsed, so it doubles as a safety net
+    // for every send path (send button, autosend, PTT, redo, etc.).
+    private fun collapseExpandedInput() {
+        imeSeenSinceExpand = false
+        if (chatEditText.hasFocus()) {
+            chatEditText.clearFocus()
+        }
+        if (isInputExpanded) {
+            setInputExpandedState(false)
+        }
+        hideKeyboard()
+    }
+
     private fun attachExpandableInputListeners() {
-        // 1. Focus Listener: Expands when touched
+        // 1. Focus Listener: Expands when touched; collapses if focus is lost
+        //    while the keyboard is already gone (e.g. keyboard's down-arrow).
         chatEditText.setOnFocusChangeListener { _, hasFocus ->
             if (hasFocus) {
                 setInputExpandedState(true)
+            } else if (isInputExpanded) {
+                val imeVisible = ViewCompat.getRootWindowInsets(chatEditText)
+                    ?.isVisible(WindowInsetsCompat.Type.ime()) == true
+                if (!imeVisible) {
+                    setInputExpandedState(false)
+                }
             }
         }
         val rootView = view as FrameLayout
@@ -1989,14 +2045,17 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
         ViewCompat.setOnApplyWindowInsetsListener(rootView) { _, insets ->
             val isKeyboardVisible = insets.isVisible(WindowInsetsCompat.Type.ime())
 
-            if (isKeyboardVisible) imeSeenSinceExpand = true
-
-            // Only collapse if the keyboard has actually appeared at least once
-            // since we expanded — ignores spurious inset dispatches that happen
-            // while the IME is still animating in (e.g. from requestApplyInsets)
-            if (!isKeyboardVisible && isInputExpanded && imeSeenSinceExpand) {
-                setInputExpandedState(false)
-                chatEditText.clearFocus()
+            if (isKeyboardVisible) {
+                imeSeenSinceExpand = true
+            } else if (isInputExpanded && imeSeenSinceExpand) {
+                // Post so clearFocus() + layout swap doesn't collide mid-inset-dispatch
+                rootView.post {
+                    if (isInputExpanded) {
+                        imeSeenSinceExpand = false
+                        chatEditText.clearFocus()
+                        setInputExpandedState(false)
+                    }
+                }
             }
             insets
         }
@@ -2270,6 +2329,7 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
          }*/
 
         toolsButton.setOnLongClickListener {
+            collapseExpandedInput()
             // Simply open the ToolsFragment
             // The ToolsFragment will handle creating the folder and checking permissions
             hideMenu()
@@ -2335,7 +2395,7 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
                     }
                 }
                 if (viewModel.isTranscriptionModel(viewModel.activeChatModel.value) && selectedAudioBytes != null) {
-                    hideKeyboard()
+                    collapseExpandedInput()
                     hasScrolled = false
 
                     val audioBytes = selectedAudioBytes!!
@@ -2358,7 +2418,7 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
 
                     return@setOnClickListener
                 }
-                hideKeyboard()
+                collapseExpandedInput()
                 hasScrolled = false
                 var prompt = chatEditText.text.toString().trim()
                 if (pendingFiles.isNotEmpty()) {
@@ -2644,6 +2704,17 @@ $cleanContent
         topWebSearchButton.setOnClickListener { webSearchButton.performClick() }
         // topConvoButton.setOnClickListener { convoButton.performClick() }
         topPresetsButton.setOnClickListener { presetsButton.performClick() }
+        topPresetsButton.setOnLongClickListener {
+            hideMenu()
+            //chatEditText.hideKeyboard()
+            collapseExpandedInput()
+            parentFragmentManager.beginTransaction()
+                .hide(this)
+                .add(R.id.fragment_container, PromptLibraryFragment())
+                .addToBackStack(null)
+                .commit()
+            true
+        }
         topSettingsButton.setOnClickListener { settingsButton.performClick() }
         topSettingsButton.setOnLongClickListener {
             openEasterEgg()
@@ -2683,6 +2754,8 @@ $cleanContent
         }
         topReasoningButton.setOnLongClickListener {
             if (reasoningButton.isSelected) {
+                collapseExpandedInput()
+                hideMenu()
                 parentFragmentManager.beginTransaction()
                     .hide(this)
                     .add(R.id.fragment_container, AdvancedReasoningFragment())
@@ -2993,7 +3066,7 @@ $cleanContent
         }
 
         settingsButton.setOnClickListener {
-            hideKeyboard()
+            collapseExpandedInput()
             hideMenu()
             parentFragmentManager.beginTransaction()
                 .hide(this)
@@ -3016,6 +3089,7 @@ $cleanContent
         }
 
         presetsButton.setOnClickListener {
+            collapseExpandedInput()
             hideMenu()
             parentFragmentManager.beginTransaction()
                 .hide(this)
@@ -3023,8 +3097,9 @@ $cleanContent
                 .addToBackStack(null)
                 .commit()
         }
+
         presetsButton2.setOnClickListener {
-            hideKeyboard()
+            collapseExpandedInput()
             hideMenu()
             parentFragmentManager.beginTransaction()
                 .hide(this)
@@ -3034,7 +3109,7 @@ $cleanContent
         }
         presetsButton2.setOnLongClickListener {
             hideMenu()
-            hideKeyboard()
+            collapseExpandedInput()
             parentFragmentManager.beginTransaction()
                 .hide(this)
                 .add(R.id.fragment_container, PromptLibraryFragment())
@@ -3044,7 +3119,7 @@ $cleanContent
         }
         presetsButton.setOnLongClickListener {
             hideMenu()
-            hideKeyboard()
+            collapseExpandedInput()
             parentFragmentManager.beginTransaction()
                 .hide(this)
                 .add(R.id.fragment_container, PromptLibraryFragment())
@@ -4240,8 +4315,8 @@ $cleanContent
         }
 
         if (isInputExpanded) {                          // ← flag, not hasFocus()
-            setInputExpandedState(false)
-
+            collapseExpandedInput()
+            return true
         }
         chatEditText.clearFocus()
         if (headerContainer.isVisible) {
@@ -6782,7 +6857,7 @@ $cleanContent
         ViewCompat.requestApplyInsets(chatInputContainer)
     }
     private fun openEasterEgg() {
-        hideKeyboard()
+        collapseExpandedInput()
         hideMenu()
         val html = try {
             requireContext().assets.open("easteregg.html")

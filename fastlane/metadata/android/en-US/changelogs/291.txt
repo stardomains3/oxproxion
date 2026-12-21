@@ -1,0 +1,1 @@
+- Optimization related to assuring user doesn't get stuck with extended input open.
