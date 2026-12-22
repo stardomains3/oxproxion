@@ -587,54 +587,71 @@
                             android:contentDescription="Collapse or expand all messages"
                             app:iconTint="?attr/colorOnSurfaceVariant"
                             app:backgroundTint="@color/button_background_col" />
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/searchChatButton"
+                            style="@style/Widget.Material3.Button.IconButton.Filled"
+                            app:icon="@drawable/ic_chatsearch"
+                            android:layout_width="48dp"
+                            android:layout_height="48dp"
+                            app:iconGravity="textStart"
+                            app:iconSize="24dp"
+                            app:cornerRadius="24dp"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:insetLeft="0dp"
+                            android:insetRight="0dp"
+                            android:contentDescription="Search in chat"
+                            android:visibility="gone"
+                            app:iconTint="?attr/colorOnSurfaceVariant"
+                            app:backgroundTint="@color/button_background_col" />
 
 
                     </LinearLayout>
                     <LinearLayout
-                    android:id="@+id/buttonsRowAux"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:orientation="horizontal"
-                    android:visibility="gone"
-                    android:layout_marginTop="12dp"
-                    android:layout_gravity="center_horizontal">
+                        android:id="@+id/buttonsRowAux"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal"
+                        android:visibility="gone"
+                        android:layout_marginTop="12dp"
+                        android:layout_gravity="center_horizontal">
 
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/wgTunnelUpButton"
-                        style="@style/Widget.Material3.Button.IconButton.Filled"
-                        app:icon="@drawable/ic_vpnon"
-                        android:layout_width="48dp"
-                        android:layout_height="48dp"
-                        app:iconGravity="textStart"
-                        app:iconSize="28dp"
-                        app:cornerRadius="24dp"
-                        android:layout_marginEnd="14dp"
-                        android:insetTop="0dp"
-                        android:insetBottom="0dp"
-                        android:insetLeft="0dp"
-                        android:insetRight="0dp"
-                        android:contentDescription="Start WireGuard tunnel"
-                        app:iconTint="?attr/colorOnSurfaceVariant"
-                        app:backgroundTint="@color/button_background_col" />
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/wgTunnelUpButton"
+                            style="@style/Widget.Material3.Button.IconButton.Filled"
+                            app:icon="@drawable/ic_vpnon"
+                            android:layout_width="48dp"
+                            android:layout_height="48dp"
+                            app:iconGravity="textStart"
+                            app:iconSize="28dp"
+                            app:cornerRadius="24dp"
+                            android:layout_marginEnd="14dp"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:insetLeft="0dp"
+                            android:insetRight="0dp"
+                            android:contentDescription="Start WireGuard tunnel"
+                            app:iconTint="?attr/colorOnSurfaceVariant"
+                            app:backgroundTint="@color/button_background_col" />
 
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/wgTunnelDownButton"
-                        style="@style/Widget.Material3.Button.IconButton.Filled"
-                        app:icon="@drawable/ic_vpnoff"
-                        android:layout_width="48dp"
-                        android:layout_height="48dp"
-                        app:iconGravity="textStart"
-                        app:iconSize="28dp"
-                        app:cornerRadius="24dp"
-                        android:insetTop="0dp"
-                        android:insetBottom="0dp"
-                        android:insetLeft="0dp"
-                        android:insetRight="0dp"
-                        android:contentDescription="Stop WireGuard tunnel"
-                        app:iconTint="?attr/colorOnSurfaceVariant"
-                        app:backgroundTint="@color/button_background_col" />
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/wgTunnelDownButton"
+                            style="@style/Widget.Material3.Button.IconButton.Filled"
+                            app:icon="@drawable/ic_vpnoff"
+                            android:layout_width="48dp"
+                            android:layout_height="48dp"
+                            app:iconGravity="textStart"
+                            app:iconSize="28dp"
+                            app:cornerRadius="24dp"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:insetLeft="0dp"
+                            android:insetRight="0dp"
+                            android:contentDescription="Stop WireGuard tunnel"
+                            app:iconTint="?attr/colorOnSurfaceVariant"
+                            app:backgroundTint="@color/button_background_col" />
 
-                </LinearLayout>
+                    </LinearLayout>
                     <LinearLayout
                         android:id="@+id/buttonsRow2"
                         android:layout_width="wrap_content"
@@ -1204,6 +1221,106 @@
                     app:iconTint="?attr/colorOnSurfaceVariant"
                     app:backgroundTint="@color/button_background_col" />
             </LinearLayout>
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/searchBarContainer"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:padding="4dp"
+            android:visibility="gone"
+            android:background="@drawable/bg_rounded_lin">
+
+            <EditText
+                android:id="@+id/searchQueryEditText"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:layout_marginStart="4dp"
+                android:layout_marginEnd="4dp"
+                android:minHeight="44dp"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp"
+                android:paddingTop="6dp"
+                android:paddingBottom="6dp"
+                android:background="@drawable/bg_rounded"
+                android:hint="Search in chat..."
+                android:inputType="text"
+                android:imeOptions="actionSearch"
+                android:maxLines="1"
+                android:singleLine="true"
+                android:textSize="15sp"
+                android:textColor="?android:attr/textColorPrimary"
+                android:textColorHint="?android:attr/textColorSecondary"
+                android:textCursorDrawable="@drawable/cursor_c"
+                android:importantForAutofill="no" />
+
+            <TextView
+                android:id="@+id/searchMatchCountTextView"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:paddingStart="4dp"
+                android:paddingEnd="4dp"
+                android:minWidth="36dp"
+                android:gravity="center"
+                android:text="0/0"
+                android:textSize="13sp"
+                android:textColor="?attr/colorOnSurfaceVariant" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/searchPrevButton"
+                style="@style/Widget.Material3.Button.IconButton.Filled"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:layout_marginEnd="2dp"
+                android:contentDescription="Previous match"
+                app:icon="@drawable/ic_expand_less2"
+                app:iconGravity="textStart"
+                app:iconSize="24dp"
+                app:cornerRadius="22dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:insetLeft="0dp"
+                android:insetRight="0dp"
+                app:iconTint="?attr/colorOnSurfaceVariant"
+                app:backgroundTint="@color/button_background_col" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/searchNextButton"
+                style="@style/Widget.Material3.Button.IconButton.Filled"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:layout_marginEnd="2dp"
+                android:contentDescription="Next match"
+                app:icon="@drawable/ic_expand_more"
+                app:iconGravity="textStart"
+                app:iconSize="24dp"
+                app:cornerRadius="22dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:insetLeft="0dp"
+                android:insetRight="0dp"
+                app:iconTint="?attr/colorOnSurfaceVariant"
+                app:backgroundTint="@color/button_background_col" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/searchCloseButton"
+                style="@style/Widget.Material3.Button.IconButton.Filled"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:contentDescription="Close search"
+                app:icon="@drawable/ic_closemenu"
+                app:iconGravity="textStart"
+                app:iconSize="22dp"
+                app:cornerRadius="22dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:insetLeft="0dp"
+                android:insetRight="0dp"
+                app:iconTint="?attr/colorOnSurfaceVariant"
+                app:backgroundTint="@color/button_background_col" />
         </LinearLayout>
     </LinearLayout>
     <com.google.android.material.button.MaterialButton

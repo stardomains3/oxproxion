@@ -16,6 +16,8 @@ import android.os.Environment
 import android.os.StrictMode
 import android.text.SpannableString
 import android.text.Spanned
+import android.text.style.BackgroundColorSpan
+import android.text.style.ForegroundColorSpan
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -77,6 +79,12 @@ class ChatAdapter(
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
     private var isReaderMode = false
     private var focusedPosition: Int? = null
+    private var searchQuery: String = ""
+    private var activeMatchMessagePos: Int = -1
+    private var activeMatchTarget: SearchTarget = SearchTarget.CONTENT
+    private var activeMatchOccurrence: Int = -1
+    private var matchingMessagePositions: Set<Int> = emptySet()
+    private var matchingReasoningPositions: Set<Int> = emptySet()
     private var customAiColor: Int? = null
     private var customUserColor: Int? = null
     private var bubbleColorsLoaded = false
@@ -140,6 +148,17 @@ class ChatAdapter(
         const val VIEW_TYPE_THINKING = 3
         const val VIEW_TYPE_HIDDEN = 4
     }
+
+    enum class SearchTarget {
+        CONTENT,
+        REASONING
+    }
+
+    data class SearchMatch(
+        val messagePosition: Int,
+        val target: SearchTarget,
+        val occurrenceIndex: Int
+    )
 
     // --- DATA HELPERS ---
     fun flagEditUpdate(position: Int) {
@@ -567,7 +586,13 @@ class ChatAdapter(
 
                 if (isLongMessage) {
                     val msgKey = message.localId
-                    val isCollapsed = collapsedStates.getOrDefault(msgKey, true)  // User: collapsed
+                    val isActiveSearchContent = searchQuery.isNotBlank() &&
+                            pos == activeMatchMessagePos &&
+                            activeMatchTarget == SearchTarget.CONTENT
+                    if (isActiveSearchContent) {
+                        collapsedStates[msgKey] = false
+                    }
+                    val isCollapsed = if (isActiveSearchContent) false else collapsedStates.getOrDefault(msgKey, true)  // User: collapsed
                     // Hard visual cap when collapsed; unlimited when expanded
                     messageTextView.maxLines = if (isCollapsed) MAX_LINES_THRESHOLD else Int.MAX_VALUE
                     messageTextView.ellipsize =
@@ -588,7 +613,7 @@ class ChatAdapter(
                     }
 
                     // YOUR original try-catch (Prism4j-safe!)
-                    setRenderedMarkdown(messageTextView, displayContent)
+                    setRenderedMarkdownWithSearch(messageTextView, displayContent, pos)
 
 
                     collapseToggleButton.visibility = View.VISIBLE
@@ -604,12 +629,12 @@ class ChatAdapter(
                     // Short: full Markwon
                     messageTextView.maxLines = Int.MAX_VALUE
                     messageTextView.ellipsize = null
-                    setRenderedMarkdown(messageTextView, rawUserContent)
+                    setRenderedMarkdownWithSearch(messageTextView, rawUserContent, pos)
 
                 }
             } else {
                 // Non-user: full
-                setRenderedMarkdown(messageTextView, rawUserContent)
+                setRenderedMarkdownWithSearch(messageTextView, rawUserContent, pos)
 
             }
 
@@ -901,13 +926,23 @@ class ChatAdapter(
             ensureBubbleColors(itemView.context)
             messageTextView.setTextColor(customAiTextColor ?: resolveTextColorPrimary(itemView.context))
             buttonScrollView.visibility = if (isReaderMode) View.GONE else View.VISIBLE
-            bindReasoning(message)
+            bindReasoning(message, position)
             messageTextView.textSize = 16f * currentFontScale / 100f
             messageTextView.typeface = currentTypeface
 
-            // 1. DISPLAY TEXT (Optimized: Uses Cache)
+            // 1. DISPLAY TEXT (Optimized: Uses Cache; copies Spanned only when highlighting search)
             val finalContent = getPreRenderedContent(message, messageTextView)
-            markwon.setParsedMarkdown(messageTextView, finalContent)
+            val displaySpanned = if (searchQuery.isNotBlank() && position in matchingMessagePositions) {
+                applySearchHighlights(
+                    source = finalContent,
+                    query = searchQuery,
+                    isTargetBlock = position == activeMatchMessagePos && activeMatchTarget == SearchTarget.CONTENT,
+                    targetOccurrence = activeMatchOccurrence
+                )
+            } else {
+                finalContent
+            }
+            markwon.setParsedMarkdown(messageTextView, displaySpanned)
 
             // 2. LOGIC TEXT (Fast extraction)
             val text = if (message.role == "assistant" && message.toolCalls != null && getMessageText(message.content).isBlank()) {
@@ -922,10 +957,16 @@ class ChatAdapter(
             if (text.length > CHAR_THRESHOLD) {
                 // Use a stable key for the map
                 val msgKey = message.localId
+                val isActiveSearchContent = searchQuery.isNotBlank() &&
+                        position == activeMatchMessagePos &&
+                        activeMatchTarget == SearchTarget.CONTENT
+                if (isActiveSearchContent) {
+                    collapsedStates[msgKey] = false
+                }
 
                 // Default to FALSE (Expanded) for AI, or TRUE (Collapsed) if you prefer.
                 // Your previous code suggested AI starts expanded (false).
-                val isCollapsed = !isReaderMode && collapsedStates.getOrDefault(msgKey, false)
+                val isCollapsed = if (isActiveSearchContent) false else (!isReaderMode && collapsedStates.getOrDefault(msgKey, false))
 
                 // Apply state immediately
                 applyCollapseState(isCollapsed)
@@ -1283,7 +1324,7 @@ class ChatAdapter(
             messageTextView.maxLines = if (isCollapsed) 2 else Int.MAX_VALUE
             messageTextView.ellipsize = if (isCollapsed) android.text.TextUtils.TruncateAt.END else null
         }
-        private fun bindReasoning(message: FlexibleMessage) {
+        private fun bindReasoning(message: FlexibleMessage, position: Int = bindingAdapterPosition) {
             val reasoning = getCleanReasoning(message)
             val prefs = SharedPreferencesHelper(itemView.context)
             val suppress = prefs.getAdvancedReasoningEnabled() && prefs.getReasoningExclude()
@@ -1292,13 +1333,28 @@ class ChatAdapter(
                 return
             }
             reasoningContainer.visibility = View.VISIBLE
-            reasoningTextView.text = reasoning
+            val isTargetReasoning = searchQuery.isNotBlank() &&
+                    position == activeMatchMessagePos &&
+                    activeMatchTarget == SearchTarget.REASONING
+            reasoningTextView.text = if (searchQuery.isNotBlank() && position in matchingReasoningPositions) {
+                applySearchHighlights(
+                    source = SpannableString(reasoning),
+                    query = searchQuery,
+                    isTargetBlock = isTargetReasoning,
+                    targetOccurrence = activeMatchOccurrence
+                )
+            } else {
+                reasoning
+            }
             reasoningTextView.textSize = 13f * currentFontScale / 100f
             reasoningTextView.typeface = Typeface.create(currentTypeface, Typeface.ITALIC)
 
 
             val msgKey = "reasoning_${reasoning.hashCode()}"
-            val isCollapsed = collapsedStates.getOrDefault(msgKey, true) // default COLLAPSED
+            if (isTargetReasoning) {
+                collapsedStates[msgKey] = false
+            }
+            val isCollapsed = if (isTargetReasoning) false else collapsedStates.getOrDefault(msgKey, true) // default COLLAPSED
 
             applyReasoningCollapse(isCollapsed)
             reasoningToggleButton.setImageResource(
@@ -1327,22 +1383,197 @@ class ChatAdapter(
             reasoningTextView.ellipsize = if (collapsed) android.text.TextUtils.TruncateAt.END else null
         }
 
-        private fun getCleanReasoning(message: FlexibleMessage): String {
-            var r = message.reasoning ?: return ""
-            r = r.trim()
-            if (r.startsWith("```")) {           // legacy format only
-                r = r.removePrefix("```").trim()
-                val fence = r.lastIndexOf("```")
-                if (fence != -1) r = r.substring(0, fence)
-            }
-            // raw format (new): untouched, internal backticks preserved
-            return r.replace(Regex("\\n*-{3,}\\s*$"), "").trim()
+    }
+
+    private fun getCleanReasoning(message: FlexibleMessage): String {
+        var r = message.reasoning ?: return ""
+        r = r.trim()
+        if (r.startsWith("```")) {           // legacy format only
+            r = r.removePrefix("```").trim()
+            val fence = r.lastIndexOf("```")
+            if (fence != -1) r = r.substring(0, fence)
         }
+        // raw format (new): untouched, internal backticks preserved
+        return r.replace(Regex("\\n*-{3,}\\s*$"), "").trim()
+    }
 
+    private fun setRenderedMarkdownWithSearch(
+        textView: TextView,
+        rawText: String,
+        position: Int
+    ) {
+        val rendered = renderMarkdown(rawText, textView)
+        val display = if (searchQuery.isNotBlank() && position in matchingMessagePositions) {
+            applySearchHighlights(
+                source = rendered,
+                query = searchQuery,
+                isTargetBlock = position == activeMatchMessagePos && activeMatchTarget == SearchTarget.CONTENT,
+                targetOccurrence = activeMatchOccurrence
+            )
+        } else {
+            rendered
+        }
+        markwon.setParsedMarkdown(textView, display)
+    }
 
+    private fun applySearchHighlights(
+        source: Spanned,
+        query: String,
+        isTargetBlock: Boolean,
+        targetOccurrence: Int
+    ): Spanned {
+        if (query.isBlank()) return source
+        val text = source.toString()
+        var startIndex = text.indexOf(query, ignoreCase = true)
+        if (startIndex < 0) return source
 
+        val spannable = SpannableString(source)
+        var occurrence = 0
+        while (startIndex >= 0) {
+            val endIndex = startIndex + query.length
+            val isActive = isTargetBlock && occurrence == targetOccurrence
+            val bgColor = if (isActive) {
+                Color.parseColor("#FF9800") // Bright orange for active match
+            } else {
+                Color.parseColor("#66FFEB3B") // Translucent yellow for other matches
+            }
+            spannable.setSpan(
+                BackgroundColorSpan(bgColor),
+                startIndex,
+                endIndex,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+            if (isActive) {
+                spannable.setSpan(
+                    ForegroundColorSpan(Color.BLACK),
+                    startIndex,
+                    endIndex,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+            }
+            occurrence++
+            startIndex = text.indexOf(query, startIndex + query.length, ignoreCase = true)
+        }
+        return spannable
+    }
 
+    private fun findNthOccurrence(text: String, query: String, targetOccurrence: Int): Int {
+        if (query.isBlank() || targetOccurrence < 0) return -1
+        var index = text.indexOf(query, ignoreCase = true)
+        var count = 0
+        while (index >= 0) {
+            if (count == targetOccurrence) return index
+            count++
+            index = text.indexOf(query, index + query.length, ignoreCase = true)
+        }
+        return -1
+    }
 
+    fun findSearchMatches(query: String, includeReasoning: Boolean): List<SearchMatch> {
+        if (query.isBlank()) return emptyList()
+        val matches = mutableListOf<SearchMatch>()
+        for (pos in messages.indices) {
+            val msg = messages[pos]
+            if (msg.role == "tool") continue
+            val contentText = getMessageText(msg.content)
+            if (msg.role == "assistant" && contentText == "working...") continue
+
+            if (includeReasoning && msg.role == "assistant") {
+                val reasoning = getCleanReasoning(msg)
+                if (reasoning.isNotBlank()) {
+                    var idx = reasoning.indexOf(query, ignoreCase = true)
+                    var occ = 0
+                    while (idx >= 0) {
+                        matches.add(SearchMatch(pos, SearchTarget.REASONING, occ))
+                        occ++
+                        idx = reasoning.indexOf(query, idx + query.length, ignoreCase = true)
+                    }
+                }
+            }
+
+            if (contentText.isNotBlank()) {
+                var idx = contentText.indexOf(query, ignoreCase = true)
+                var occ = 0
+                while (idx >= 0) {
+                    matches.add(SearchMatch(pos, SearchTarget.CONTENT, occ))
+                    occ++
+                    idx = contentText.indexOf(query, idx + query.length, ignoreCase = true)
+                }
+            }
+        }
+        return matches
+    }
+
+    fun setSearchState(
+        query: String,
+        matches: List<SearchMatch>,
+        activeMatch: SearchMatch?
+    ) {
+        searchQuery = query
+        matchingMessagePositions = matches
+            .filter { it.target == SearchTarget.CONTENT }
+            .map { it.messagePosition }
+            .toSet()
+        matchingReasoningPositions = matches
+            .filter { it.target == SearchTarget.REASONING }
+            .map { it.messagePosition }
+            .toSet()
+        activeMatchMessagePos = activeMatch?.messagePosition ?: -1
+        activeMatchTarget = activeMatch?.target ?: SearchTarget.CONTENT
+        activeMatchOccurrence = activeMatch?.occurrenceIndex ?: -1
+        notifyDataSetChanged()
+    }
+
+    fun clearSearch() {
+        if (searchQuery.isEmpty() &&
+            activeMatchMessagePos == -1 &&
+            matchingMessagePositions.isEmpty() &&
+            matchingReasoningPositions.isEmpty()
+        ) {
+            return
+        }
+        searchQuery = ""
+        activeMatchMessagePos = -1
+        activeMatchTarget = SearchTarget.CONTENT
+        activeMatchOccurrence = -1
+        matchingMessagePositions = emptySet()
+        matchingReasoningPositions = emptySet()
+        notifyDataSetChanged()
+    }
+
+    /**
+     * Returns the RecyclerView scroll offset (for scrollToPositionWithOffset) that brings
+     * the target match's visual line near the top of the viewport.
+     */
+    fun computeMatchScrollOffset(
+        viewHolder: RecyclerView.ViewHolder,
+        query: String,
+        target: SearchTarget,
+        occurrenceIndex: Int
+    ): Int? {
+        val targetViewId = if (target == SearchTarget.REASONING) {
+            R.id.reasoningTextView
+        } else {
+            R.id.messageTextView
+        }
+        val tv = viewHolder.itemView.findViewById<TextView>(targetViewId) ?: return null
+        val layout = tv.layout ?: return null
+        val matchOffset = findNthOccurrence(tv.text.toString(), query, occurrenceIndex)
+        if (matchOffset < 0) return null
+
+        val lineIndex = layout.getLineForOffset(matchOffset.coerceAtMost(tv.text.length))
+        val lineTopY = layout.getLineTop(lineIndex)
+
+        // Walk up from target TextView to itemView to compute vertical offset inside the item
+        var offsetInItem = tv.paddingTop
+        var current: View = tv
+        while (current !== viewHolder.itemView) {
+            offsetInItem += current.top
+            val parent = current.parent as? View ?: break
+            current = parent
+        }
+        val comfortMarginPx = (24 * viewHolder.itemView.resources.displayMetrics.density).toInt()
+        return -(offsetInItem + lineTopY - comfortMarginPx)
     }
     private fun ensureBubbleColors(context: Context) {
         if (bubbleColorsLoaded) return

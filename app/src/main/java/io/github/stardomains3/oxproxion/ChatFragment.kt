@@ -59,6 +59,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -287,6 +288,18 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
     private lateinit var rightButtonContainer: LinearLayout
     private lateinit var menuButton: MaterialButton
     private lateinit var collapseAllButton: MaterialButton
+    private lateinit var searchChatButton: MaterialButton
+    private lateinit var searchBarContainer: LinearLayout
+    private lateinit var searchQueryEditText: EditText
+    private lateinit var searchMatchCountTextView: TextView
+    private lateinit var searchPrevButton: MaterialButton
+    private lateinit var searchNextButton: MaterialButton
+    private lateinit var searchCloseButton: MaterialButton
+    private var isSearchActive = false
+    private var searchMatches: List<ChatAdapter.SearchMatch> = emptyList()
+    private var currentSearchMatchIndex = -1
+    private var currentSearchQuery = ""
+    private var searchDebounceJob: Job? = null
     private lateinit var closeMenuButton: MaterialButton
 
     private lateinit var magicCorrectButton: MaterialButton
@@ -675,6 +688,13 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
         menuButton = view.findViewById(R.id.menuButton)
         closeMenuButton = view.findViewById(R.id.closeMenuButton)
         collapseAllButton = view.findViewById(R.id.collapseAllButton)
+        searchChatButton = view.findViewById(R.id.searchChatButton)
+        searchBarContainer = view.findViewById(R.id.searchBarContainer)
+        searchQueryEditText = view.findViewById(R.id.searchQueryEditText)
+        searchMatchCountTextView = view.findViewById(R.id.searchMatchCountTextView)
+        searchPrevButton = view.findViewById(R.id.searchPrevButton)
+        searchNextButton = view.findViewById(R.id.searchNextButton)
+        searchCloseButton = view.findViewById(R.id.searchCloseButton)
         magicCorrectButton = view.findViewById(R.id.magicCorrectButton)
         chatMemoryMenuButton = view.findViewById(R.id.chatMemoryMenuButton)
         chatMemoryMenuButton.isVisible = true
@@ -709,6 +729,9 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
         }
         val amoledBg = effectiveDark && sharedPreferencesHelper.isAmoledModeEnabled()
         chatInputContainer.setBackgroundResource(
+            if (amoledBg) R.drawable.bg_rounded_lin_blacker else R.drawable.bg_rounded_lin
+        )
+        searchBarContainer.setBackgroundResource(
             if (amoledBg) R.drawable.bg_rounded_lin_blacker else R.drawable.bg_rounded_lin
         )
         /*headerContainer.setBackgroundResource(
@@ -908,6 +931,7 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
         btnDoneFont = view.findViewById(R.id.btnDoneFont)
         genButton = view.findViewById(R.id.genButton)
         setupClickListeners()
+        setupSearchBar()
         installTopBarTapDismiss(topBarLayout)
         setupPlusButtonListener()
         setupTextFilePicker()
@@ -1226,6 +1250,9 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
             } else {
                 resetChatButton.icon.alpha = 102
                 saveChatButton.icon.alpha = 102
+                if (isSearchActive) {
+                    closeSearch()
+                }
                 if (sharedPreferencesHelper.isWatermarkIconVisible()) {   // ← NEW guard
                     centerWatermarkIcon.visibility = View.VISIBLE
                     centerWatermarkIcon.animate()
@@ -1482,6 +1509,7 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
         }
         viewModel.isChatLoading.observe(viewLifecycleOwner) { isLoading ->
             if (isLoading) {
+                if (isSearchActive) closeSearch()
                 chatAdapter.clearCache()
             }
 
@@ -1760,6 +1788,11 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
             if (channelIds.contains("SilentUpdatesChannel")) {
                 notificationManager.deleteNotificationChannel("SilentUpdatesChannel")
             }
+        }
+        requireActivity().addOnUserLeaveHintListener {
+            backcopyButton.visibility = View.GONE
+            backButton.visibility = View.GONE
+            updateHomeButtonVisibility()
         }
         parentFragmentManager.setFragmentResultListener(
             "edit_request_key",
@@ -4819,8 +4852,29 @@ $cleanContent
             putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak now...")
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
         }
+
+        // 1. Find the package name of the user's Default Speech Recognition service
+        val defaultServiceComponent = Settings.Secure.getString(
+            requireContext().contentResolver,
+            "voice_recognition_service" // e.g., "com.example.newstt/.MyRecognitionService"
+        )
+        val defaultPackage = defaultServiceComponent?.substringBefore("/")
+
+        // 2. If the default STT package has an Activity for ACTION_RECOGNIZE_SPEECH, target it directly
+        val targetedIntent = if (!defaultPackage.isNullOrBlank()) {
+            Intent(intent).setPackage(defaultPackage)
+        } else {
+            null
+        }
+
         try {
-            speechLauncher.launch(intent)  // Use the launcher instead of startActivityForResult
+            if (targetedIntent?.resolveActivity(requireContext().packageManager) != null) {
+                speechLauncher.launch(targetedIntent)
+            } else {
+                // Fallback: let Android pick (or show a chooser if multiple exist)
+                speechLauncher.launch(Intent.createChooser(intent, "Choose speech recognizer"))
+
+            }
         } catch (e: Exception) {
             Toast.makeText(requireContext(), "Speech recognition not supported", Toast.LENGTH_SHORT)
                 .show()
@@ -4923,9 +4977,9 @@ $cleanContent
 
     override fun onStop() {
         super.onStop()
-        backButton.visibility = View.GONE
-        backcopyButton.visibility = View.GONE
-        updateHomeButtonVisibility()
+       // backButton.visibility = View.GONE
+       // backcopyButton.visibility = View.GONE
+        //updateHomeButtonVisibility()
         // Restore status bar if leaving while in reading mode
         if (isReadingMode) {
             val window = requireActivity().window
@@ -6064,8 +6118,11 @@ $cleanContent
         chatAdapter.setReaderModeUi(isReadingMode)
         // readingKeyboardButton.visibility =
         if (isReadingMode && sharedPreferencesHelper.getPreferFullscreenChat()) View.VISIBLE else View.GONE
+        if (isReadingMode && isSearchActive) {
+            closeSearch()
+        }
         topBarLayout.visibility = if (isReadingMode) View.GONE else View.VISIBLE
-        chatInputContainer.visibility = if (isReadingMode) View.GONE else View.VISIBLE
+        chatInputContainer.visibility = if (isReadingMode || isSearchActive) View.GONE else View.VISIBLE
         hideMenu()
 
         val window = requireActivity().window
@@ -6448,6 +6505,7 @@ $cleanContent
         // 1) Chat-content & config gated items
         fullReaderButton.isVisible = hasMessages
         collapseAllButton.isVisible = hasMessages
+        searchChatButton.isVisible = hasMessages
         row2?.isVisible = hasMessages
 
         val hasTunnel = viewModel.hasWgTunnelName()
@@ -8162,6 +8220,176 @@ $cleanContent
                 false   // ← never consume: button clicks, long-presses etc. all still work
             }
             if (child is ViewGroup) installTopBarTapDismiss(child)   // covers extendedTopBarContainer's buttons
+        }
+    }
+
+    // --- IN-CHAT SEARCH ---
+
+    private fun setupSearchBar() {
+        ViewCompat.setOnApplyWindowInsetsListener(searchBarContainer) { v, insets ->
+            val sys = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime())
+            val base = (4 * v.resources.displayMetrics.density).toInt()
+            v.setPadding(base, base, base, base + sys.bottom)
+            insets
+        }
+
+        searchChatButton.setOnClickListener {
+            hideMenu()
+            openSearch()
+        }
+
+        searchCloseButton.setOnClickListener {
+            closeSearch()
+        }
+
+        searchPrevButton.setOnClickListener {
+            stepSearchMatch(forward = false)
+        }
+
+        searchNextButton.setOnClickListener {
+            stepSearchMatch(forward = true)
+        }
+
+        searchQueryEditText.setOnEditorActionListener { _, actionId, event ->
+            val isEnter = event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN
+            if (actionId == EditorInfo.IME_ACTION_SEARCH || isEnter) {
+                val query = searchQueryEditText.text?.toString().orEmpty().trim()
+                if (query.isEmpty()) {
+                    runChatSearch("")
+                } else if (query.equals(currentSearchQuery, ignoreCase = true) && searchMatches.isNotEmpty()) {
+                    stepSearchMatch(forward = true)
+                } else {
+                    searchDebounceJob?.cancel()
+                    runChatSearch(query, autoJumpToFirst = true)
+                }
+                hideKeyboard()
+                true
+            } else {
+                false
+            }
+        }
+
+        searchQueryEditText.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) {
+                if (!isSearchActive) return
+                val query = s?.toString().orEmpty().trim()
+                searchDebounceJob?.cancel()
+                searchDebounceJob = viewLifecycleOwner.lifecycleScope.launch {
+                    delay(250.milliseconds)
+                    runChatSearch(query, autoJumpToFirst = true)
+                }
+            }
+        })
+
+        updateSearchCounterUi()
+    }
+
+    private fun openSearch() {
+        if (viewModel.chatMessages.value.isNullOrEmpty()) return
+        isSearchActive = true
+        chatInputContainer.visibility = View.GONE
+        searchBarContainer.visibility = View.VISIBLE
+        ViewCompat.requestApplyInsets(searchBarContainer)
+        searchQueryEditText.requestFocus()
+        val imm = requireContext().getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        imm?.showSoftInput(searchQueryEditText, InputMethodManager.SHOW_IMPLICIT)
+        updateSearchCounterUi()
+    }
+
+    private fun closeSearch() {
+        searchDebounceJob?.cancel()
+        searchDebounceJob = null
+        isSearchActive = false
+        currentSearchQuery = ""
+        searchMatches = emptyList()
+        currentSearchMatchIndex = -1
+        searchQueryEditText.text?.clear()
+        searchBarContainer.visibility = View.GONE
+        if (!isReadingMode) {
+            chatInputContainer.visibility = View.VISIBLE
+        }
+        hideKeyboard()
+        chatAdapter.clearSearch()
+        updateSearchCounterUi()
+    }
+
+    private fun runChatSearch(query: String, autoJumpToFirst: Boolean = true) {
+        currentSearchQuery = query
+        if (query.isBlank()) {
+            searchMatches = emptyList()
+            currentSearchMatchIndex = -1
+            chatAdapter.clearSearch()
+            updateSearchCounterUi()
+            return
+        }
+
+        val includeReasoning = !(sharedPreferencesHelper.getAdvancedReasoningEnabled() &&
+                sharedPreferencesHelper.getReasoningExclude())
+
+        viewLifecycleOwner.lifecycleScope.launch {
+            val matches = withContext(Dispatchers.Default) {
+                chatAdapter.findSearchMatches(query, includeReasoning)
+            }
+            if (!isSearchActive || currentSearchQuery != query) return@launch
+
+            searchMatches = matches
+            if (matches.isEmpty()) {
+                currentSearchMatchIndex = -1
+                chatAdapter.setSearchState(query, emptyList(), null)
+            } else {
+                currentSearchMatchIndex = if (autoJumpToFirst) 0 else currentSearchMatchIndex.coerceIn(0, matches.lastIndex)
+                val active = matches[currentSearchMatchIndex]
+                chatAdapter.setSearchState(query, matches, active)
+                scrollToSearchMatch(active)
+            }
+            updateSearchCounterUi()
+        }
+    }
+
+    private fun stepSearchMatch(forward: Boolean) {
+        if (searchMatches.isEmpty() || currentSearchQuery.isBlank()) return
+        currentSearchMatchIndex = if (forward) {
+            (currentSearchMatchIndex + 1) % searchMatches.size
+        } else {
+            if (currentSearchMatchIndex - 1 < 0) searchMatches.lastIndex else currentSearchMatchIndex - 1
+        }
+        val active = searchMatches[currentSearchMatchIndex]
+        chatAdapter.setSearchState(currentSearchQuery, searchMatches, active)
+        scrollToSearchMatch(active)
+        updateSearchCounterUi()
+    }
+
+    private fun updateSearchCounterUi() {
+        val total = searchMatches.size
+        val displayIndex = if (total > 0 && currentSearchMatchIndex >= 0) currentSearchMatchIndex + 1 else 0
+        searchMatchCountTextView.text = "$displayIndex/$total"
+        val hasMatches = total > 0
+        searchPrevButton.isEnabled = hasMatches
+        searchNextButton.isEnabled = hasMatches
+        searchPrevButton.icon?.alpha = if (hasMatches) 255 else 102
+        searchNextButton.icon?.alpha = if (hasMatches) 255 else 102
+    }
+
+    private fun scrollToSearchMatch(match: ChatAdapter.SearchMatch) {
+        val query = currentSearchQuery
+        if (query.isBlank()) return
+        layoutManager.scrollToPositionWithOffset(match.messagePosition, 0)
+        chatRecyclerView.post {
+            chatRecyclerView.post {
+                val vh = chatRecyclerView.findViewHolderForAdapterPosition(match.messagePosition)
+                    ?: return@post
+                val offset = chatAdapter.computeMatchScrollOffset(
+                    viewHolder = vh,
+                    query = query,
+                    target = match.target,
+                    occurrenceIndex = match.occurrenceIndex
+                )
+                if (offset != null) {
+                    layoutManager.scrollToPositionWithOffset(match.messagePosition, offset)
+                }
+            }
         }
     }
 }

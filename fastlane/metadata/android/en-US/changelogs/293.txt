@@ -1,0 +1,1 @@
+- Added ability to search in the current chat.
