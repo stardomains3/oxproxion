@@ -1,0 +1,3 @@
+- Added Save to File button for code blocks.
+- Added viewers for SVG, JSON tree, and Diff code blocks.
+- Updated ktorClientAndroid client.

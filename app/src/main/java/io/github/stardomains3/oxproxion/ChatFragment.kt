@@ -1190,6 +1190,7 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
                                     if (isShare) {
                                         homeButton.visibility = View.GONE
                                         backcopyButton.visibility = View.VISIBLE
+                                        backButton.visibility = View.VISIBLE
                                         isShare = false
                                     }
                                     val lastPos = chatAdapter.itemCount - 1
@@ -3510,60 +3511,714 @@ $cleanContent
             textToSpeech.speak(safeText, TextToSpeech.QUEUE_FLUSH, null, "tts_utterance")
         }
     }
+    private fun langToExtension(lang: String): String? = when (lang.lowercase().trim()) {
+        "kotlin", "kt" -> "kt"
+        "java" -> "java"
+        "diff", "patch" -> "diff"
+        "python", "py" -> "py"
+        "javascript", "js" -> "js"
+        "typescript", "ts" -> "ts"
+        "html", "htm" -> "html"
+        "svg" -> "svg"
+        "css" -> "css"
+        "json" -> "json"
+        "xml" -> "xml"
+        "sql" -> "sql"
+        "bash", "sh", "zsh", "shell" -> "sh"
+        "yaml", "yml" -> "yaml"
+        "markdown", "md" -> "md"
+        "cpp", "c++" -> "cpp"
+        "c" -> "c"
+        "rust", "rs" -> "rs"
+        "go" -> "go"
+        "text", "txt", "" -> null // fall back to content detection
+        else -> lang.lowercase().trim()
+    }
+    private val hasMermaidAsset: Boolean by lazy {
+        try {
+            requireContext().assets.open("mermaid.min.js").use { true }
+        } catch (_: Exception) {
+            false
+        }
+    }
+    private fun openDiffArtifact(rawDiff: String) {
+        val escaped = rawDiff
+            .replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
 
-    private fun showSaveFileDialog(content: String) {
+        val wrappedHtml = """
+        <!DOCTYPE html>
+        <html>
+        <head>
+            <meta charset="utf-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5, user-scalable=yes">
+            <style>
+                * { box-sizing: border-box; margin: 0; padding: 0; }
+                html, body {
+                    background: #18191A;
+                    color: #D8DEE9;
+                    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+                    font-size: 12.5px;
+                    line-height: 1.5;
+                }
+                .toolbar {
+                    position: sticky;
+                    top: 0;
+                    z-index: 10;
+                    display: flex;
+                    align-items: center;
+                    justify-content: space-between;
+                    gap: 8px;
+                    padding: 8px 10px;
+                    background: #121314;
+                    border-bottom: 1px solid #2A2D32;
+                }
+                .stats {
+                    font-size: 12px;
+                    white-space: nowrap;
+                }
+                .stat-add { color: #56D364; font-weight: 600; margin-right: 6px; }
+                .stat-del { color: #FF7B72; font-weight: 600; }
+                .toggle-group {
+                    display: flex;
+                    background: #1E2024;
+                    border-radius: 14px;
+                    padding: 2px;
+                    gap: 2px;
+                }
+                .toggle-group button {
+                    border: none;
+                    border-radius: 12px;
+                    padding: 5px 10px;
+                    font-size: 12px;
+                    color: #A0A8B0;
+                    background: transparent;
+                    cursor: pointer;
+                }
+                .toggle-group button.active {
+                    background: #32363D;
+                    color: #FFFFFF;
+                }
+                .wrap-btn {
+                    border: none;
+                    border-radius: 12px;
+                    padding: 5px 9px;
+                    font-size: 12px;
+                    color: #A0A8B0;
+                    background: #1E2024;
+                    cursor: pointer;
+                }
+                .wrap-btn.active {
+                    background: #32363D;
+                    color: #FFFFFF;
+                }
+                #diff {
+                    overflow-x: auto;
+                    padding-bottom: 48px;
+                }
+                table {
+                    width: 100%;
+                    border-collapse: collapse;
+                    table-layout: auto;
+                }
+                td {
+                    padding: 1px 6px;
+                    vertical-align: top;
+                    white-space: pre;
+                }
+                body.wrap td.code {
+                    white-space: pre-wrap;
+                    word-break: break-word;
+                }
+                td.ln {
+                    width: 1%;
+                    min-width: 34px;
+                    text-align: right;
+                    color: #6E7681;
+                    user-select: none;
+                    padding: 1px 6px;
+                    border-right: 1px solid #26292E;
+                }
+                tr.add td { background: rgba(46, 160, 67, 0.16); }
+                tr.add td.ln { background: rgba(46, 160, 67, 0.24); color: #7EE787; }
+                tr.del td { background: rgba(248, 81, 73, 0.16); }
+                tr.del td.ln { background: rgba(248, 81, 73, 0.24); color: #FFA198; }
+                tr.hunk td {
+                    background: rgba(56, 139, 253, 0.15);
+                    color: #79C0FF;
+                    padding: 4px 8px;
+                    border-top: 1px solid #26292E;
+                    border-bottom: 1px solid #26292E;
+                }
+                tr.meta td {
+                    background: #1F2227;
+                    color: #8B949E;
+                    font-weight: 600;
+                    padding: 3px 8px;
+                }
+                td.split-add { background: rgba(46, 160, 67, 0.16); }
+                td.split-del { background: rgba(248, 81, 73, 0.16); }
+                td.split-empty { background: #141517; }
+                td.split-ln-add { background: rgba(46, 160, 67, 0.24); color: #7EE787; }
+                td.split-ln-del { background: rgba(248, 81, 73, 0.24); color: #FFA198; }
+                .divider { border-left: 2px solid #2A2D32; }
+            </style>
+        </head>
+        <body>
+            <div class="toolbar">
+                <div class="stats" id="stats"></div>
+                <div style="display:flex; gap:6px; align-items:center;">
+                    <button class="wrap-btn" id="wrapBtn" onclick="toggleWrap()">Wrap</button>
+                    <div class="toggle-group">
+                        <button id="btnUnified" class="active" onclick="setMode('unified')">Unified</button>
+                        <button id="btnSplit" onclick="setMode('split')">Split</button>
+                    </div>
+                </div>
+            </div>
+            <div id="diff"></div>
+            <script id="raw-diff" type="text/plain">$escaped</script>
+            <script>
+                const raw = document.getElementById('raw-diff').textContent;
+                const lines = raw.replace(/\r\n/g, '\n').split('\n');
+                const parsed = [];
+                let oldLn = 0, newLn = 0, adds = 0, dels = 0;
+
+                for (const line of lines) {
+                    if (line.startsWith('@@')) {
+                        const m = line.match(/@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
+                        if (m) {
+                            oldLn = parseInt(m[1], 10);
+                            newLn = parseInt(m[2], 10);
+                        }
+                        parsed.push({ type: 'hunk', text: line });
+                    } else if (
+                        line.startsWith('diff --git') ||
+                        line.startsWith('index ') ||
+                        line.startsWith('--- ') ||
+                        line.startsWith('+++ ') ||
+                        line.startsWith('new file mode') ||
+                        line.startsWith('deleted file mode')
+                    ) {
+                        parsed.push({ type: 'meta', text: line });
+                    } else if (line.startsWith('+')) {
+                        adds++;
+                        parsed.push({ type: 'add', oldNum: '', newNum: newLn || '', text: line });
+                        if (newLn) newLn++;
+                    } else if (line.startsWith('-')) {
+                        dels++;
+                        parsed.push({ type: 'del', oldNum: oldLn || '', newNum: '', text: line });
+                        if (oldLn) oldLn++;
+                    } else if (line.startsWith('\\ No newline')) {
+                        parsed.push({ type: 'meta', text: line });
+                    } else {
+                        parsed.push({ type: 'ctx', oldNum: oldLn || '', newNum: newLn || '', text: line });
+                        if (oldLn) oldLn++;
+                        if (newLn) newLn++;
+                    }
+                }
+
+                document.getElementById('stats').innerHTML =
+                    '<span class="stat-add">+' + adds + '</span>' +
+                    '<span class="stat-del">-' + dels + '</span>';
+
+                function td(cls, text) {
+                    const el = document.createElement('td');
+                    el.className = cls;
+                    el.textContent = text;
+                    return el;
+                }
+
+                function renderUnified() {
+                    const table = document.createElement('table');
+                    for (const item of parsed) {
+                        const tr = document.createElement('tr');
+                        if (item.type === 'hunk' || item.type === 'meta') {
+                            tr.className = item.type;
+                            const cell = td('code', item.text);
+                            cell.colSpan = 3;
+                            tr.appendChild(cell);
+                        } else {
+                            tr.className = item.type;
+                            tr.appendChild(td('ln', item.oldNum));
+                            tr.appendChild(td('ln', item.newNum));
+                            tr.appendChild(td('code', item.text));
+                        }
+                        table.appendChild(tr);
+                    }
+                    const container = document.getElementById('diff');
+                    container.innerHTML = '';
+                    container.appendChild(table);
+                }
+
+                function renderSplit() {
+                    const table = document.createElement('table');
+                    let i = 0;
+                    while (i < parsed.length) {
+                        const item = parsed[i];
+                        if (item.type === 'hunk' || item.type === 'meta') {
+                            const tr = document.createElement('tr');
+                            tr.className = item.type;
+                            const cell = td('code', item.text);
+                            cell.colSpan = 4;
+                            tr.appendChild(cell);
+                            table.appendChild(tr);
+                            i++;
+                        } else if (item.type === 'ctx') {
+                            const tr = document.createElement('tr');
+                            tr.appendChild(td('ln', item.oldNum));
+                            tr.appendChild(td('code', item.text));
+                            tr.appendChild(td('ln divider', item.newNum));
+                            tr.appendChild(td('code', item.text));
+                            table.appendChild(tr);
+                            i++;
+                        } else {
+                            const delsBlock = [];
+                            const addsBlock = [];
+                            while (i < parsed.length && parsed[i].type === 'del') {
+                                delsBlock.push(parsed[i++]);
+                            }
+                            while (i < parsed.length && parsed[i].type === 'add') {
+                                addsBlock.push(parsed[i++]);
+                            }
+                            const rows = Math.max(delsBlock.length, addsBlock.length);
+                            for (let r = 0; r < rows; r++) {
+                                const tr = document.createElement('tr');
+                                const left = delsBlock[r];
+                                const right = addsBlock[r];
+                                if (left) {
+                                    tr.appendChild(td('ln split-ln-del', left.oldNum));
+                                    tr.appendChild(td('code split-del', left.text.slice(1)));
+                                } else {
+                                    tr.appendChild(td('ln split-empty', ''));
+                                    tr.appendChild(td('code split-empty', ''));
+                                }
+                                if (right) {
+                                    tr.appendChild(td('ln divider split-ln-add', right.newNum));
+                                    tr.appendChild(td('code split-add', right.text.slice(1)));
+                                } else {
+                                    tr.appendChild(td('ln divider split-empty', ''));
+                                    tr.appendChild(td('code split-empty', ''));
+                                }
+                                table.appendChild(tr);
+                            }
+                        }
+                    }
+                    const container = document.getElementById('diff');
+                    container.innerHTML = '';
+                    container.appendChild(table);
+                }
+
+                let currentMode = 'unified';
+                function setMode(mode) {
+                    currentMode = mode;
+                    document.getElementById('btnUnified').classList.toggle('active', mode === 'unified');
+                    document.getElementById('btnSplit').classList.toggle('active', mode === 'split');
+                    if (mode === 'split') renderSplit();
+                    else renderUnified();
+                }
+
+                function toggleWrap() {
+                    const wrapped = document.body.classList.toggle('wrap');
+                    document.getElementById('wrapBtn').classList.toggle('active', wrapped);
+                }
+
+                renderUnified();
+            </script>
+        </body>
+        </html>
+    """.trimIndent()
+
+        openHtmlArtifact(wrappedHtml, "Diff Viewer")
+    }
+
+    private fun openJsonArtifact(rawJson: String) {
+        val escaped = rawJson
+            .replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+
+        val wrappedHtml = """
+        <!DOCTYPE html>
+        <html>
+        <head>
+            <meta charset="utf-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5, user-scalable=yes">
+            <style>
+                * { box-sizing: border-box; margin: 0; padding: 0; }
+                html, body {
+                    background: #18191A;
+                    color: #E0E0E0;
+                    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+                    font-size: 13px;
+                    line-height: 1.5;
+                }
+                .toolbar {
+                    position: sticky;
+                    top: 0;
+                    z-index: 10;
+                    display: flex;
+                    gap: 6px;
+                    align-items: center;
+                    padding: 8px 10px;
+                    background: #121314;
+                    border-bottom: 1px solid #2A2D32;
+                }
+                .toolbar input {
+                    flex: 1;
+                    min-width: 0;
+                    background: #1E2024;
+                    color: #E0E0E0;
+                    border: 1px solid #32363D;
+                    border-radius: 16px;
+                    padding: 6px 12px;
+                    font-size: 13px;
+                    outline: none;
+                }
+                .toolbar input:focus { border-color: #6B8AFA; }
+                .toolbar button {
+                    background: #2A2D32;
+                    color: #E0E0E0;
+                    border: none;
+                    border-radius: 14px;
+                    padding: 6px 10px;
+                    font-size: 12px;
+                    white-space: nowrap;
+                    cursor: pointer;
+                }
+                .toolbar button:active { background: #3A3F47; }
+                #tree {
+                    padding: 12px 12px 72px 12px;
+                    overflow-x: auto;
+                }
+                .node { margin-left: 16px; }
+                .root { margin-left: 0; }
+                .row {
+                    white-space: nowrap;
+                    padding: 1px 4px;
+                    border-radius: 4px;
+                }
+                .toggle {
+                    display: inline-block;
+                    width: 16px;
+                    color: #888;
+                    cursor: pointer;
+                    user-select: none;
+                    text-align: center;
+                }
+                .spacer { display: inline-block; width: 16px; }
+                .key {
+                    color: #79C0FF;
+                    cursor: pointer;
+                }
+                .key:active { text-decoration: underline; }
+                .colon { color: #8B949E; }
+                .str { color: #A5D6FF; }
+                .num { color: #FFA657; }
+                .bool { color: #FF7B72; }
+                .nil { color: #8B949E; font-style: italic; }
+                .meta { color: #6E7681; font-size: 11px; margin-left: 4px; }
+                .brace { color: #C9D1D9; }
+                .collapsed > .children { display: none; }
+                .collapsed > .row .toggle::before { content: '▸'; }
+                .expanded > .row .toggle::before { content: '▾'; }
+                .hit > .row { background: rgba(255, 200, 60, 0.2); }
+                .err {
+                    color: #FF7B72;
+                    white-space: pre-wrap;
+                    padding: 16px;
+                    font-size: 13px;
+                }
+                #toast {
+                    position: fixed;
+                    bottom: 18px;
+                    left: 50%;
+                    transform: translateX(-50%);
+                    background: rgba(18, 19, 20, 0.92);
+                    color: #FFF;
+                    border: 1px solid rgba(255, 255, 255, 0.14);
+                    padding: 6px 14px;
+                    border-radius: 18px;
+                    font-size: 12px;
+                    opacity: 0;
+                    pointer-events: none;
+                    transition: opacity 0.2s;
+                }
+                #toast.show { opacity: 1; }
+            </style>
+        </head>
+        <body>
+            <div class="toolbar">
+                <input id="search" type="search" placeholder="Search keys or values..." oninput="filterTree(this.value)">
+                <button onclick="setAll(true)">Expand</button>
+                <button onclick="setAll(false)">Collapse</button>
+            </div>
+            <div id="tree"></div>
+            <div id="toast"></div>
+            <script id="raw-json" type="application/json">$escaped</script>
+            <script>
+                const treeEl = document.getElementById('tree');
+                const toastEl = document.getElementById('toast');
+                let toastTimer = null;
+
+                function showToast(msg) {
+                    toastEl.textContent = msg;
+                    toastEl.classList.add('show');
+                    clearTimeout(toastTimer);
+                    toastTimer = setTimeout(() => toastEl.classList.remove('show'), 1600);
+                }
+
+                function copyPath(path) {
+                    if (navigator.clipboard && navigator.clipboard.writeText) {
+                        navigator.clipboard.writeText(path).then(
+                            () => showToast('Copied: ' + path),
+                            () => showToast(path)
+                        );
+                    } else {
+                        const ta = document.createElement('textarea');
+                        ta.value = path;
+                        document.body.appendChild(ta);
+                        ta.select();
+                        try { document.execCommand('copy'); showToast('Copied: ' + path); }
+                        catch (_) { showToast(path); }
+                        ta.remove();
+                    }
+                }
+
+                function makeKeySpan(label, path) {
+                    const s = document.createElement('span');
+                    s.className = 'key';
+                    s.textContent = label;
+                    s.title = path;
+                    s.onclick = (e) => { e.stopPropagation(); copyPath(path); };
+                    return s;
+                }
+
+                function buildNode(value, keyLabel, path, isRoot, depth) {
+                    const wrap = document.createElement('div');
+                    wrap.className = isRoot ? 'root' : 'node';
+
+                    const isArr = Array.isArray(value);
+                    const isObj = value !== null && typeof value === 'object';
+
+                    if (!isObj) {
+                        const row = document.createElement('div');
+                        row.className = 'row';
+                        const sp = document.createElement('span');
+                        sp.className = 'spacer';
+                        row.appendChild(sp);
+
+                        if (keyLabel !== null) {
+                            row.appendChild(makeKeySpan('"' + keyLabel + '"', path));
+                            const c = document.createElement('span');
+                            c.className = 'colon';
+                            c.textContent = ': ';
+                            row.appendChild(c);
+                        }
+
+                        const v = document.createElement('span');
+                        if (typeof value === 'string') {
+                            v.className = 'str';
+                            v.textContent = JSON.stringify(value);
+                        } else if (typeof value === 'number') {
+                            v.className = 'num';
+                            v.textContent = String(value);
+                        } else if (typeof value === 'boolean') {
+                            v.className = 'bool';
+                            v.textContent = String(value);
+                        } else {
+                            v.className = 'nil';
+                            v.textContent = 'null';
+                        }
+                        row.appendChild(v);
+                        wrap.dataset.search = ((keyLabel || '') + ' ' + String(value)).toLowerCase();
+                        wrap.appendChild(row);
+                        return wrap;
+                    }
+
+                    const entries = isArr
+                        ? value.map((v, i) => [String(i), v])
+                        : Object.entries(value);
+                    const openBrace = isArr ? '[' : '{';
+                    const closeBrace = isArr ? ']' : '}';
+
+                    const expandedByDefault = depth < 2;
+                    wrap.classList.add('branch', expandedByDefault ? 'expanded' : 'collapsed');
+
+                    const row = document.createElement('div');
+                    row.className = 'row';
+                    row.style.cursor = 'pointer';
+
+                    const toggle = document.createElement('span');
+                    toggle.className = 'toggle';
+                    row.appendChild(toggle);
+
+                    if (keyLabel !== null) {
+                        row.appendChild(makeKeySpan(isArr ? keyLabel : '"' + keyLabel + '"', path));
+                        const c = document.createElement('span');
+                        c.className = 'colon';
+                        c.textContent = ': ';
+                        row.appendChild(c);
+                    }
+
+                    const ob = document.createElement('span');
+                    ob.className = 'brace';
+                    ob.textContent = openBrace;
+                    row.appendChild(ob);
+
+                    const meta = document.createElement('span');
+                    meta.className = 'meta';
+                    meta.textContent = entries.length + (isArr ? ' items' : ' keys');
+                    row.appendChild(meta);
+
+                    const children = document.createElement('div');
+                    children.className = 'children';
+
+                    for (const [k, v] of entries) {
+                        const childPath = isArr
+                            ? path + '[' + k + ']'
+                            : (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(k) ? path + '.' + k : path + '[' + JSON.stringify(k) + ']');
+                        children.appendChild(buildNode(v, isArr ? null : k, childPath, false, depth + 1));
+                    }
+
+                    const closeRow = document.createElement('div');
+                    closeRow.className = 'row';
+                    const sp2 = document.createElement('span');
+                    sp2.className = 'spacer';
+                    closeRow.appendChild(sp2);
+                    const cb = document.createElement('span');
+                    cb.className = 'brace';
+                    cb.textContent = closeBrace;
+                    closeRow.appendChild(cb);
+                    children.appendChild(closeRow);
+
+                    row.onclick = () => {
+                        wrap.classList.toggle('expanded');
+                        wrap.classList.toggle('collapsed');
+                    };
+
+                    wrap.dataset.search = (keyLabel || '').toLowerCase();
+                    wrap.appendChild(row);
+                    wrap.appendChild(children);
+                    return wrap;
+                }
+
+                function setAll(expand) {
+                    document.querySelectorAll('.branch').forEach(b => {
+                        b.classList.toggle('expanded', expand);
+                        b.classList.toggle('collapsed', !expand);
+                    });
+                }
+
+                function filterTree(query) {
+                    const q = query.trim().toLowerCase();
+                    document.querySelectorAll('.hit').forEach(el => el.classList.remove('hit'));
+                    if (!q) return;
+
+                    document.querySelectorAll('[data-search]').forEach(el => {
+                        if (el.dataset.search.includes(q)) {
+                            el.classList.add('hit');
+                            let p = el.parentElement;
+                            while (p && p !== treeEl) {
+                                if (p.classList.contains('branch')) {
+                                    p.classList.add('expanded');
+                                    p.classList.remove('collapsed');
+                                }
+                                p = p.parentElement;
+                            }
+                        }
+                    });
+                }
+
+                try {
+                    const raw = document.getElementById('raw-json').textContent;
+                    const parsed = JSON.parse(raw);
+                    treeEl.appendChild(buildNode(parsed, null, '$', true, 0));
+                } catch (e) {
+                    treeEl.innerHTML = '<div class="err">Invalid JSON:\n' + e.message + '</div>';
+                }
+            </script>
+        </body>
+        </html>
+    """.trimIndent()
+
+        openHtmlArtifact(wrappedHtml, "JSON Tree")
+    }
+
+
+
+    private fun showSaveFileDialog(content: String, suggestedExt: String? = null) {
         val dialogView = layoutInflater.inflate(R.layout.dialog_save_file, null)
         val fileNameInput =
             dialogView.findViewById<com.google.android.material.textfield.TextInputEditText>(R.id.fileNameInput)
         val fileExtensionInput =
             dialogView.findViewById<com.google.android.material.textfield.TextInputEditText>(R.id.fileExtensionInput)
 
-        // Smart extension detection from content
-        val detectedExt = when {
-            // === PRIORITY 1: Markdown code fences (explicit language tags) ===
-            content.contains("```html", ignoreCase = true) ||
-                    content.contains("```htm", ignoreCase = true) -> "html"
+        val trimmed = content.trimStart()
+        val detectedExt = suggestedExt
+            ?.trim()
+            ?.removePrefix(".")
+            ?.takeIf { it.isNotBlank() }
+            ?.lowercase()
+            ?: when {
+                // === PRIORITY 1: Markdown code fences (explicit language tags) ===
+                content.contains("```svg", ignoreCase = true) -> "svg"
+                content.contains("```mermaid", ignoreCase = true) -> "mmd"
+                content.contains("```html", ignoreCase = true) ||
+                        content.contains("```htm", ignoreCase = true) -> "html"
 
-            content.contains("```kotlin", ignoreCase = true) ||
-                    content.contains("```kt", ignoreCase = true) -> "kt"
+                content.contains("```kotlin", ignoreCase = true) ||
+                        content.contains("```kt", ignoreCase = true) -> "kt"
 
-            content.contains("```javascript", ignoreCase = true) ||
-                    content.contains("```js", ignoreCase = true) -> "js"
+                content.contains("```typescript", ignoreCase = true) ||
+                        content.contains("```ts", ignoreCase = true) -> "ts"
 
-            content.contains("```python", ignoreCase = true) ||
-                    content.contains("```py", ignoreCase = true) -> "py"
+                content.contains("```javascript", ignoreCase = true) ||
+                        content.contains("```js", ignoreCase = true) -> "js"
 
-            content.contains("```css", ignoreCase = true) -> "css"
-            content.contains("```json", ignoreCase = true) -> "json"
-            content.contains("```java", ignoreCase = true) -> "java"
-            content.contains("```xml", ignoreCase = true) -> "xml"
-            content.contains("```sql", ignoreCase = true) -> "sql"
-            content.contains("```cpp", ignoreCase = true) ||
-                    content.contains("```c++", ignoreCase = true) -> "cpp"
+                content.contains("```python", ignoreCase = true) ||
+                        content.contains("```py", ignoreCase = true) -> "py"
 
-            // === PRIORITY 2: Content-based detection (plain text without fences) ===
-            // HTML FIRST (before JS) because HTML files often contain <script> tags with const/let
-            content.contains("<!DOCTYPE html>", ignoreCase = true) ||
-                    content.contains("<html", ignoreCase = true) -> "html"
+                content.contains("```css", ignoreCase = true) -> "css"
+                content.contains("```json", ignoreCase = true) -> "json"
+                content.contains("```java", ignoreCase = true) -> "java"
+                content.contains("```xml", ignoreCase = true) -> "xml"
+                content.contains("```sql", ignoreCase = true) -> "sql"
+                content.contains("```csv", ignoreCase = true) -> "csv"
+                content.contains("```yaml", ignoreCase = true) ||
+                        content.contains("```yml", ignoreCase = true) -> "yaml"
+                content.contains("```bash", ignoreCase = true) ||
+                        content.contains("```sh", ignoreCase = true) -> "sh"
+                content.contains("```cpp", ignoreCase = true) ||
+                        content.contains("```c++", ignoreCase = true) -> "cpp"
+                content.contains("```markdown", ignoreCase = true) ||
+                        content.contains("```md", ignoreCase = true) -> "md"
 
-            // Kotlin
-            content.contains(" fun ", ignoreCase = true) ||
-                    (content.contains("class ", ignoreCase = true) && content.contains("{")) -> "kt"
+                // === PRIORITY 2: Content-based detection (plain text without fences) ===
+                // SVG & HTML FIRST (before JS) because they can contain <script> tags
+                trimmed.startsWith("<svg", ignoreCase = true) ||
+                        content.contains("<svg ", ignoreCase = true) && content.contains("</svg>", ignoreCase = true) -> "svg"
 
-            // JavaScript - only if NOT HTML (avoid matching const/let inside <script> tags)
-            !content.contains("<html", ignoreCase = true) &&
-                    (content.contains("const ", ignoreCase = true) || content.contains(
-                        "let ",
-                        ignoreCase = true
-                    )) &&
-                    content.contains("{") -> "js"
+                content.contains("<!DOCTYPE html>", ignoreCase = true) ||
+                        content.contains("<html", ignoreCase = true) -> "html"
 
-            // Python
-            content.contains("def ", ignoreCase = true) ||
-                    content.contains("import ", ignoreCase = true) && content.contains(":") -> "py"
+                // Kotlin
+                content.contains(" fun ", ignoreCase = true) ||
+                        (content.contains("class ", ignoreCase = true) && content.contains("{")) -> "kt"
 
-            else -> "txt"
-        }
+                // JavaScript - only if NOT HTML
+                !content.contains("<html", ignoreCase = true) &&
+                        (content.contains("const ", ignoreCase = true) ||
+                                content.contains("let ", ignoreCase = true)) &&
+                        content.contains("{") -> "js"
+
+                // Python
+                content.contains("def ", ignoreCase = true) ||
+                        (content.contains("import ", ignoreCase = true) && content.contains(":")) -> "py"
+
+                else -> "txt"
+            }
+
         fileExtensionInput.setText(detectedExt)
 
         val dialog = MaterialAlertDialogBuilder(
@@ -3574,7 +4229,8 @@ $cleanContent
             .setView(dialogView)
             .setPositiveButton("Save") { _, _ ->
                 val fileName = fileNameInput.text?.toString()?.trim() ?: ""
-                val extension = fileExtensionInput.text?.toString()?.trim() ?: ""
+                // Strip any leading dot so typing ".svg" doesn't double up
+                val extension = fileExtensionInput.text?.toString()?.trim()?.removePrefix(".")?.lowercase() ?: ""
 
                 if (fileName.isNotEmpty() && extension.isNotEmpty()) {
                     viewModel.saveFileWithName(fileName, extension, content)
@@ -3589,10 +4245,8 @@ $cleanContent
             .setNegativeButton("Cancel", null)
             .show()
 
-        // Apply dim amount like your other dialog
         dialog.window?.setDimAmount(0.8f)
         dialog.window?.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg)
-        // Optional: Make the Save button disabled until text is entered
         val saveButton = dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE)
         fileNameInput.showKeyboard()
         fileNameInput.addTextChangedListener(object : android.text.TextWatcher {
@@ -3604,6 +4258,7 @@ $cleanContent
         })
         saveButton.isEnabled = false
     }
+
 
     private fun updateIconDirectlyOrNotify(position: Int, @DrawableRes iconRes: Int) {
         val lm = chatRecyclerView.layoutManager as? LinearLayoutManager ?: return
@@ -6737,9 +7392,11 @@ $cleanContent
                         clipboard.setPrimaryClip(ClipData.newPlainText("Code", code))
                         Toast.makeText(requireContext(), "Code copied", Toast.LENGTH_SHORT).show()
                     },
-                    onOpenHtml = { html -> openHtmlArtifact(html) } // <-- ADD
+                    onOpenHtml = { html -> openHtmlArtifact(html) },
+                    onSave = { code, lang -> showSaveFileDialog(code, langToExtension(lang)) } // <-- ADD
                 )
             )
+
 
             .usePlugin(
                 buildTableExpandPlugin(expandLabelColor
@@ -6867,14 +7524,217 @@ $cleanContent
             Toast.makeText(requireContext(), "Easter egg not found", Toast.LENGTH_SHORT).show()
             return
         }
-        openHtmlArtifact(html)
+        openHtmlArtifact(html, "Easter Egg")
     }
-    private fun openHtmlArtifact(html: String) {
+    private fun openMermaidArtifact(rawMermaid: String) {
+        val escaped = rawMermaid
+            .replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+
+        val wrappedHtml = """
+        <!DOCTYPE html>
+        <html>
+        <head>
+            <meta charset="utf-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5, user-scalable=yes">
+            <style>
+                * { box-sizing: border-box; margin: 0; padding: 0; }
+                html, body {
+                    width: 100%;
+                    min-height: 100%;
+                    background: #18191A;
+                    color: #E0E0E0;
+                    font-family: -apple-system, sans-serif;
+                }
+                body {
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    padding: 20px 16px 72px 16px;
+                }
+                body.bg-light {
+                    background: #FFFFFF;
+                    color: #1A1A1A;
+                }
+                #stage {
+                    width: 100%;
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    overflow: auto;
+                }
+                pre.mermaid {
+                    background: transparent;
+                    text-align: center;
+                    white-space: pre;
+                }
+                .controls {
+                    position: fixed;
+                    bottom: 16px;
+                    left: 50%;
+                    transform: translateX(-50%);
+                    display: flex;
+                    gap: 8px;
+                    background: rgba(18, 19, 20, 0.85);
+                    padding: 6px;
+                    border-radius: 24px;
+                    border: 1px solid rgba(255, 255, 255, 0.12);
+                }
+                .controls button {
+                    border: none;
+                    border-radius: 16px;
+                    padding: 6px 14px;
+                    font-size: 13px;
+                    color: #DDD;
+                    background: transparent;
+                    cursor: pointer;
+                }
+                .controls button.active {
+                    background: #3A3D42;
+                    color: #FFF;
+                }
+            </style>
+            <script src="file:///android_asset/mermaid.min.js"></script>
+        </head>
+        <body>
+            <div id="stage">
+                <pre class="mermaid">$escaped</pre>
+            </div>
+            <div class="controls">
+                <button class="active" onclick="setTheme('dark', this)">Dark</button>
+                <button onclick="setTheme('default', this)">Light</button>
+            </div>
+            <script>
+                const source = document.querySelector('#stage .mermaid').textContent;
+                async function render(themeName) {
+                    const stage = document.getElementById('stage');
+                    stage.innerHTML = '';
+                    mermaid.initialize({ startOnLoad: false, theme: themeName, securityLevel: 'loose' });
+                    try {
+                        const { svg } = await mermaid.render('diagram-' + Date.now(), source);
+                        stage.innerHTML = svg;
+                    } catch (e) {
+                        stage.innerHTML = '<pre style="color:#ff6b6b;white-space:pre-wrap;font-size:13px;">' + e.message + '</pre>';
+                    }
+                }
+                function setTheme(themeName, btn) {
+                    document.body.className = themeName === 'default' ? 'bg-light' : '';
+                    document.querySelectorAll('.controls button').forEach(b => b.classList.remove('active'));
+                    btn.classList.add('active');
+                    render(themeName);
+                }
+                render('dark');
+            </script>
+        </body>
+        </html>
+    """.trimIndent()
+
+        openHtmlArtifact(wrappedHtml, "Mermaid Diagram")
+    }
+    private fun openSvgArtifact(rawSvg: String) {
+        val wrappedHtml = """
+        <!DOCTYPE html>
+        <html>
+        <head>
+            <meta charset="utf-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5, user-scalable=yes">
+            <style>
+                * { box-sizing: border-box; margin: 0; padding: 0; }
+                html, body {
+                    width: 100%;
+                    height: 100%;
+                    overflow: hidden;
+                    font-family: -apple-system, sans-serif;
+                }
+                body {
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    padding: 24px 24px 72px 24px;
+                    background: #18191A;
+                }
+                body.bg-light {
+                    background: #FFFFFF;
+                }
+                body.bg-checker {
+                    background-color: #2A2A2A;
+                    background-image:
+                        linear-gradient(45deg, #3A3A3A 25%, transparent 25%),
+                        linear-gradient(-45deg, #3A3A3A 25%, transparent 25%),
+                        linear-gradient(45deg, transparent 75%, #3A3A3A 75%),
+                        linear-gradient(-45deg, transparent 75%, #3A3A3A 75%);
+                    background-size: 20px 20px;
+                    background-position: 0 0, 0 10px, 10px -10px, -10px 0px;
+                }
+                #stage {
+                    width: 100%;
+                    height: 100%;
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                }
+                #stage > svg {
+                    width: 100%;
+                    height: 100%;
+                    max-width: 100%;
+                    max-height: 100%;
+                }
+                .controls {
+                    position: fixed;
+                    bottom: 16px;
+                    left: 50%;
+                    transform: translateX(-50%);
+                    display: flex;
+                    gap: 8px;
+                    background: rgba(18, 19, 20, 0.85);
+                    padding: 6px;
+                    border-radius: 24px;
+                    border: 1px solid rgba(255, 255, 255, 0.12);
+                }
+                .controls button {
+                    border: none;
+                    border-radius: 16px;
+                    padding: 6px 14px;
+                    font-size: 13px;
+                    color: #DDD;
+                    background: transparent;
+                    cursor: pointer;
+                }
+                .controls button.active {
+                    background: #3A3D42;
+                    color: #FFF;
+                }
+            </style>
+        </head>
+        <body>
+            <div id="stage">$rawSvg</div>
+            <div class="controls">
+                <button class="active" onclick="setBg('', this)">Dark</button>
+                <button onclick="setBg('bg-light', this)">Light</button>
+                <button onclick="setBg('bg-checker', this)">Grid</button>
+            </div>
+            <script>
+                function setBg(cls, btn) {
+                    document.body.className = cls;
+                    document.querySelectorAll('.controls button').forEach(b => b.classList.remove('active'));
+                    btn.classList.add('active');
+                }
+            </script>
+        </body>
+        </html>
+    """.trimIndent()
+
+        openHtmlArtifact(wrappedHtml, "SVG Preview")
+    }
+
+    private fun openHtmlArtifact(html: String, title: String = "HTML Preview" ) {
+
         parentFragmentManager.beginTransaction()
             .hide(this)
             .add(
                 R.id.fragment_container,
-                HtmlArtifactFragment.newInstance(html)
+                HtmlArtifactFragment.newInstance(html, title)
             )
             .addToBackStack(null)
             .commit()
@@ -7087,7 +7947,8 @@ $cleanContent
         labelColor: Int,
         onExpand: (code: String, lang: String) -> Unit,
         onCopy: (code: String) -> Unit,
-        onOpenHtml: (html: String) -> Unit // <-- ADD
+        onOpenHtml: (html: String) -> Unit, // <-- ADD
+        onSave: (code: String, lang: String) -> Unit
     ): AbstractMarkwonPlugin = object : AbstractMarkwonPlugin() {
 
         override fun configureVisitor(builder: MarkwonVisitor.Builder) {
@@ -7098,14 +7959,25 @@ $cleanContent
                 val displayCode = if (rawCode.endsWith("\n")) rawCode.dropLast(1) else rawCode
 
                 // Detect HTML/SVG by fence tag, or by content if the fence has no language
+                // Inside buildCodeBlockExpandPlugin -> builder.on(FencedCodeBlock::class.java)
                 val trimmedStart = displayCode.trimStart()
-                val isHtml = lang.equals("html", ignoreCase = true) ||
-                        lang.equals("htm", ignoreCase = true) ||
-                        lang.equals("svg", ignoreCase = true) ||
-                        (lang.isEmpty() && (
-                                trimmedStart.startsWith("<!DOCTYPE html", ignoreCase = true) ||
-                                        trimmedStart.startsWith("<html", ignoreCase = true)
-                                ))
+                val isMermaid = hasMermaidAsset && lang.equals("mermaid", ignoreCase = true)
+                val isSvg = lang.equals("svg", ignoreCase = true) ||
+                        (lang.isEmpty() && trimmedStart.startsWith("<svg", ignoreCase = true))
+
+                val isHtml = !isSvg && (
+                        lang.equals("html", ignoreCase = true) ||
+                                lang.equals("htm", ignoreCase = true) ||
+                                (lang.isEmpty() && (
+                                        trimmedStart.startsWith("<!DOCTYPE html", ignoreCase = true) ||
+                                                trimmedStart.startsWith("<html", ignoreCase = true)
+                                        ))
+                        )
+                val isJson = lang.equals("json", ignoreCase = true) ||
+                        lang.equals("jsonc", ignoreCase = true)
+                val isDiff = lang.equals("diff", ignoreCase = true) ||
+                        lang.equals("patch", ignoreCase = true)
+
 
                 visitor.blockStart(node)
 
@@ -7180,16 +8052,72 @@ $cleanContent
                     copyTapStart,
                     copyTapEnd
                 )
+                // --- Separator + Save icon ---
+                val saveTapStart = visitor.length()
+                visitor.builder().append("  ") // leading touch padding
+                val saveIconStart = visitor.length()
+                visitor.builder().append("\uFFFC")
+                val saveIconEnd = visitor.length()
+                visitor.builder().append("  ") // trailing touch padding
+                val saveTapEnd = visitor.length()
 
-                // --- NEW: Open / Artifact button (HTML & SVG only) ---
-                if (isHtml) {
+                val saveDrawable = ContextCompat.getDrawable(requireContext(), R.drawable.ic_filesave)
+                    ?.mutate()
+                    ?.apply {
+                        val sizePx = (16 * resources.displayMetrics.density).toInt()
+                        setBounds(0, 0, sizePx, sizePx)
+                        setTint(labelColor)
+                    }
+
+                if (saveDrawable != null) {
+                    visitor.builder().setSpan(
+                        android.text.style.ImageSpan(
+                            saveDrawable,
+                            android.text.style.ImageSpan.ALIGN_CENTER
+                        ),
+                        saveIconStart,
+                        saveIconEnd
+                    )
+                } else {
+                    visitor.builder().append("Save")
+                }
+
+                visitor.builder().setSpan(
+                    object : ClickableSpan() {
+                        override fun onClick(widget: View) = onSave(displayCode, lang)
+                        override fun updateDrawState(ds: TextPaint) {
+                            ds.color = labelColor
+                            ds.isUnderlineText = false
+                        }
+                    },
+                    saveTapStart,
+                    saveTapEnd
+                )
+
+
+                if (isHtml || isSvg || isMermaid || isJson || isDiff) {
                     val openStart = visitor.length()
-                    visitor.builder().append(" ·  ▶ Preview") // swap for "Open" or "Artifact" if preferred
+                    val label = when {
+                        isSvg -> " ·  ▶ SVG"
+                        isMermaid -> " ·  ▶ Diagram"
+                        isJson -> " ·  ▶ Tree"
+                        isDiff -> " ·  ▶ Diff"
+                        else -> " ·  ▶ Preview"
+                    }
+                    visitor.builder().append(label)
                     val openEnd = visitor.length()
 
                     visitor.builder().setSpan(
                         object : ClickableSpan() {
-                            override fun onClick(widget: View) = onOpenHtml(displayCode)
+                            override fun onClick(widget: View) {
+                                when {
+                                    isSvg -> openSvgArtifact(displayCode)
+                                    isMermaid -> openMermaidArtifact(displayCode)
+                                    isJson -> openJsonArtifact(displayCode)
+                                    isDiff -> openDiffArtifact(displayCode)
+                                    else -> onOpenHtml(displayCode)
+                                }
+                            }
                             override fun updateDrawState(ds: TextPaint) {
                                 ds.color = labelColor
                                 ds.isUnderlineText = false
@@ -7200,6 +8128,9 @@ $cleanContent
                     )
                     visitor.builder().setSpan(RelativeSizeSpan(0.8f), openStart, openEnd)
                 }
+
+
+
 
                 visitor.blockEnd(node)
             }

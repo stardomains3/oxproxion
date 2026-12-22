@@ -30,12 +30,15 @@ class HtmlArtifactFragment : Fragment() {
 
     companion object {
         private const val ARG_HTML = "arg_html"
+        private const val ARG_TITLE = "arg_title"
 
-        fun newInstance(html: String): HtmlArtifactFragment = HtmlArtifactFragment().apply {
-            arguments = Bundle().apply {
-                putString(ARG_HTML, html)
+        fun newInstance(html: String, title: String = "HTML Preview"): HtmlArtifactFragment =
+            HtmlArtifactFragment().apply {
+                arguments = Bundle().apply {
+                    putString(ARG_HTML, html)
+                    putString(ARG_TITLE, title) // <-- ADD
+                }
             }
-        }
     }
 
     private fun createStyledIconButton(
@@ -95,6 +98,8 @@ class HtmlArtifactFragment : Fragment() {
     ): View {
         val ctx = requireContext()
         val html = arguments?.getString(ARG_HTML).orEmpty()
+        val previewTitle = arguments?.getString(ARG_TITLE) ?: "HTML Preview" // <-- ADD
+
 
         val root = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
@@ -123,7 +128,7 @@ class HtmlArtifactFragment : Fragment() {
         )
 
         val title = TextView(ctx).apply {
-            text = "HTML Preview"
+            text = previewTitle
             setTextColor(Color.LTGRAY)
             textSize = 15f
             gravity = Gravity.CENTER
@@ -168,7 +173,8 @@ class HtmlArtifactFragment : Fragment() {
             }
             webViewClient = WebViewClient()
             webChromeClient = WebChromeClient()
-            loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
+            loadDataWithBaseURL("file:///android_asset/", html, "text/html", "UTF-8", null)
+
         }
         webView = wv
 
@@ -186,3 +192,4 @@ class HtmlArtifactFragment : Fragment() {
         super.onDestroyView()
     }
 }
+

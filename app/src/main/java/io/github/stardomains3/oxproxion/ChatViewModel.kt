@@ -6491,6 +6491,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     "kt", "kotlin" -> "text/x-kotlin"
                     "java" -> "text/x-java-source"
                     "py", "python" -> "text/x-python"
+                    "diff", "patch" -> "text/x-diff"
+                    "svg" -> "image/svg+xml"                // <-- ADD
+                    "mmd", "mermaid" -> "application/octet-stream" // <-- ADD (avoids MediaStore appending .txt)
+                    "ts", "typescript" -> "application/octet-stream" // <-- ADD (optional, same reason)
                     "css" -> "text/css"
                     "csv" -> "text/csv"
                     "yaml", "yml" -> "application/x-yaml"
