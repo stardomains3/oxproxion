@@ -78,6 +78,10 @@ class ChatAdapter(
 
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
     private var isReaderMode = false
+    private var highlightedTableView: java.lang.ref.WeakReference<TextView>? = null
+    private var highlightedTableDrawable: GradientDrawable? = null
+    private var tableHighlightAnimator: ObjectAnimator? = null
+
     private var focusedPosition: Int? = null
     private var searchQuery: String = ""
     private var activeMatchMessagePos: Int = -1
@@ -89,6 +93,7 @@ class ChatAdapter(
     private var customUserColor: Int? = null
     private var bubbleColorsLoaded = false
     private var isMinimalButtons = false
+    private var suppressReasoning = false
 
     private var customAiTextColor: Int? = null
     private var customUserTextColor: Int? = null
@@ -147,18 +152,28 @@ class ChatAdapter(
         const val VIEW_TYPE_ASSISTANT = 2
         const val VIEW_TYPE_THINKING = 3
         const val VIEW_TYPE_HIDDEN = 4
+        private const val PAYLOAD_SEARCH = "SEARCH_HIGHLIGHT"
+        private val COLOR_ACTIVE_MATCH = 0xFFFF9800.toInt()
+        private val COLOR_OTHER_MATCH = 0x66FFEB3B.toInt()
+        private val TABLE_SEP_REGEX =
+            Regex("""^\s*\|?(?:\s*:?-+:?\s*\|)+(?:\s*:?-+:?\s*)?\|?\s*$""")
     }
 
     enum class SearchTarget {
         CONTENT,
+        TABLE,
         REASONING
     }
 
     data class SearchMatch(
         val messagePosition: Int,
         val target: SearchTarget,
-        val occurrenceIndex: Int
+        val occurrenceIndex: Int,
+        val tableIndex: Int = -1,
+        val tableRowIndex: Int = -1
     )
+
+    fun getMessagesSnapshot(): List<FlexibleMessage> = messages.toList()
 
     // --- DATA HELPERS ---
     fun flagEditUpdate(position: Int) {
@@ -494,6 +509,10 @@ class ChatAdapter(
 
     override fun onViewRecycled(holder: RecyclerView.ViewHolder) {
         super.onViewRecycled(holder)
+        if (holder.itemView.findViewById<TextView>(R.id.messageTextView) === highlightedTableView?.get()) {
+            clearTableRowHighlight()
+        }
+
         holder.itemView.alpha = 1f
         if (holder is AssistantViewHolder) holder.stopPulse()
     }
@@ -588,7 +607,7 @@ class ChatAdapter(
                     val msgKey = message.localId
                     val isActiveSearchContent = searchQuery.isNotBlank() &&
                             pos == activeMatchMessagePos &&
-                            activeMatchTarget == SearchTarget.CONTENT
+                            activeMatchTarget != SearchTarget.REASONING
                     if (isActiveSearchContent) {
                         collapsedStates[msgKey] = false
                     }
@@ -959,7 +978,7 @@ class ChatAdapter(
                 val msgKey = message.localId
                 val isActiveSearchContent = searchQuery.isNotBlank() &&
                         position == activeMatchMessagePos &&
-                        activeMatchTarget == SearchTarget.CONTENT
+                        activeMatchTarget != SearchTarget.REASONING
                 if (isActiveSearchContent) {
                     collapsedStates[msgKey] = false
                 }
@@ -1326,9 +1345,7 @@ class ChatAdapter(
         }
         private fun bindReasoning(message: FlexibleMessage, position: Int = bindingAdapterPosition) {
             val reasoning = getCleanReasoning(message)
-            val prefs = SharedPreferencesHelper(itemView.context)
-            val suppress = prefs.getAdvancedReasoningEnabled() && prefs.getReasoningExclude()
-            if (reasoning.isBlank() || suppress) {
+            if (reasoning.isBlank() || suppressReasoning) {
                 reasoningContainer.visibility = View.GONE
                 return
             }
@@ -1433,9 +1450,9 @@ class ChatAdapter(
             val endIndex = startIndex + query.length
             val isActive = isTargetBlock && occurrence == targetOccurrence
             val bgColor = if (isActive) {
-                Color.parseColor("#FF9800") // Bright orange for active match
+                COLOR_ACTIVE_MATCH // Bright orange for active match
             } else {
-                Color.parseColor("#66FFEB3B") // Translucent yellow for other matches
+                COLOR_OTHER_MATCH // Translucent yellow for other matches
             }
             spannable.setSpan(
                 BackgroundColorSpan(bgColor),
@@ -1468,12 +1485,61 @@ class ChatAdapter(
         }
         return -1
     }
+    private fun clearTableRowHighlight() {
+        tableHighlightAnimator?.cancel()
+        tableHighlightAnimator = null
+        val tv = highlightedTableView?.get()
+        val drawable = highlightedTableDrawable
+        if (tv != null && drawable != null) {
+            tv.overlay.remove(drawable)
+        }
+        highlightedTableView = null
+        highlightedTableDrawable = null
+    }
 
-    fun findSearchMatches(query: String, includeReasoning: Boolean): List<SearchMatch> {
+    private fun showTableRowHighlight(
+        tv: TextView,
+        layout: android.text.Layout,
+        lineIndex: Int
+    ) {
+        clearTableRowHighlight()
+
+        val density = tv.resources.displayMetrics.density
+        val left = tv.totalPaddingLeft
+        val right = (tv.width - tv.totalPaddingRight).coerceAtLeast(left)
+        val top = tv.totalPaddingTop + layout.getLineTop(lineIndex)
+        val bottom = tv.totalPaddingTop + layout.getLineBottom(lineIndex)
+        if (right <= left || bottom <= top) return
+
+        val highlight = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            setColor(0x45FF9800.toInt()) // Translucent orange fill; keeps text readable on dark/light/header rows
+            setStroke((1.5f * density).toInt().coerceAtLeast(1), COLOR_ACTIVE_MATCH)
+            cornerRadius = 4f * density
+            setBounds(left, top, right, bottom)
+        }
+
+        tv.overlay.add(highlight)
+        highlightedTableView = java.lang.ref.WeakReference(tv)
+        highlightedTableDrawable = highlight
+
+        // Quick pulse on jump, then stays softly lit until the next step or search closes
+        tableHighlightAnimator = ObjectAnimator.ofInt(highlight, "alpha", 255, 175).apply {
+            duration = 450
+            start()
+        }
+    }
+
+    fun findSearchMatches(
+        query: String,
+        includeReasoning: Boolean,
+        snapshot: List<FlexibleMessage> = messages.toList()
+    ): List<SearchMatch> {
         if (query.isBlank()) return emptyList()
         val matches = mutableListOf<SearchMatch>()
-        for (pos in messages.indices) {
-            val msg = messages[pos]
+
+        for (pos in snapshot.indices) {
+            val msg = snapshot[pos]
             if (msg.role == "tool") continue
             val contentText = getMessageText(msg.content)
             if (msg.role == "assistant" && contentText == "working...") continue
@@ -1484,20 +1550,74 @@ class ChatAdapter(
                     var idx = reasoning.indexOf(query, ignoreCase = true)
                     var occ = 0
                     while (idx >= 0) {
-                        matches.add(SearchMatch(pos, SearchTarget.REASONING, occ))
-                        occ++
+                        matches.add(SearchMatch(pos, SearchTarget.REASONING, occ++))
                         idx = reasoning.indexOf(query, idx + query.length, ignoreCase = true)
                     }
                 }
             }
 
-            if (contentText.isNotBlank()) {
+            if (contentText.isBlank()) continue
+
+            // Fast path: no pipes means no tables in this message
+            if (!contentText.contains('|')) {
                 var idx = contentText.indexOf(query, ignoreCase = true)
                 var occ = 0
                 while (idx >= 0) {
-                    matches.add(SearchMatch(pos, SearchTarget.CONTENT, occ))
-                    occ++
+                    matches.add(SearchMatch(pos, SearchTarget.CONTENT, occ++))
                     idx = contentText.indexOf(query, idx + query.length, ignoreCase = true)
+                }
+                continue
+            }
+
+            // Mixed prose + GFM table scan
+            val lines = contentText.split('\n')
+            var i = 0
+            var inFence = false
+            var proseOcc = 0
+            var tableIndex = 0
+
+            while (i < lines.size) {
+                val line = lines[i]
+                val trimmed = line.trimStart()
+                if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) {
+                    inFence = !inFence
+                }
+
+                val isTableHeader = !inFence &&
+                        line.contains('|') &&
+                        i + 1 < lines.size &&
+                        TABLE_SEP_REGEX.matches(lines[i + 1])
+
+                if (isTableHeader) {
+                    // Header row = row 0
+                    var rowIdx = 0
+                    var idx = line.indexOf(query, ignoreCase = true)
+                    while (idx >= 0) {
+                        matches.add(SearchMatch(pos, SearchTarget.TABLE, 0, tableIndex, rowIdx))
+                        idx = line.indexOf(query, idx + query.length, ignoreCase = true)
+                    }
+                    i += 2 // skip header + separator line
+                    rowIdx = 1
+
+                    // Body rows
+                    while (i < lines.size && lines[i].isNotBlank() && lines[i].contains('|')) {
+                        val bodyLine = lines[i]
+                        var bIdx = bodyLine.indexOf(query, ignoreCase = true)
+                        while (bIdx >= 0) {
+                            matches.add(SearchMatch(pos, SearchTarget.TABLE, 0, tableIndex, rowIdx))
+                            bIdx = bodyLine.indexOf(query, bIdx + query.length, ignoreCase = true)
+                        }
+                        rowIdx++
+                        i++
+                    }
+                    tableIndex++
+                } else {
+                    var idx = line.indexOf(query, ignoreCase = true)
+                    while (idx >= 0) {
+                        matches.add(SearchMatch(pos, SearchTarget.CONTENT, proseOcc++))
+                        idx = line.indexOf(query, idx + query.length, ignoreCase = true)
+                    }
+                    i++
                 }
             }
         }
@@ -1509,6 +1629,12 @@ class ChatAdapter(
         matches: List<SearchMatch>,
         activeMatch: SearchMatch?
     ) {
+        clearTableRowHighlight()
+
+        val queryChanged = !query.equals(searchQuery, ignoreCase = false)
+        val prevActivePos = activeMatchMessagePos
+        val prevAffected = matchingMessagePositions + matchingReasoningPositions
+
         searchQuery = query
         matchingMessagePositions = matches
             .filter { it.target == SearchTarget.CONTENT }
@@ -1521,24 +1647,47 @@ class ChatAdapter(
         activeMatchMessagePos = activeMatch?.messagePosition ?: -1
         activeMatchTarget = activeMatch?.target ?: SearchTarget.CONTENT
         activeMatchOccurrence = activeMatch?.occurrenceIndex ?: -1
-        notifyDataSetChanged()
+
+        val positionsToUpdate = if (queryChanged) {
+            prevAffected + matchingMessagePositions + matchingReasoningPositions +
+                    setOfNotNull(
+                        prevActivePos.takeIf { it >= 0 },
+                        activeMatchMessagePos.takeIf { it >= 0 }
+                    )
+        } else {
+            // Same query (Next/Prev step): only the old and new active bubbles changed
+            setOfNotNull(
+                prevActivePos.takeIf { it >= 0 },
+                activeMatchMessagePos.takeIf { it >= 0 }
+            )
+        }
+
+        for (pos in positionsToUpdate) {
+            if (pos in messages.indices) {
+                notifyItemChanged(pos, PAYLOAD_SEARCH)
+            }
+        }
     }
 
     fun clearSearch() {
-        if (searchQuery.isEmpty() &&
-            activeMatchMessagePos == -1 &&
-            matchingMessagePositions.isEmpty() &&
-            matchingReasoningPositions.isEmpty()
-        ) {
-            return
-        }
+        clearTableRowHighlight()
+
+        val positionsToClear = matchingMessagePositions + matchingReasoningPositions +
+                setOfNotNull(activeMatchMessagePos.takeIf { it >= 0 })
+        if (searchQuery.isEmpty() && positionsToClear.isEmpty()) return
+
         searchQuery = ""
         activeMatchMessagePos = -1
         activeMatchTarget = SearchTarget.CONTENT
         activeMatchOccurrence = -1
         matchingMessagePositions = emptySet()
         matchingReasoningPositions = emptySet()
-        notifyDataSetChanged()
+
+        for (pos in positionsToClear) {
+            if (pos in messages.indices) {
+                notifyItemChanged(pos, PAYLOAD_SEARCH)
+            }
+        }
     }
 
     /**
@@ -1548,23 +1697,57 @@ class ChatAdapter(
     fun computeMatchScrollOffset(
         viewHolder: RecyclerView.ViewHolder,
         query: String,
-        target: SearchTarget,
-        occurrenceIndex: Int
+        match: SearchMatch
     ): Int? {
-        val targetViewId = if (target == SearchTarget.REASONING) {
+        val targetViewId = if (match.target == SearchTarget.REASONING) {
             R.id.reasoningTextView
         } else {
             R.id.messageTextView
         }
         val tv = viewHolder.itemView.findViewById<TextView>(targetViewId) ?: return null
         val layout = tv.layout ?: return null
-        val matchOffset = findNthOccurrence(tv.text.toString(), query, occurrenceIndex)
+        val rawTvText = tv.text.toString()
+
+        val matchOffset = if (match.target == SearchTarget.TABLE) {
+            val spanned = tv.text as? Spanned ?: return null
+            val rowSpans = spanned.getSpans(
+                0,
+                spanned.length,
+                io.noties.markwon.ext.tables.TableRowSpan::class.java
+            ).sortedBy { spanned.getSpanStart(it) }
+
+            if (rowSpans.isEmpty()) return null
+
+            // Group consecutive TableRowSpans into tables (mirrors your TableExpandPlugin)
+            val tables = mutableListOf<MutableList<io.noties.markwon.ext.tables.TableRowSpan>>()
+            var currentEnd = -1
+            for (span in rowSpans) {
+                val start = spanned.getSpanStart(span)
+                val end = spanned.getSpanEnd(span)
+                if (tables.isEmpty() || start > currentEnd + 2) {
+                    tables.add(mutableListOf(span))
+                } else {
+                    tables.last().add(span)
+                }
+                currentEnd = maxOf(currentEnd, end)
+            }
+
+            val targetTable = tables.getOrNull(match.tableIndex) ?: tables.last()
+            val targetRow = targetTable.getOrNull(match.tableRowIndex) ?: targetTable.first()
+            spanned.getSpanStart(targetRow)
+        } else {
+            findNthOccurrence(rawTvText, query, match.occurrenceIndex)
+        }
+
         if (matchOffset < 0) return null
 
-        val lineIndex = layout.getLineForOffset(matchOffset.coerceAtMost(tv.text.length))
+        val lineIndex = layout.getLineForOffset(matchOffset.coerceAtMost(rawTvText.length))
         val lineTopY = layout.getLineTop(lineIndex)
+        if (match.target == SearchTarget.TABLE) {
+            showTableRowHighlight(tv, layout, lineIndex)
+        }
 
-        // Walk up from target TextView to itemView to compute vertical offset inside the item
+
         var offsetInItem = tv.paddingTop
         var current: View = tv
         while (current !== viewHolder.itemView) {
@@ -1575,6 +1758,8 @@ class ChatAdapter(
         val comfortMarginPx = (24 * viewHolder.itemView.resources.displayMetrics.density).toInt()
         return -(offsetInItem + lineTopY - comfortMarginPx)
     }
+
+
     private fun ensureBubbleColors(context: Context) {
         if (bubbleColorsLoaded) return
         bubbleColorsLoaded = true
@@ -1584,6 +1769,7 @@ class ChatAdapter(
         customAiTextColor = prefs.getAiTextColor(context)
         customUserTextColor = prefs.getUserTextColor(context)
         isMinimalButtons = prefs.getMinimalItemButtons()
+        suppressReasoning = prefs.getAdvancedReasoningEnabled() && prefs.getReasoningExclude()
     }
 
 

@@ -168,6 +168,8 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
 
     private var pendingReaderMode = false
     private var centerRetryJob: Job? = null
+    private lateinit var dockHandleContainer: FrameLayout
+    private var isDockHidden = false
     private var menuClosedByTouch = false
     private var isReadingMode = false
     private var readerFocusPosition: Int? = null
@@ -932,7 +934,7 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
         genButton = view.findViewById(R.id.genButton)
         setupClickListeners()
         setupSearchBar()
-        installTopBarTapDismiss(topBarLayout)
+
         setupPlusButtonListener()
         setupTextFilePicker()
         updateSystemMessageButtonState()
@@ -1775,6 +1777,37 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
         chatAdapter.updateFont(typeface)
         if (sharedPreferencesHelper.getKeepScreenOnPreference()) {
             requireActivity().window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        dockHandleContainer = view.findViewById(R.id.dockHandleContainer)
+
+// Center the handle at ~75% from the left (clear of the gesture bar)
+        val rootFrame = view as FrameLayout
+        rootFrame.addOnLayoutChangeListener { _, left, _, right, _, _, _, _, _ ->
+            val parentWidth = right - left
+            val lp = dockHandleContainer.layoutParams as FrameLayout.LayoutParams
+            val handleWidth = (72 * resources.displayMetrics.density).toInt()
+            val targetLeft = ((parentWidth * 0.75f) - (handleWidth / 2f))
+                .toInt()
+                .coerceIn(0, (parentWidth - handleWidth).coerceAtLeast(0))
+            if (lp.leftMargin != targetLeft) {
+                lp.leftMargin = targetLeft
+                dockHandleContainer.layoutParams = lp
+            }
+        }
+
+// Keep the handle above the bottom navigation / gesture bar
+        ViewCompat.setOnApplyWindowInsetsListener(dockHandleContainer) { v, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            val lp = v.layoutParams as FrameLayout.LayoutParams
+            if (lp.bottomMargin != bars.bottom) {
+                lp.bottomMargin = bars.bottom
+                v.layoutParams = lp
+            }
+            insets
+        }
+
+        dockHandleContainer.setOnClickListener {
+            showDock()
         }
         pttButton = view.findViewById(R.id.pttButton)
         setupPttButton()
@@ -3200,12 +3233,8 @@ $cleanContent
         }
 
         sendChatButton.setOnLongClickListener {
-            val lastPos = chatAdapter.itemCount - 1
-            if (lastPos >= 0) {
-                layoutManager.scrollToPositionWithOffset(lastPos, -12)
-            } else {
-                showMenu()
-            }
+            hideMenu()
+            hideDock()
             true
         }
 
@@ -4504,6 +4533,32 @@ $cleanContent
             scrollToBottomButton.visibility = if (canScrollDown) View.VISIBLE else View.INVISIBLE
         }
     }
+    private fun hideDock() {
+        if (isReadingMode || isSearchActive) return
+        isDockHidden = true
+        collapseExpandedInput()
+        chatInputContainer.visibility = View.GONE
+        dockHandleContainer.visibility = View.VISIBLE
+
+        if (!sharedPreferencesHelper.getAutoHideTopBarEnabled()) {
+            topBarLayout.visibility = View.GONE
+            ViewCompat.requestApplyInsets(chatRecyclerView)
+        }
+    }
+
+    private fun showDock() {
+        isDockHidden = false
+        dockHandleContainer.visibility = View.GONE
+        if (!isReadingMode && !isSearchActive) {
+            chatInputContainer.visibility = View.VISIBLE
+        }
+
+        if (!sharedPreferencesHelper.getAutoHideTopBarEnabled() && !isReadingMode) {
+            topBarLayout.visibility = View.VISIBLE
+            ViewCompat.requestApplyInsets(chatRecyclerView)
+            ViewCompat.requestApplyInsets(chatInputContainer)
+        }
+    }
 
 
     private fun showSaveChatDialogWithResultApi() {
@@ -4977,8 +5032,8 @@ $cleanContent
 
     override fun onStop() {
         super.onStop()
-       // backButton.visibility = View.GONE
-       // backcopyButton.visibility = View.GONE
+        // backButton.visibility = View.GONE
+        // backcopyButton.visibility = View.GONE
         //updateHomeButtonVisibility()
         // Restore status bar if leaving while in reading mode
         if (isReadingMode) {
@@ -5018,6 +5073,10 @@ $cleanContent
 
 
     fun onBackPressed(): Boolean {
+        if (isSearchActive) {
+            closeSearch()
+            return true
+        }
         if (isReadingMode) {
             toggleReadingMode()
             return true
@@ -6115,6 +6174,13 @@ $cleanContent
     }
 
     private fun applyReadingMode() {
+        if (isReadingMode) {
+            dockHandleContainer.visibility = View.GONE
+        } else if (isDockHidden && !isSearchActive) {
+            dockHandleContainer.visibility = View.VISIBLE
+        }
+        chatInputContainer.visibility =
+            if (isReadingMode || isSearchActive || isDockHidden) View.GONE else View.VISIBLE
         chatAdapter.setReaderModeUi(isReadingMode)
         // readingKeyboardButton.visibility =
         if (isReadingMode && sharedPreferencesHelper.getPreferFullscreenChat()) View.VISIBLE else View.GONE
@@ -7548,13 +7614,11 @@ $cleanContent
     private fun applyAutoHideTopBar() {
         val isAutoHideEnabled = sharedPreferencesHelper.getAutoHideTopBarEnabled()
 
-        // Reader mode always hides the top bar, regardless of the pref —
-        // otherwise this function would un-hide it right after applyReadingMode()
-        // hid it (via hideMenu() → applyAutoHideTopBar())
-        if (isReadingMode) {
+        if (isReadingMode || isDockHidden || isSearchActive) {
             topBarLayout.visibility = View.GONE
             headerContainer.setBackgroundResource(R.drawable.rounded_no_topbar)
-        } else if (!isAutoHideEnabled) {
+        }
+        else if (!isAutoHideEnabled) {
             topBarLayout.visibility = View.VISIBLE
             if (isAmoledActive()) {
                 headerContainer.setBackgroundResource(R.drawable.rounded_no_topbar)
@@ -7566,8 +7630,6 @@ $cleanContent
             headerContainer.setBackgroundResource(R.drawable.rounded_no_topbar)
         }
 
-        // Insets listeners on chatRecyclerView + chatInputContainer depend on
-        // topBarLayout.visibility — force them to re-evaluate
         ViewCompat.requestApplyInsets(chatRecyclerView)
         ViewCompat.requestApplyInsets(chatInputContainer)
     }
@@ -8196,32 +8258,10 @@ $cleanContent
     }
 
     private fun showOverlay() {
-        val overlay = overlayView ?: return
-        val lp = overlay.layoutParams as? FrameLayout.LayoutParams ?: return
+        overlayView?.visibility = View.VISIBLE
+    }
 
-        if (sharedPreferencesHelper.getAutoHideTopBarEnabled() && topBarLayout.isVisible) {
-            // Cover everything EXCEPT the top bar so its buttons stay clickable
-            lp.topMargin = topBarLayout.bottom
-        } else {
-            lp.topMargin = 0
-        }
-        overlay.layoutParams = lp
-        overlay.visibility = View.VISIBLE
-    }
-    private fun installTopBarTapDismiss(parent: ViewGroup) {
-        for (i in 0 until parent.childCount) {
-            val child = parent.getChildAt(i)
-            child.setOnTouchListener { v, event ->
-                if (event.actionMasked == MotionEvent.ACTION_UP && headerContainer.isVisible) {
-                    // Post so the button's own click fires FIRST, then the menu closes.
-                    // (Hiding the top bar mid-touch could cancel the pending click.)
-                    v.post { if (headerContainer.isVisible) hideMenu() }
-                }
-                false   // ← never consume: button clicks, long-presses etc. all still work
-            }
-            if (child is ViewGroup) installTopBarTapDismiss(child)   // covers extendedTopBarContainer's buttons
-        }
-    }
+
 
     // --- IN-CHAT SEARCH ---
 
@@ -8289,7 +8329,12 @@ $cleanContent
     private fun openSearch() {
         if (viewModel.chatMessages.value.isNullOrEmpty()) return
         isSearchActive = true
+        dockHandleContainer.visibility = View.GONE
         chatInputContainer.visibility = View.GONE
+        if (!sharedPreferencesHelper.getAutoHideTopBarEnabled()) {
+            topBarLayout.visibility = View.GONE
+            ViewCompat.requestApplyInsets(chatRecyclerView)
+        }
         searchBarContainer.visibility = View.VISIBLE
         ViewCompat.requestApplyInsets(searchBarContainer)
         searchQueryEditText.requestFocus()
@@ -8297,6 +8342,7 @@ $cleanContent
         imm?.showSoftInput(searchQueryEditText, InputMethodManager.SHOW_IMPLICIT)
         updateSearchCounterUi()
     }
+
 
     private fun closeSearch() {
         searchDebounceJob?.cancel()
@@ -8308,12 +8354,22 @@ $cleanContent
         searchQueryEditText.text?.clear()
         searchBarContainer.visibility = View.GONE
         if (!isReadingMode) {
-            chatInputContainer.visibility = View.VISIBLE
+            if (isDockHidden) {
+                dockHandleContainer.visibility = View.VISIBLE
+            } else {
+                chatInputContainer.visibility = View.VISIBLE
+                if (!sharedPreferencesHelper.getAutoHideTopBarEnabled()) {
+                    topBarLayout.visibility = View.VISIBLE
+                    ViewCompat.requestApplyInsets(chatRecyclerView)
+                    ViewCompat.requestApplyInsets(chatInputContainer)
+                }
+            }
         }
         hideKeyboard()
         chatAdapter.clearSearch()
         updateSearchCounterUi()
     }
+
 
     private fun runChatSearch(query: String, autoJumpToFirst: Boolean = true) {
         currentSearchQuery = query
@@ -8328,9 +8384,10 @@ $cleanContent
         val includeReasoning = !(sharedPreferencesHelper.getAdvancedReasoningEnabled() &&
                 sharedPreferencesHelper.getReasoningExclude())
 
+        val snapshot = chatAdapter.getMessagesSnapshot()
         viewLifecycleOwner.lifecycleScope.launch {
             val matches = withContext(Dispatchers.Default) {
-                chatAdapter.findSearchMatches(query, includeReasoning)
+                chatAdapter.findSearchMatches(query, includeReasoning, snapshot)
             }
             if (!isSearchActive || currentSearchQuery != query) return@launch
 
@@ -8378,14 +8435,12 @@ $cleanContent
         layoutManager.scrollToPositionWithOffset(match.messagePosition, 0)
         chatRecyclerView.post {
             chatRecyclerView.post {
+                if (!isSearchActive || searchMatches.getOrNull(currentSearchMatchIndex) != match) {
+                    return@post
+                }
                 val vh = chatRecyclerView.findViewHolderForAdapterPosition(match.messagePosition)
                     ?: return@post
-                val offset = chatAdapter.computeMatchScrollOffset(
-                    viewHolder = vh,
-                    query = query,
-                    target = match.target,
-                    occurrenceIndex = match.occurrenceIndex
-                )
+                val offset = chatAdapter.computeMatchScrollOffset(vh, query, match)
                 if (offset != null) {
                     layoutManager.scrollToPositionWithOffset(match.messagePosition, offset)
                 }

@@ -1,0 +1,2 @@
+- Optimizations to new search in chat function.
+- You can long-press the send button to hide the chat input area and top area(if it isn't already hidden). Tap the handle to reshow them.

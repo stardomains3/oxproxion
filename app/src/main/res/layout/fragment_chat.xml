@@ -1323,6 +1323,25 @@
                 app:backgroundTint="@color/button_background_col" />
         </LinearLayout>
     </LinearLayout>
+    <FrameLayout
+        android:id="@+id/dockHandleContainer"
+        android:layout_width="72dp"
+        android:layout_height="32dp"
+        android:layout_gravity="bottom|start"
+        android:clickable="true"
+        android:focusable="true"
+        android:elevation="8dp"
+        android:visibility="gone"
+        android:contentDescription="Show input box">
+
+        <View
+            android:layout_width="44dp"
+            android:layout_height="4dp"
+            android:layout_gravity="center_horizontal|bottom"
+            android:layout_marginBottom="8dp"
+            android:alpha="0.55"
+            android:background="@drawable/bg_dock_handle" />
+    </FrameLayout>
     <com.google.android.material.button.MaterialButton
         android:id="@+id/floatingTranscribeButton"
         style="@style/Widget.Material3.Button.IconButton.Filled"
