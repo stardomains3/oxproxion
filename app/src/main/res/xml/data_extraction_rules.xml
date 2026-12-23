@@ -5,10 +5,10 @@
 -->
 <data-extraction-rules>
     <cloud-backup>
-        <!-- TODO: Use <include> and <exclude> to control what is backed up.
-        <include .../>
-        <exclude .../>
-        -->
+        <exclude domain="database" path="chat_database" />
+        <exclude domain="database" path="chat_database-wal" />
+        <exclude domain="database" path="chat_database-shm" />
+        <exclude domain="database" path="chat_database-journal" />
     </cloud-backup>
     <!--
     <device-transfer>

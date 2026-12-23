@@ -32,6 +32,14 @@ abstract class AppDatabase : RoomDatabase() {
                     "chat_database"
                 )
                     .addMigrations(MIGRATION_1_2)
+                    .addCallback(object : Callback() {
+                        override fun onOpen(db: SupportSQLiteDatabase) {
+                            super.onOpen(db)
+                            db.query("PRAGMA secure_delete = ON").use { it.moveToFirst() }
+
+                        }
+                    })
+                    .setJournalMode(JournalMode.TRUNCATE)
                     .build()
                 INSTANCE = instance
                 instance
