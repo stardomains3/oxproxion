@@ -2258,6 +2258,9 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
             onReadingMode = { position -> toggleReadingMode(position) },
             onOpenFolder = { folderPath ->
                 if (isAdded) openFolderWithSystemChooser(folderPath)
+            },
+            onToolCallClick = { message ->
+                showToolCallsDialog(message)
             }
         )
         chatRecyclerView.apply {
@@ -6586,6 +6589,75 @@ $cleanContent
         if (s.length <= maxChars) return s
         return s.take(maxChars) + "\n…(truncated for display, +${s.length - maxChars} chars)"
     }
+    private fun showToolCallsDialog(message: FlexibleMessage) {
+        val toolCalls = message.toolCalls.orEmpty()
+        if (toolCalls.isEmpty()) return
+
+        val ctx = requireContext()
+        val density = resources.displayMetrics.density
+        val padH = (20 * density).toInt()
+        val padV = (12 * density).toInt()
+
+        val container = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(padH, padV, padH, padV)
+        }
+
+        val fullDetails = StringBuilder()
+
+        toolCalls.forEachIndexed { index, tc ->
+            container.addView(
+                TextView(ctx).apply {
+                    text = "•  ${tc.function.name}"
+                    textSize = 15f
+                    setTypeface(typeface, Typeface.BOLD)
+                    setTextColor("#a0610a".toColorInt())
+                    if (index > 0) setPadding(0, (12 * density).toInt(), 0, 0)
+                }
+            )
+
+            val formattedArgs = runCatching {
+                kotlinx.serialization.json.Json.parseToJsonElement(tc.function.arguments)
+                    .toString()
+            }.getOrDefault(tc.function.arguments)
+
+            container.addView(
+                TextView(ctx).apply {
+                    text = truncateForDisplay(formattedArgs)
+                    textSize = 13f
+                    typeface = Typeface.MONOSPACE
+                    setPadding(0, (4 * density).toInt(), 0, 0)
+                }
+            )
+
+            if (fullDetails.isNotEmpty()) fullDetails.append("\n\n")
+            fullDetails.append("«${tc.function.name}»\n$formattedArgs")
+        }
+
+        val scrollView = ScrollView(ctx).apply {
+            addView(container)
+        }
+
+        val dialog = MaterialAlertDialogBuilder(ctx)
+            .setTitle(if (toolCalls.size == 1) "Tool Used" else "Tools Used (${toolCalls.size})")
+            .setView(scrollView)
+            .setPositiveButton("Close", null)
+            .setNeutralButton("Copy") { _, _ ->
+                val clipboard = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(
+                    ClipData.newPlainText("Tool Call Details", fullDetails.toString())
+                )
+                Toast.makeText(ctx, "Tool call copied", Toast.LENGTH_SHORT).show()
+            }
+            .create()
+
+        dialog.show()
+        dialog.window?.apply {
+            setDimAmount(0.8f)
+            setBackgroundDrawableResource(R.drawable.rounded_dialog_bg)
+        }
+    }
+
 
     private fun animateBarBackground(view: View, targetColor: Int) {
         // 1. Get the background and .mutate() it

@@ -67,7 +67,8 @@ class ChatAdapter(
     private val onCollapse: () -> Unit,
     private val onSaveAsFile: (String) -> Unit,
     private val onReadingMode: (Int) -> Unit,
-    private val onOpenFolder: (File) -> Unit
+    private val onOpenFolder: (File) -> Unit,
+    private val onToolCallClick: (FlexibleMessage) -> Unit
 
 
 
@@ -1028,6 +1029,25 @@ class ChatAdapter(
             val isError = message.role == "assistant" && text.startsWith("**Error:**")
             val isThinking = text == "working..."
             val hasActiveTools = message.toolCalls != null && message.toolCalls.isNotEmpty()
+            val isPureToolCall = hasActiveTools && getMessageText(message.content).isBlank()
+
+            if (hasActiveTools) {
+                val openToolInfo = View.OnClickListener { onToolCallClick(message) }
+                messageContainer.setOnClickListener(openToolInfo)
+                if (isPureToolCall) {
+                    // Safe to catch taps directly on the "🔧 Tool Used: ..." text
+                    messageTextView.setOnClickListener(openToolInfo)
+                } else {
+                    // Mixed text + tool call: leave text taps alone for links/selection
+                    messageTextView.setOnClickListener(null)
+                    messageTextView.isClickable = false
+                }
+            } else {
+                messageContainer.setOnClickListener(null)
+                messageContainer.isClickable = false
+                messageTextView.setOnClickListener(null)
+                messageTextView.isClickable = false
+            }
 
             when {
                 isError -> messageContainer.setBackgroundResource(R.drawable.bg_error_message)

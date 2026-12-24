@@ -183,6 +183,12 @@ data class ToolItem(
                 displayName = "SSH Command",
                 description = "Run a shell command on your selected verified SSH host (Tool Approval recommended)",
                 isEnabled = "ssh_exec" in enabledSet
+            ),
+            ToolItem(
+                name = "sftp_transfer",
+                displayName = "SFTP File Transfer",
+                description = "Upload or download files (max 500 MB, no overwrites) between your Android oxproxion workspace and your selected verified SSH host (Tool Approval recommended)",
+                isEnabled = "sftp_transfer" in enabledSet
             )
 
             // Add more tools here as your app grows

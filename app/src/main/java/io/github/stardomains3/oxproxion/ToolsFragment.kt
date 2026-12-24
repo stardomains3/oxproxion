@@ -117,7 +117,7 @@ class ToolsFragment : Fragment(R.layout.fragment_tools) {
                 item.name == "web_search" -> activeIsLan && lanProvider == SharedPreferencesHelper.LAN_PROVIDER_OMLX
                 else -> true
             }
-            val sshAllowed = item.name != "ssh_exec" || hasVerifiedSsh
+            val sshAllowed = item.name !in setOf("ssh_exec", "sftp_transfer") || hasVerifiedSsh
             braveAllowed && modelAllowed && sshAllowed
         }
 
@@ -157,7 +157,7 @@ class ToolsFragment : Fragment(R.layout.fragment_tools) {
                     permissionGranted = hasNotificationPolicy
                     permissionIntent = Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
                 }
-                name.contains("file") || name.contains("saf") || name == "list_files" -> {
+                name.contains("file") || name.contains("saf") || name == "list_files" || name == "sftp_transfer" -> {
                     needsPermission = true
                     permissionGranted = hasSafPermission
                     isSafTool = true

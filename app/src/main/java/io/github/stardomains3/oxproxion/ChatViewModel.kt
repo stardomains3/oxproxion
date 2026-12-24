@@ -28,6 +28,7 @@ import android.provider.CalendarContract
 import android.provider.MediaStore
 import android.security.KeyChain
 import android.util.Log
+import android.webkit.MimeTypeMap
 import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
@@ -2442,6 +2443,45 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         putJsonArray("required") { add(JsonPrimitive("command")) }
                     }
                 )
+            ),
+            Tool(
+                type = "function",
+                function = FunctionTool(
+                    name = "sftp_transfer",
+                    description = run {
+                        val activeHost = sharedPreferencesHelper.getActiveVerifiedSshProfile()?.displayName()
+                        val hostNote = if (!activeHost.isNullOrBlank()) " with '$activeHost'" else ""
+                        "Transfers a single file (binary or text, max 500 MB) over SFTP$hostNote between the Android Download/oxproxion SAF workspace and any accessible path on the remote host. " +
+                                "Overwriting is disabled on both sides; if the destination exists, the transfer is rejected. Missing parent folders in the Android workspace are created automatically on download. " +
+                                "Timeout is 5 minutes. Use 'list_oxproxion_files' or 'ssh_exec' first if you need to discover exact paths."
+                    },
+                    parameters = buildJsonObject {
+                        put("type", "object")
+                        putJsonObject("properties") {
+                            putJsonObject("action") {
+                                put("type", "string")
+                                put("enum", buildJsonArray {
+                                    add("upload")
+                                    add("download")
+                                })
+                                put("description", "'upload' sends a file from Android SAF workspace to the remote host; 'download' copies a file from the remote host into the Android SAF workspace.")
+                            }
+                            putJsonObject("local_path") {
+                                put("type", "string")
+                                put("description", "Relative path inside the Android Download/oxproxion workspace (e.g., 'report.pdf' or 'Backups/data.zip'). No leading slash, backslashes, or '..'.")
+                            }
+                            putJsonObject("remote_path") {
+                                put("type", "string")
+                                put("description", "Path on the remote host (absolute like '/home/user/file.zip', home-relative like '~/file.zip', or relative to remote home directory).")
+                            }
+                        }
+                        putJsonArray("required") {
+                            add(JsonPrimitive("action"))
+                            add(JsonPrimitive("local_path"))
+                            add(JsonPrimitive("remote_path"))
+                        }
+                    }
+                )
             )
             // Add more tools here as your app grows – the filtering logic below stays the same!
         )
@@ -2462,9 +2502,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 // web_search is LAN-only (it hits the Mac, not Brave directly)
                 add("web_search")
             }
-            // Hide SSH tool completely unless a verified host with a stored key is selected
+            // Hide SSH/SFTP tools completely unless a verified host with a stored key is selected
             if (sharedPreferencesHelper.getActiveVerifiedSshProfile() == null) {
                 add("ssh_exec")
+                add("sftp_transfer")
             }
         }
         // ------------------------------------------------------------
@@ -2656,6 +2697,26 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         } catch (e: Exception) {
                             Log.e("ToolCall", "Error executing ssh_exec", e)
                             "Error executing ssh_exec: ${e.message}"
+                        }
+                    }
+
+                    "sftp_transfer" -> {
+                        try {
+                            val arguments = json.decodeFromString<JsonObject>(toolCall.function.arguments)
+                            val action = arguments["action"]?.jsonPrimitive?.contentOrNull?.trim()?.lowercase()
+                            val localPath = arguments["local_path"]?.jsonPrimitive?.contentOrNull?.trim()
+                            val remotePath = arguments["remote_path"]?.jsonPrimitive?.contentOrNull?.trim()
+
+                            if (action.isNullOrBlank() || localPath.isNullOrBlank() || remotePath.isNullOrBlank()) {
+                                "Error: 'action' ('upload' or 'download'), 'local_path', and 'remote_path' are required."
+                            } else {
+                                sftpTransferViaSaf(action, localPath, remotePath)
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            Log.e("ToolCall", "Error executing sftp_transfer", e)
+                            "Error executing sftp_transfer: ${e.message}"
                         }
                     }
 
@@ -9363,6 +9424,181 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             _toastUiEvent.postValue(Event(summary))
             results.joinToString("\n")
         }
+    }
+
+    private suspend fun sftpTransferViaSaf(
+        action: String,
+        localPath: String,
+        remotePath: String
+    ): String = withContext(Dispatchers.IO) {
+        if (action != "upload" && action != "download") {
+            return@withContext "SFTP error: Invalid action '$action'. Use 'upload' or 'download'."
+        }
+
+        val profile = sharedPreferencesHelper.getActiveVerifiedSshProfile()
+            ?: return@withContext "SFTP error: No verified SSH host is selected in Settings → Network & API → SSH Tool Settings."
+
+        val privateKeyText = sharedPreferencesHelper.getSshPrivateKey(profile.id)
+        if (privateKeyText.isBlank()) {
+            return@withContext "SFTP error: Private key missing for '${profile.displayName()}'."
+        }
+        val passphrase = sharedPreferencesHelper.getSshPassphrase(profile.id)
+
+        val trimmedLocal = localPath.trim()
+        if (trimmedLocal.isBlank() ||
+            trimmedLocal.startsWith("/") ||
+            trimmedLocal.contains("\\") ||
+            trimmedLocal.contains("..") ||
+            trimmedLocal.contains('\u0000')
+        ) {
+            return@withContext "SFTP error: Invalid local_path '$localPath'. Provide a relative path inside the Download/oxproxion workspace (no leading slash, backslashes, or '..')."
+        }
+
+        val pathParts = trimmedLocal.split("/").filter { it.isNotBlank() }
+        if (pathParts.isEmpty() || pathParts.last() == ".") {
+            return@withContext "SFTP error: Invalid local_path '$localPath'."
+        }
+        val normalizedLocal = pathParts.joinToString("/")
+        val filename = pathParts.last()
+        val parentParts = pathParts.dropLast(1)
+
+        val uriString = sharedPreferencesHelper.getSafFolderUri()
+            ?: return@withContext "SFTP error: Android workspace folder permission not granted. Select the Download/oxproxion folder in Tools settings first."
+
+        val context = getApplication<Application>().applicationContext
+        val rootDir = DocumentFile.fromTreeUri(context, uriString.toUri())
+            ?: return@withContext "SFTP error: Could not access the Android workspace folder."
+
+        val keyBytes = privateKeyText.toByteArray(Charsets.UTF_8)
+
+        if (action == "upload") {
+            var currentDir = rootDir
+            for (dirName in parentParts) {
+                val nextDir = currentDir.findFile(dirName)
+                if (nextDir == null || !nextDir.isDirectory) {
+                    return@withContext "SFTP error: Local folder '$dirName' not found in path '$normalizedLocal'."
+                }
+                currentDir = nextDir
+            }
+
+            val sourceFile = currentDir.findFile(filename)
+                ?: return@withContext "SFTP error: Local file '$normalizedLocal' not found in the oxproxion workspace."
+            if (!sourceFile.isFile) {
+                return@withContext "SFTP error: Local path '$normalizedLocal' is not a file."
+            }
+
+            val localSize = sourceFile.length().takeIf { it > 0L }
+            val result = SshTestHelper.sftpUpload(
+                profile = profile,
+                privateKeyData = keyBytes,
+                passphrase = passphrase,
+                localDisplayPath = normalizedLocal,
+                remotePath = remotePath,
+                expectedLocalSize = localSize,
+                openSource = { context.contentResolver.openInputStream(sourceFile.uri) }
+            )
+            _toastUiEvent.postValue(
+                Event(
+                    if (result.startsWith("SFTP upload complete")) {
+                        "Uploaded '$filename' to ${profile.displayName()}"
+                    } else {
+                        "SFTP upload failed for '$filename'"
+                    }
+                )
+            )
+            return@withContext result
+        }
+
+        // action == "download"
+        // Pre-check for existing destination without creating any folders yet (no overwrites in v1)
+        var existingCheckDir: DocumentFile? = rootDir
+        for (dirName in parentParts) {
+            val nextDir = existingCheckDir?.findFile(dirName)
+            if (nextDir == null) {
+                existingCheckDir = null
+                break
+            }
+            if (!nextDir.isDirectory) {
+                return@withContext "SFTP error: Local path component '$dirName' exists and is not a folder."
+            }
+            existingCheckDir = nextDir
+        }
+        if (existingCheckDir?.findFile(filename) != null) {
+            return@withContext "SFTP error: Local path '$normalizedLocal' already exists in the oxproxion workspace. Overwriting is disabled; choose a new local_path."
+        }
+
+        var createdFile: DocumentFile? = null
+        val ext = filename.substringAfterLast('.', "").lowercase(Locale.US)
+        val mimeType = if (ext.isNotEmpty()) {
+            MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
+        } else {
+            "application/octet-stream"
+        }
+
+        val result = SshTestHelper.sftpDownload(
+            profile = profile,
+            privateKeyData = keyBytes,
+            passphrase = passphrase,
+            remotePath = remotePath,
+            localDisplayPath = normalizedLocal,
+            openDestination = {
+                var destDir = rootDir
+                for (dirName in parentParts) {
+                    var nextDir = destDir.findFile(dirName)
+                    if (nextDir == null) {
+                        nextDir = destDir.createDirectory(dirName)
+                            ?: throw IOException("Could not create local folder '$dirName'")
+                    } else if (!nextDir.isDirectory) {
+                        throw IOException("Local path component '$dirName' exists and is not a folder")
+                    }
+                    destDir = nextDir
+                }
+
+                if (destDir.findFile(filename) != null) {
+                    throw IOException("Local path '$normalizedLocal' already exists")
+                }
+
+                val newFile = destDir.createFile(mimeType, filename)
+                    ?: throw IOException("Could not create local file '$normalizedLocal'")
+                createdFile = newFile
+
+                val stream = try {
+                    context.contentResolver.openOutputStream(newFile.uri, "w")
+                } catch (e: Exception) {
+                    runCatching { newFile.delete() }
+                    createdFile = null
+                    throw e
+                }
+                if (stream == null) {
+                    runCatching { newFile.delete() }
+                    createdFile = null
+                }
+                stream
+            },
+            cleanupPartial = {
+                val toDelete = createdFile
+                createdFile = null
+                if (toDelete != null) {
+                    runCatching { toDelete.delete() }
+                }
+            },
+            describeSavedPath = {
+                val actualName = createdFile?.name ?: filename
+                if (parentParts.isEmpty()) actualName
+                else parentParts.joinToString("/") + "/" + actualName
+            }
+        )
+
+        if (result.startsWith("SFTP download complete")) {
+            _toolUiEvent.postValue(
+                Event("✅ Downloaded '${createdFile?.name ?: filename}'")
+            )
+        } else {
+            _toastUiEvent.postValue(
+                Event("SFTP download failed for '$filename'")
+            )
+        }
+        result
     }
 
     /** Gate: suspends until the user answers the dialog. Returns false if denied. */

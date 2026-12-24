@@ -1,0 +1,2 @@
+- Added SFTP File Transfer tool(experimental). Have the AI transfer a file to/fro your Android and the remote SSH host. Recommended for advanced users.
+- Tap on a tool call bubble to get info about it.

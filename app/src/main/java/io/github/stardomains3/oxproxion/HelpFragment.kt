@@ -408,12 +408,22 @@ class HelpFragment : Fragment(R.layout.fragment_help) {
              *   When enabled the Reasoning button will have a bright orange outline.
              
              ## SSH Tool (Experimental)
+             
              *   Giving an AI SSH access lets it run commands directly on your computer.
              *   Commands can read, modify, or delete files on the remote machine.
              *   The AI (whether local or via a provider like OpenRouter) can receive information obtained from your computer.
              *   We strongly recommend enabling Tool Approval in Settings so you review every command before it runs.
              *   You are solely responsible for the commands executed on your devices.
              *   Recommended for advanced users only.
+             
+             ## SFTP File Transfer (Experimental)
+             
+             *   Have the AI transfer a file to/fro your Android and the remote SSH host. (ex. "Upload the example.txt file in the oxproxion workspace to the desktop of the remote computer using the SFTP tool.")
+             *   The AI (whether local or via a provider like OpenRouter) can receive information obtained from your computer.
+             *   We strongly recommend enabling Tool Approval in Settings so you review every command before it runs.
+             *   You are solely responsible for the commands executed on your devices.
+             *   Recommended for advanced users only.
+             
              
             ---
 
