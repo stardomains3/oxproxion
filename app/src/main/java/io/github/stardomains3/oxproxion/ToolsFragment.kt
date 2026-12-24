@@ -209,7 +209,11 @@ class ToolsFragment : Fragment(R.layout.fragment_tools) {
             }
 
             checkBox.setOnCheckedChangeListener { _, isChecked ->
-                val currentEnabled = sharedPreferencesHelper.getEnabledTools().toMutableSet()
+                val currentEnabled = if (!sharedPreferencesHelper.hasEnabledToolsStored()) {
+                    ToolItem.getAllToolItems(emptySet()).map { it.name }.toMutableSet()
+                } else {
+                    sharedPreferencesHelper.getEnabledTools().toMutableSet()
+                }
                 if (isChecked) currentEnabled.add(name) else currentEnabled.remove(name)
                 sharedPreferencesHelper.saveEnabledTools(currentEnabled)
             }

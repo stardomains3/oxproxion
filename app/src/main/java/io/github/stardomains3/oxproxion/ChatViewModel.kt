@@ -2524,16 +2524,64 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         // Deduplicate tool calls: Group by name + arguments and execute only once per unique combo
         val uniqueToolCalls = toolCalls.groupBy { "${it.function.name}:${it.function.arguments}" }
             .map { it.value.first() }
-        // --- NEW: approval gate ---
-        if (!awaitToolApproval(uniqueToolCalls)) {
+
+        val hasStoredPrefs = sharedPreferencesHelper.hasEnabledToolsStored()
+        val enabledToolNames = if (hasStoredPrefs) {
+            sharedPreferencesHelper.getEnabledTools()
+        } else {
+            null
+        }
+        val enabledUniqueCalls = if (enabledToolNames != null) {
+            uniqueToolCalls.filter { it.function.name in enabledToolNames }
+        } else {
+            uniqueToolCalls
+        }
+
+        // If every requested tool is disabled, reject immediately without showing the approval dialog
+        if (enabledUniqueCalls.isEmpty()) {
+            toolRecursionDepth--
+
+            val disabledResults = toolCalls.map { tc ->
+                FlexibleMessage(
+                    role = "tool",
+                    content = JsonPrimitive("Error: Tool '${tc.function.name}' is disabled by the user."),
+                    toolCallId = tc.id
+                )
+            }
+            withContext(Dispatchers.Main) {
+                updateMessages { it.addAll(disabledResults) }
+            }
+
+            val messagesForApi = _chatMessages.value?.toMutableList() ?: mutableListOf()
+            val systemMessage = sharedPreferencesHelper.getSelectedSystemMessage().prompt.trim()
+            if (systemMessage.isNotBlank() &&
+                (messagesForApi.isEmpty() || messagesForApi[0].role != "system")
+            ) {
+                messagesForApi.add(
+                    0,
+                    FlexibleMessage(role = "system", content = JsonPrimitive(systemMessage))
+                )
+            }
+
+            continueConversation(messagesForApi)
+            return
+        }
+
+        // --- NEW: approval gate (only asks about enabled tools) ---
+        if (!awaitToolApproval(enabledUniqueCalls)) {
             toolRecursionDepth--   // mirror the decrement at the bottom of this function
 
             // Answer EVERY tool_call_id — including the duplicates we deduped —
             // so the follow-up request stays valid for the API.
             val denialResults = toolCalls.map { tc ->
+                val msg = if (enabledToolNames != null && tc.function.name !in enabledToolNames) {
+                    "Error: Tool '${tc.function.name}' is disabled by the user."
+                } else {
+                    "User declined to run this tool call."
+                }
                 FlexibleMessage(
                     role = "tool",
-                    content = JsonPrimitive("User declined to run this tool call."),
+                    content = JsonPrimitive(msg),
                     toolCallId = tc.id
                 )
             }
@@ -2572,817 +2620,822 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val resultCache = mutableMapOf<String, String>()
 
         for (toolCall in uniqueToolCalls) {  // Now looping over uniques only
-            val result: String = when (toolCall.function.name) {
-                "ssh_exec" -> {
-                    try {
-                        val arguments = json.decodeFromString<JsonObject>(toolCall.function.arguments)
-                        val command = arguments["command"]?.jsonPrimitive?.contentOrNull?.trim()
-                        val timeoutSec = arguments["timeout_seconds"]?.jsonPrimitive?.intOrNull?.coerceIn(5, 120) ?: 30
+            val toolName = toolCall.function.name
+            val result: String = if (enabledToolNames != null && toolName !in enabledToolNames) {
+                "Error: Tool '$toolName' is disabled by the user."
+            } else {
+                when (toolName) {
+                    "ssh_exec" -> {
+                        try {
+                            val arguments = json.decodeFromString<JsonObject>(toolCall.function.arguments)
+                            val command = arguments["command"]?.jsonPrimitive?.contentOrNull?.trim()
+                            val timeoutSec = arguments["timeout_seconds"]?.jsonPrimitive?.intOrNull?.coerceIn(5, 120) ?: 30
 
-                        if (command.isNullOrBlank()) {
-                            "Error: 'command' is required."
-                        } else {
-                            val profile = sharedPreferencesHelper.getActiveVerifiedSshProfile()
-                            if (profile == null) {
-                                "SSH error: No verified SSH host is selected in Settings → Network & API → SSH Tool Settings."
+                            if (command.isNullOrBlank()) {
+                                "Error: 'command' is required."
                             } else {
-                                val privateKeyText = sharedPreferencesHelper.getSshPrivateKey(profile.id)
-                                val passphrase = sharedPreferencesHelper.getSshPassphrase(profile.id)
-                                if (privateKeyText.isBlank()) {
-                                    "SSH error: Private key missing for '${profile.displayName()}'."
+                                val profile = sharedPreferencesHelper.getActiveVerifiedSshProfile()
+                                if (profile == null) {
+                                    "SSH error: No verified SSH host is selected in Settings → Network & API → SSH Tool Settings."
                                 } else {
-                                    SshTestHelper.execCommand(
-                                        profile = profile,
-                                        privateKeyData = privateKeyText.toByteArray(Charsets.UTF_8),
-                                        passphrase = passphrase,
-                                        command = command,
-                                        timeoutMs = timeoutSec * 1000L
-                                    )
-                                }
-                            }
-                        }
-                    } catch (e: Exception) {
-                        Log.e("ToolCall", "Error executing ssh_exec", e)
-                        "Error executing ssh_exec: ${e.message}"
-                    }
-                }
-
-                "set_timer" -> {
-                    try {
-                        val arguments =
-                            json.decodeFromString<JsonObject>(toolCall.function.arguments)
-                        val minutes = arguments["minutes"]?.jsonPrimitive?.intOrNull
-                        val title = arguments["title"]?.jsonPrimitive?.contentOrNull
-
-                        if (minutes != null && minutes > 0) {
-                            val context = getApplication<Application>().applicationContext
-                            val intent = Intent(AlarmClock.ACTION_SET_TIMER).apply {
-                                putExtra(AlarmClock.EXTRA_LENGTH, minutes * 60)
-                                putExtra(AlarmClock.EXTRA_SKIP_UI, true)
-                                putExtra(
-                                    AlarmClock.EXTRA_MESSAGE,
-                                    title ?: "Timer"
-                                )  // Use custom title or default
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            }
-                            context.startActivity(intent)
-                            val displayTitle = title ?: "Timer"
-                            _toastUiEvent.postValue(Event("Timer '$displayTitle' set for $minutes minutes."))
-                            "Timer '$displayTitle' was set successfully for $minutes minutes."
-                        } else {
-                            val error = "Failed to set timer: Invalid minutes value."
-                            _toastUiEvent.postValue(Event(error))
-                            error
-                        }
-                    } catch (e: Exception) {
-                        //   Log.e("ToolCall", "Error executing set_timer", e)
-                        val error = "Failed to set timer: Error parsing arguments."
-                        _toastUiEvent.postValue(Event(error))
-                        error
-                    }
-                }
-
-                "open_app" -> {
-                    try {
-                        val context = getApplication<Application>().applicationContext
-                        val arguments =
-                            json.decodeFromString<JsonObject>(toolCall.function.arguments)
-                        val pm = context.packageManager
-
-                        val settingsAction =
-                            arguments["settings_action"]?.jsonPrimitive?.contentOrNull
-                        val appName = arguments["app_name"]?.jsonPrimitive?.contentOrNull?.trim()
-                        val packageName = arguments["package_name"]?.jsonPrimitive?.contentOrNull
-
-                        // 1. Handle Specific Settings Page
-                        if (!settingsAction.isNullOrBlank()) {
-                            try {
-                                val intent = Intent(settingsAction).apply {
-                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                    // Some settings intents need this flag to work from non-activity context
-                                    addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK)
-                                }
-                                context.startActivity(intent)
-                                "Successfully opened settings page: $settingsAction"
-                            } catch (e: Exception) {
-                                "Error opening settings page '$settingsAction'. It might not exist on this device. Error: ${e.message}"
-                            }
-                        }
-                        // 2. Handle Standard App Launch
-                        else {
-                            var resolvedPackage: String? = null
-
-                            // Try Package Name first
-                            if (!packageName.isNullOrBlank()) {
-                                resolvedPackage = try {
-                                    pm.getPackageInfo(packageName, 0).packageName
-                                } catch (e: Exception) {
-                                    null
-                                }
-                            }
-
-                            // Try Fuzzy Name Match
-                            if (resolvedPackage == null && !appName.isNullOrBlank()) {
-                                val mainIntent = Intent(
-                                    Intent.ACTION_MAIN,
-                                    null
-                                ).addCategory(Intent.CATEGORY_LAUNCHER)
-                                val apps = pm.queryIntentActivities(mainIntent, 0)
-
-                                val bestMatch = apps.map { it to it.loadLabel(pm).toString() }
-                                    .filter { (_, label) ->
-                                        label.contains(
-                                            appName,
-                                            ignoreCase = true
+                                    val privateKeyText = sharedPreferencesHelper.getSshPrivateKey(profile.id)
+                                    val passphrase = sharedPreferencesHelper.getSshPassphrase(profile.id)
+                                    if (privateKeyText.isBlank()) {
+                                        "SSH error: Private key missing for '${profile.displayName()}'."
+                                    } else {
+                                        SshTestHelper.execCommand(
+                                            profile = profile,
+                                            privateKeyData = privateKeyText.toByteArray(Charsets.UTF_8),
+                                            passphrase = passphrase,
+                                            command = command,
+                                            timeoutMs = timeoutSec * 1000L
                                         )
                                     }
-                                    .minByOrNull { (_, label) ->
-                                        when {
-                                            label.equals(appName, ignoreCase = true) -> 0
-                                            label.startsWith(appName, ignoreCase = true) -> 1
-                                            else -> 2
-                                        }
-                                    }?.first
-
-                                resolvedPackage = bestMatch?.activityInfo?.packageName
-                            }
-
-                            // Launch
-                            if (resolvedPackage != null) {
-                                val launchIntent = pm.getLaunchIntentForPackage(resolvedPackage)
-                                if (launchIntent != null) {
-                                    launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                    context.startActivity(launchIntent)
-                                    "Successfully launched '$appName' (Package: $resolvedPackage)."
-                                } else {
-                                    "Found package '$resolvedPackage', but it has no launcher activity."
-                                }
-                            } else {
-                                "Could not find an app named '$appName'. Try using 'search_list_apps' to find the package name."
-                            }
-                        }
-                    } catch (e: Exception) {
-                        "Error in open_app: ${e.localizedMessage}"
-                    }
-                }
-
-                "web_search" -> {
-                    try {
-                        val arguments =
-                            json.decodeFromString<JsonObject>(toolCall.function.arguments)
-                        val query = arguments["query"]?.jsonPrimitive?.content
-                        if (query.isNullOrBlank()) {
-                            "Error: No search query provided."
-                        } else {
-                            searchViaOmlxWebSearch(query)
-                        }
-                    } catch (e: Exception) {
-                        "Error: Failed to search – ${e.message}"
-                    }
-                }
-                "patch_file" -> {
-                    try {
-                        val arguments = json.decodeFromString<JsonObject>(toolCall.function.arguments)
-                        val filepath = arguments["filepath"]?.jsonPrimitive?.contentOrNull
-                        val editsArray = arguments["edits"]?.jsonArray
-
-                        if (filepath.isNullOrBlank() || editsArray.isNullOrEmpty()) {
-                            "Error: filepath and a non-empty edits array are required."
-                        } else {
-                            val edits = editsArray.mapNotNull { item ->
-                                val obj = item as? JsonObject ?: return@mapNotNull null
-                                val oldText = obj["old_text"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                                val newText = obj["new_text"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                                oldText to newText
-                            }
-                            if (edits.size != editsArray.size) {
-                                "Error: Each edit item must contain string fields 'old_text' and 'new_text'."
-                            } else {
-                                patchFileViaSaf(filepath, edits)
-                            }
-                        }
-                    } catch (e: Exception) {
-                        Log.e("ToolCall", "Error executing patch_file", e)
-                        "Error patching file: ${e.message}"
-                    }
-                }
-
-                "search_list_apps" -> {
-                    try {
-                        val arguments =
-                            json.decodeFromString<JsonObject>(toolCall.function.arguments)
-                        val query = arguments["query"]?.jsonPrimitive?.contentOrNull ?: ""
-                        val context = getApplication<Application>().applicationContext
-                        val pm = context.packageManager
-
-                        val mainIntent =
-                            Intent(Intent.ACTION_MAIN, null).addCategory(Intent.CATEGORY_LAUNCHER)
-                        val apps = pm.queryIntentActivities(mainIntent, 0)
-
-                        val results = buildJsonArray {
-                            apps.forEach { resolveInfo ->
-                                val label = resolveInfo.loadLabel(pm).toString()
-                                val pkg = resolveInfo.activityInfo.packageName
-
-                                // Filter by query (search label and package name)
-                                if (label.contains(query, ignoreCase = true) || pkg.contains(
-                                        query,
-                                        ignoreCase = true
-                                    )
-                                ) {
-                                    add(buildJsonObject {
-                                        put("label", JsonPrimitive(label))
-                                        put("package", JsonPrimitive(pkg))
-                                    })
                                 }
                             }
+                        } catch (e: Exception) {
+                            Log.e("ToolCall", "Error executing ssh_exec", e)
+                            "Error executing ssh_exec: ${e.message}"
                         }
-
-                        // FIXED: Use .size (property) instead of .size() (function)
-                        // FIXED: Use > 0 instead of > (implicit comparison issue)
-                        if (results.isNotEmpty()) {
-                            "Found matching apps: ${results.toString()}"
-                        } else {
-                            "No apps found matching '$query'."
-                        }
-                    } catch (e: Exception) {
-                        "Error listing apps: ${e.message}"
                     }
-                }
 
-                "get_current_datetime" -> {
-                    try {
-                        val now = Date()
-                        val calendar = Calendar.getInstance()
+                    "set_timer" -> {
+                        try {
+                            val arguments =
+                                json.decodeFromString<JsonObject>(toolCall.function.arguments)
+                            val minutes = arguments["minutes"]?.jsonPrimitive?.intOrNull
+                            val title = arguments["title"]?.jsonPrimitive?.contentOrNull
 
-                        // Get day of week
-                        val dayFormat = SimpleDateFormat("EEEE", Locale.getDefault())
-                        val dayOfWeek = dayFormat.format(now)
-
-                        // Get date components
-                        val dateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
-                        val timeFormat = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
-                        val fullFormat =
-                            SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.getDefault())
-
-                        // Get timezone info
-                        val timeZone = calendar.timeZone
-                        val utcOffset =
-                            timeZone.getOffset(now.time) / 1000 / 60 // offset in minutes
-                        val utcOffsetHours = utcOffset / 60
-                        val utcOffsetMinutes = Math.abs(utcOffset) % 60
-                        val utcOffsetSign = if (utcOffset >= 0) "+" else "-"
-                        val utcOffsetString = String.format(
-                            "%s%02d:%02d",
-                            utcOffsetSign,
-                            Math.abs(utcOffsetHours),
-                            utcOffsetMinutes
-                        )
-
-                        // Build structured response
-                        val resultJson = buildJsonObject {
-                            put("day_of_week", JsonPrimitive(dayOfWeek))
-                            put("date", JsonPrimitive(dateFormat.format(now)))
-                            put("time", JsonPrimitive(timeFormat.format(now)))
-                            put(
-                                "datetime_iso",
-                                JsonPrimitive(fullFormat.format(now) + utcOffsetString)
-                            )
-                            put("year", JsonPrimitive(calendar.get(Calendar.YEAR)))
-                            put(
-                                "month",
-                                JsonPrimitive(calendar.get(Calendar.MONTH) + 1)
-                            ) // Calendar months are 0-indexed
-                            put("day_of_month", JsonPrimitive(calendar.get(Calendar.DAY_OF_MONTH)))
-                            put("hour", JsonPrimitive(calendar.get(Calendar.HOUR_OF_DAY)))
-                            put("minute", JsonPrimitive(calendar.get(Calendar.MINUTE)))
-                            put("second", JsonPrimitive(calendar.get(Calendar.SECOND)))
-                            put("timezone_id", JsonPrimitive(timeZone.id))
-                            put("timezone_display", JsonPrimitive(timeZone.displayName))
-                            put("utc_offset", JsonPrimitive(utcOffsetString))
-                            put("is_daylight_time", JsonPrimitive(timeZone.inDaylightTime(now)))
-                        }
-
-                        resultJson.toString()
-                    } catch (e: Exception) {
-                        "Error getting date/time: ${e.message}"
-                    }
-                }
-
-                "set_sound_mode" -> {
-                    try {
-                        val context = getApplication<Application>().applicationContext
-                        val audioManager =
-                            context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-
-                        val arguments =
-                            json.decodeFromString<JsonObject>(toolCall.function.arguments)
-                        val targetMode = arguments["mode"]?.jsonPrimitive?.contentOrNull
-
-                        // Helper function to read current state
-                        fun getCurrentMode(): String {
-                            return when (audioManager.ringerMode) {
-                                AudioManager.RINGER_MODE_NORMAL -> "normal"
-                                AudioManager.RINGER_MODE_VIBRATE -> "vibrate"
-                                AudioManager.RINGER_MODE_SILENT -> "silent"
-                                else -> "unknown"
-                            }
-                        }
-
-                        if (targetMode.isNullOrBlank()) {
-                            // Just report current status
-                            "Current sound mode is: ${getCurrentMode()}."
-                        } else {
-                            // Change the mode
-                            val newMode = when (targetMode.lowercase()) {
-                                "normal" -> AudioManager.RINGER_MODE_NORMAL
-                                "vibrate" -> AudioManager.RINGER_MODE_VIBRATE
-                                "silent" -> AudioManager.RINGER_MODE_SILENT
-                                else -> -1
-                            }
-
-                            if (newMode != -1) {
-                                audioManager.ringerMode = newMode
-                                "Sound mode changed to '${targetMode.lowercase()}'. Current mode is now: ${getCurrentMode()}."
-                            } else {
-                                "Error: Invalid mode specified. Use 'normal', 'vibrate', or 'silent'."
-                            }
-                        }
-                    } catch (e: Exception) {
-                        "Error changing sound mode: ${e.localizedMessage}"
-                    }
-                }
-
-                "set_alarm" -> {
-                    try {
-                        val arguments =
-                            json.decodeFromString<JsonObject>(toolCall.function.arguments)
-                        val hour = arguments["hour"]?.jsonPrimitive?.intOrNull
-                        val minutes = arguments["minutes"]?.jsonPrimitive?.intOrNull
-                        val message = arguments["message"]?.jsonPrimitive?.content
-
-                        if (hour != null && hour in 0..23 && minutes != null && minutes in 0..59) {
-                            val context = getApplication<Application>().applicationContext
-                            val intent = Intent(AlarmClock.ACTION_SET_ALARM).apply {
-                                putExtra(AlarmClock.EXTRA_HOUR, hour)
-                                putExtra(AlarmClock.EXTRA_MINUTES, minutes)
-                                message?.let { putExtra(AlarmClock.EXTRA_MESSAGE, it) }
-                                putExtra(AlarmClock.EXTRA_SKIP_UI, true)
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            }
-                            context.startActivity(intent)
-                            "Alarm was set successfully for $hour:$minutes."
-                        } else {
-                            val error = "Failed to set alarm: Invalid hour or minutes."
-                            error
-                        }
-                    } catch (e: Exception) {
-                        //   Log.e("ToolCall", "Error executing set_alarm", e)
-                        val error = "Failed to set alarm: Error parsing arguments."
-                        error
-                    }
-                }
-
-                "start_navigation" -> {
-                    try {
-                        val arguments =
-                            json.decodeFromString<JsonObject>(toolCall.function.arguments)
-                        val destination = arguments["destination"]?.jsonPrimitive?.content
-                        val mode =
-                            arguments["mode"]?.jsonPrimitive?.content ?: "d" // Default to driving
-                        val avoid = arguments["avoid"]?.jsonPrimitive?.content
-
-                        if (destination.isNullOrBlank()) {
-                            "Error: destination is required to start navigation."
-                        } else {
-                            val context = getApplication<Application>().applicationContext
-
-                            // Encode the destination to safely handle spaces and special characters
-                            val encodedDestination = Uri.encode(destination)
-                            var uriString = "google.navigation:q=$encodedDestination&mode=$mode"
-
-                            if (!avoid.isNullOrBlank()) {
-                                uriString += "&avoid=$avoid"
-                            }
-
-                            val gmmIntentUri = uriString.toUri()
-                            val mapIntent = Intent(Intent.ACTION_VIEW, gmmIntentUri).apply {
-                                setPackage("com.google.android.apps.maps")
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            }
-
-                            // Verify Google Maps is installed before firing
-                            if (mapIntent.resolveActivity(context.packageManager) != null) {
-                                context.startActivity(mapIntent)
-                                val successMsg = "Navigation started to $destination."
-                                // _toastUiEvent.postValue(Event(successMsg))
-                                successMsg
-                            } else {
-                                // Fallback to general geo intent if Maps app isn't found
-                                val fallbackUri = "geo:0,0?q=$encodedDestination".toUri()
-                                val fallbackIntent = Intent(Intent.ACTION_VIEW, fallbackUri).apply {
+                            if (minutes != null && minutes > 0) {
+                                val context = getApplication<Application>().applicationContext
+                                val intent = Intent(AlarmClock.ACTION_SET_TIMER).apply {
+                                    putExtra(AlarmClock.EXTRA_LENGTH, minutes * 60)
+                                    putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+                                    putExtra(
+                                        AlarmClock.EXTRA_MESSAGE,
+                                        title ?: "Timer"
+                                    )  // Use custom title or default
                                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                 }
-                                if (fallbackIntent.resolveActivity(context.packageManager) != null) {
-                                    context.startActivity(fallbackIntent)
-                                    "Google Maps not found. Launched default map app for $destination."
-                                } else {
-                                    "Error: No map application found on the device."
-                                }
+                                context.startActivity(intent)
+                                val displayTitle = title ?: "Timer"
+                                _toastUiEvent.postValue(Event("Timer '$displayTitle' set for $minutes minutes."))
+                                "Timer '$displayTitle' was set successfully for $minutes minutes."
+                            } else {
+                                val error = "Failed to set timer: Invalid minutes value."
+                                _toastUiEvent.postValue(Event(error))
+                                error
                             }
-                        }
-                    } catch (e: Exception) {
-                        "Error launching navigation: ${e.message}"
-                    }
-                }
-
-                "edit_file" -> {
-                    try {
-                        val arguments =
-                            json.decodeFromString<JsonObject>(toolCall.function.arguments)
-                        val filepath = arguments["filepath"]?.jsonPrimitive?.contentOrNull
-                        val content = arguments["content"]?.jsonPrimitive?.contentOrNull
-                        val mimeType = arguments["mimetype"]?.jsonPrimitive?.contentOrNull
-
-                        if (filepath.isNullOrBlank() || content == null) {
-                            "Error: filepath and content are required."
-                        } else {
-                            // Pass null for mimeType if not provided; helper will detect or default
-                            editFileViaSaf(filepath, content, mimeType)
-                        }
-                    } catch (e: Exception) {
-                        Log.e("ToolCall", "Error executing edit_file", e)
-                        "Error editing file: ${e.message}"
-                    }
-                }
-
-                "copy_file" -> {
-                    try {
-                        val arguments =
-                            json.decodeFromString<JsonObject>(toolCall.function.arguments)
-                        val sourcePath = arguments["source_filepath"]?.jsonPrimitive?.contentOrNull
-                        val destPath = arguments["destination_path"]?.jsonPrimitive?.contentOrNull
-
-                        if (sourcePath.isNullOrBlank() || destPath.isNullOrBlank()) {
-                            "Error: Both source_filepath and destination_path are required."
-                        } else {
-                            copyFileViaSaf(sourcePath, destPath)
-                        }
-                    } catch (e: Exception) {
-                        Log.e("ToolCall", "Error executing copy_file", e)
-                        "Error copying file: ${e.message}"
-                    }
-                }
-
-                "process_plus_code" -> {
-                    try {
-                        val arguments =
-                            json.decodeFromString<JsonObject>(toolCall.function.arguments)
-                        val action = arguments["action"]?.jsonPrimitive?.content
-                        val lat = arguments["latitude"]?.jsonPrimitive?.doubleOrNull
-                        val lng = arguments["longitude"]?.jsonPrimitive?.doubleOrNull
-                        val plusCode = arguments["plus_code"]?.jsonPrimitive?.contentOrNull
-
-                        // Pass to the helper logic
-                        performPlusCodeConversion(action, lat, lng, plusCode)
-                    } catch (e: Exception) {
-                        "Error parsing plus code arguments: ${e.message}"
-                    }
-                }
-
-                "create_folder" -> {
-                    try {
-                        val arguments =
-                            json.decodeFromString<JsonObject>(toolCall.function.arguments)
-                        val folderPath = arguments["folder_path"]?.jsonPrimitive?.content
-                        if (folderPath != null) {
-                            createFolderInWorkspaceViaMediaStore(folderPath)
-                            "Folder '$folderPath' created successfully." // <--- Add this line!
-                        } else {
-                            "Error: No folder_path provided."
-                        }
-                    } catch (e: Exception) {
-                        "Error creating folder: ${e.message}"
-                    }
-                }
-
-
-                "add_calendar_event" -> {
-                    try {
-                        val arguments =
-                            json.decodeFromString<JsonObject>(toolCall.function.arguments)
-                        val title = arguments["title"]?.jsonPrimitive?.content ?: ""
-                        val location = arguments["location"]?.jsonPrimitive?.content ?: ""
-                        val description = arguments["description"]?.jsonPrimitive?.content ?: ""
-                        val allDay = arguments["allDay"]?.jsonPrimitive?.booleanOrNull ?: false
-                        val startDateTimeStr =
-                            arguments["startDateTime"]?.jsonPrimitive?.content ?: ""
-                        val endDateTimeStr = arguments["endDateTime"]?.jsonPrimitive?.content
-
-                        if (title.isBlank() || startDateTimeStr.isBlank()) {
-                            val error =
-                                "Failed to add calendar event: Title and start date/time are required."
+                        } catch (e: Exception) {
+                            //   Log.e("ToolCall", "Error executing set_timer", e)
+                            val error = "Failed to set timer: Error parsing arguments."
                             _toastUiEvent.postValue(Event(error))
                             error
-                        } else {
-                            val dateFormat =
-                                SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.getDefault())
-                            val startMillis = try {
-                                dateFormat.parse(startDateTimeStr)?.time
-                                    ?: throw Exception("Invalid start date/time format")
-                            } catch (e: Exception) {
-                                throw Exception("Failed to parse start date/time: ${e.message}")
-                            }
+                        }
+                    }
 
-                            val calendar = Calendar.getInstance()
-                            calendar.timeInMillis = startMillis
-
-                            val (dtStart, dtEnd) = if (allDay) {
-                                // For all-day: Set to start of day, end to end of day (or next day if no end provided)
-                                calendar.set(Calendar.HOUR_OF_DAY, 0)
-                                calendar.set(Calendar.MINUTE, 0)
-                                calendar.set(Calendar.SECOND, 0)
-                                calendar.set(Calendar.MILLISECOND, 0)
-                                val start = calendar.timeInMillis
-                                val end = if (endDateTimeStr != null) {
-                                    val endMillis = try {
-                                        dateFormat.parse(endDateTimeStr)?.time
-                                            ?: throw Exception("Invalid end date/time format")
-                                    } catch (e: Exception) {
-                                        throw Exception("Failed to parse end date/time: ${e.message}")
-                                    }
-                                    val endCal = Calendar.getInstance()
-                                    endCal.timeInMillis = endMillis
-                                    endCal.set(Calendar.HOUR_OF_DAY, 0)
-                                    endCal.set(Calendar.MINUTE, 0)
-                                    endCal.set(Calendar.SECOND, 0)
-                                    endCal.set(Calendar.MILLISECOND, 0)
-                                    endCal.timeInMillis
-                                } else {
-                                    start + (24 * 60 * 60 * 1000)  // Next day
-                                }
-                                Pair(start, end)
-                            } else {
-                                // For timed: Use exact times, default end to 1 hour after start
-                                val start = calendar.timeInMillis
-                                val end = if (endDateTimeStr != null) {
-                                    try {
-                                        dateFormat.parse(endDateTimeStr)?.time
-                                            ?: throw Exception("Invalid end date/time format")
-                                    } catch (e: Exception) {
-                                        throw Exception("Failed to parse end date/time: ${e.message}")
-                                    }
-                                } else {
-                                    start + (60 * 60 * 1000)  // 1 hour later
-                                }
-                                Pair(start, end)
-                            }
-
+                    "open_app" -> {
+                        try {
                             val context = getApplication<Application>().applicationContext
-                            val intent = Intent(Intent.ACTION_INSERT).apply {
-                                data = CalendarContract.Events.CONTENT_URI
-                                putExtra(CalendarContract.Events.TITLE, title)
-                                if (location.isNotBlank()) putExtra(
-                                    CalendarContract.Events.EVENT_LOCATION,
-                                    location
-                                )
-                                if (description.isNotBlank()) putExtra(
-                                    CalendarContract.Events.DESCRIPTION,
-                                    description
-                                )
-                                putExtra(CalendarContract.EXTRA_EVENT_ALL_DAY, allDay)
-                                putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, dtStart)
-                                putExtra(CalendarContract.EXTRA_EVENT_END_TIME, dtEnd)
+                            val arguments =
+                                json.decodeFromString<JsonObject>(toolCall.function.arguments)
+                            val pm = context.packageManager
 
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            val settingsAction =
+                                arguments["settings_action"]?.jsonPrimitive?.contentOrNull
+                            val appName = arguments["app_name"]?.jsonPrimitive?.contentOrNull?.trim()
+                            val packageName = arguments["package_name"]?.jsonPrimitive?.contentOrNull
+
+                            // 1. Handle Specific Settings Page
+                            if (!settingsAction.isNullOrBlank()) {
+                                try {
+                                    val intent = Intent(settingsAction).apply {
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        // Some settings intents need this flag to work from non-activity context
+                                        addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                                    }
+                                    context.startActivity(intent)
+                                    "Successfully opened settings page: $settingsAction"
+                                } catch (e: Exception) {
+                                    "Error opening settings page '$settingsAction'. It might not exist on this device. Error: ${e.message}"
+                                }
                             }
-                            context.startActivity(intent)
-                            val eventSummary =
-                                "Event '$title' added to calendar (${if (allDay) "all-day" else "timed"})."
-                            _toastUiEvent.postValue(Event(eventSummary))
-                            eventSummary
+                            // 2. Handle Standard App Launch
+                            else {
+                                var resolvedPackage: String? = null
+
+                                // Try Package Name first
+                                if (!packageName.isNullOrBlank()) {
+                                    resolvedPackage = try {
+                                        pm.getPackageInfo(packageName, 0).packageName
+                                    } catch (e: Exception) {
+                                        null
+                                    }
+                                }
+
+                                // Try Fuzzy Name Match
+                                if (resolvedPackage == null && !appName.isNullOrBlank()) {
+                                    val mainIntent = Intent(
+                                        Intent.ACTION_MAIN,
+                                        null
+                                    ).addCategory(Intent.CATEGORY_LAUNCHER)
+                                    val apps = pm.queryIntentActivities(mainIntent, 0)
+
+                                    val bestMatch = apps.map { it to it.loadLabel(pm).toString() }
+                                        .filter { (_, label) ->
+                                            label.contains(
+                                                appName,
+                                                ignoreCase = true
+                                            )
+                                        }
+                                        .minByOrNull { (_, label) ->
+                                            when {
+                                                label.equals(appName, ignoreCase = true) -> 0
+                                                label.startsWith(appName, ignoreCase = true) -> 1
+                                                else -> 2
+                                            }
+                                        }?.first
+
+                                    resolvedPackage = bestMatch?.activityInfo?.packageName
+                                }
+
+                                // Launch
+                                if (resolvedPackage != null) {
+                                    val launchIntent = pm.getLaunchIntentForPackage(resolvedPackage)
+                                    if (launchIntent != null) {
+                                        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        context.startActivity(launchIntent)
+                                        "Successfully launched '$appName' (Package: $resolvedPackage)."
+                                    } else {
+                                        "Found package '$resolvedPackage', but it has no launcher activity."
+                                    }
+                                } else {
+                                    "Could not find an app named '$appName'. Try using 'search_list_apps' to find the package name."
+                                }
+                            }
+                        } catch (e: Exception) {
+                            "Error in open_app: ${e.localizedMessage}"
                         }
-                    } catch (e: Exception) {
-                        val error = "Failed to add calendar event: ${e.message}"
-                        _toastUiEvent.postValue(Event(error))
-                        error
                     }
-                }
 
-                "make_file" -> {
-                    try {
-                        val args = json.decodeFromString<JsonObject>(toolCall.function.arguments)
-                        val filename = args["filename"]?.jsonPrimitive?.content ?: ""
-                        val content = args["content"]?.jsonPrimitive?.content ?: ""
-                        val mimeType = args["mimetype"]?.jsonPrimitive?.content ?: "text/plain"
-                        val subfolder = args["subfolder"]?.jsonPrimitive?.contentOrNull ?: "" // NEW
-
-                        if (filename.isBlank() || content.isBlank()) {
-                            "Error: filename or content empty."
-                        } else {
-                            // Use the new function instead of saveFileToDownloads
-                            saveFileToOpenChatWorkspace(filename, content, mimeType, subfolder)
-
-                            val displayPath =
-                                if (subfolder.isNotBlank()) "oxproxion/$subfolder/$filename" else "oxproxion/$filename"
-                            _toolUiEvent.postValue(Event("File saved to Downloads: $displayPath"))
-                            "File “$filename” successfully created in Downloads/$displayPath."
+                    "web_search" -> {
+                        try {
+                            val arguments =
+                                json.decodeFromString<JsonObject>(toolCall.function.arguments)
+                            val query = arguments["query"]?.jsonPrimitive?.content
+                            if (query.isNullOrBlank()) {
+                                "Error: No search query provided."
+                            } else {
+                                searchViaOmlxWebSearch(query)
+                            }
+                        } catch (e: Exception) {
+                            "Error: Failed to search – ${e.message}"
                         }
-                    } catch (e: Exception) {
-                        //  Log.e("ToolCall", "make_file failed", e)
-                        "Error creating file: ${e.message}"
                     }
-                }
+                    "patch_file" -> {
+                        try {
+                            val arguments = json.decodeFromString<JsonObject>(toolCall.function.arguments)
+                            val filepath = arguments["filepath"]?.jsonPrimitive?.contentOrNull
+                            val editsArray = arguments["edits"]?.jsonArray
 
-                "delete_files" -> {
-                    try {
-                        val arguments =
-                            json.decodeFromString<JsonObject>(toolCall.function.arguments)
-                        val filepaths = parseFilepaths(arguments["filepaths"])
-
-                        if (filepaths.isNotEmpty()) {
-                            deleteFilesViaSaf(filepaths)
-                        } else {
-                            "Error: No filepaths provided."
+                            if (filepath.isNullOrBlank() || editsArray.isNullOrEmpty()) {
+                                "Error: filepath and a non-empty edits array are required."
+                            } else {
+                                val edits = editsArray.mapNotNull { item ->
+                                    val obj = item as? JsonObject ?: return@mapNotNull null
+                                    val oldText = obj["old_text"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                                    val newText = obj["new_text"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                                    oldText to newText
+                                }
+                                if (edits.size != editsArray.size) {
+                                    "Error: Each edit item must contain string fields 'old_text' and 'new_text'."
+                                } else {
+                                    patchFileViaSaf(filepath, edits)
+                                }
+                            }
+                        } catch (e: Exception) {
+                            Log.e("ToolCall", "Error executing patch_file", e)
+                            "Error patching file: ${e.message}"
                         }
-                    } catch (e: Exception) {
-                        "Error deleting files: ${e.message}"
                     }
-                }
 
-                "wait" -> {
-                    try {
-                        val arguments =
-                            json.decodeFromString<JsonObject>(toolCall.function.arguments)
-                        val seconds = arguments["seconds"]?.jsonPrimitive?.intOrNull
-                        val reason = arguments["reason"]?.jsonPrimitive?.contentOrNull
+                    "search_list_apps" -> {
+                        try {
+                            val arguments =
+                                json.decodeFromString<JsonObject>(toolCall.function.arguments)
+                            val query = arguments["query"]?.jsonPrimitive?.contentOrNull ?: ""
+                            val context = getApplication<Application>().applicationContext
+                            val pm = context.packageManager
 
-                        if (seconds != null && seconds in 10..600) {
-                            val displayReason = if (!reason.isNullOrBlank()) " ($reason)" else ""
-                            _toastUiEvent.postValue(Event("Waiting for $seconds seconds$displayReason..."))
+                            val mainIntent =
+                                Intent(Intent.ACTION_MAIN, null).addCategory(Intent.CATEGORY_LAUNCHER)
+                            val apps = pm.queryIntentActivities(mainIntent, 0)
 
-                            // Use delay to pause execution
-                            delay((seconds * 1000L).milliseconds)
+                            val results = buildJsonArray {
+                                apps.forEach { resolveInfo ->
+                                    val label = resolveInfo.loadLabel(pm).toString()
+                                    val pkg = resolveInfo.activityInfo.packageName
 
-                            "Waited for $seconds seconds successfully$displayReason. The wait has completed."
-                        } else {
-                            "Error: Invalid seconds value. Must be between 10 and 600."
+                                    // Filter by query (search label and package name)
+                                    if (label.contains(query, ignoreCase = true) || pkg.contains(
+                                            query,
+                                            ignoreCase = true
+                                        )
+                                    ) {
+                                        add(buildJsonObject {
+                                            put("label", JsonPrimitive(label))
+                                            put("package", JsonPrimitive(pkg))
+                                        })
+                                    }
+                                }
+                            }
+
+                            // FIXED: Use .size (property) instead of .size() (function)
+                            // FIXED: Use > 0 instead of > (implicit comparison issue)
+                            if (results.isNotEmpty()) {
+                                "Found matching apps: ${results.toString()}"
+                            } else {
+                                "No apps found matching '$query'."
+                            }
+                        } catch (e: Exception) {
+                            "Error listing apps: ${e.message}"
                         }
-                    } catch (e: Exception) {
-                        "Error executing wait: ${e.message}"
                     }
-                }
 
-                "find_nearby_places" -> {
-                    try {
-                        val arguments =
-                            json.decodeFromString<JsonObject>(toolCall.function.arguments)
-                        val query = arguments["query"]?.jsonPrimitive?.contentOrNull ?: ""
-                        val location = arguments["location"]?.jsonPrimitive?.contentOrNull
-                        val latitude = arguments["latitude"]?.jsonPrimitive?.doubleOrNull
-                        val longitude = arguments["longitude"]?.jsonPrimitive?.doubleOrNull
-                        val radius = arguments["radius"]?.jsonPrimitive?.intOrNull ?: 5000
+                    "get_current_datetime" -> {
+                        try {
+                            val now = Date()
+                            val calendar = Calendar.getInstance()
 
-                        if (location.isNullOrBlank() && (latitude == null || longitude == null)) {
-                            "Error: Provide either a 'location' name or 'latitude'/'longitude' coordinates."
-                        } else {
-                            searchNearbyPlaces(query, latitude, longitude, radius, location)
-                        }
-                    } catch (e: Exception) {
-                        "Error finding nearby places: ${e.message}"
-                    }
-                }
+                            // Get day of week
+                            val dayFormat = SimpleDateFormat("EEEE", Locale.getDefault())
+                            val dayOfWeek = dayFormat.format(now)
 
-                "get_location" -> {
-                    try {
-                        val context = getApplication<Application>().applicationContext
-                        val hasFine = ContextCompat.checkSelfPermission(
-                            context,
-                            Manifest.permission.ACCESS_FINE_LOCATION
-                        ) == PackageManager.PERMISSION_GRANTED
-                        val hasCoarse = ContextCompat.checkSelfPermission(
-                            context,
-                            Manifest.permission.ACCESS_COARSE_LOCATION
-                        ) == PackageManager.PERMISSION_GRANTED
+                            // Get date components
+                            val dateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
+                            val timeFormat = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
+                            val fullFormat =
+                                SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.getDefault())
 
-                        if (!hasFine && !hasCoarse) {
-                            "Permission denied: Location permission has not been granted to the app. Please ask the user to grant location permission in app settings."
-                        } else {
-                            fetchCurrentLocation()
-                        }
-                    } catch (e: Exception) {
-                        "Error checking location permissions: ${e.message}"
-                    }
-                }
-
-                "brave_search" -> {
-                    try {
-                        val arguments =
-                            json.decodeFromString<JsonObject>(toolCall.function.arguments)
-                        val query = arguments["query"]?.jsonPrimitive?.content
-                        val freshness = arguments["freshness"]?.jsonPrimitive?.contentOrNull
-                        val count = arguments["count"]?.jsonPrimitive?.intOrNull ?: 10
-                        val maxTokens = arguments["max_tokens"]?.jsonPrimitive?.intOrNull ?: 4096
-                        val threshold = arguments["threshold"]?.jsonPrimitive?.contentOrNull
-                        val safesearch =
-                            arguments["safesearch"]?.jsonPrimitive?.contentOrNull ?: "moderate"
-
-                        if (query.isNullOrBlank()) {
-                            "Error: No search query provided."
-                        } else {
-                            searchBraveLlmContext(
-                                query,
-                                freshness,
-                                count,
-                                maxTokens,
-                                threshold,
-                                safesearch
+                            // Get timezone info
+                            val timeZone = calendar.timeZone
+                            val utcOffset =
+                                timeZone.getOffset(now.time) / 1000 / 60 // offset in minutes
+                            val utcOffsetHours = utcOffset / 60
+                            val utcOffsetMinutes = Math.abs(utcOffset) % 60
+                            val utcOffsetSign = if (utcOffset >= 0) "+" else "-"
+                            val utcOffsetString = String.format(
+                                "%s%02d:%02d",
+                                utcOffsetSign,
+                                Math.abs(utcOffsetHours),
+                                utcOffsetMinutes
                             )
+
+                            // Build structured response
+                            val resultJson = buildJsonObject {
+                                put("day_of_week", JsonPrimitive(dayOfWeek))
+                                put("date", JsonPrimitive(dateFormat.format(now)))
+                                put("time", JsonPrimitive(timeFormat.format(now)))
+                                put(
+                                    "datetime_iso",
+                                    JsonPrimitive(fullFormat.format(now) + utcOffsetString)
+                                )
+                                put("year", JsonPrimitive(calendar.get(Calendar.YEAR)))
+                                put(
+                                    "month",
+                                    JsonPrimitive(calendar.get(Calendar.MONTH) + 1)
+                                ) // Calendar months are 0-indexed
+                                put("day_of_month", JsonPrimitive(calendar.get(Calendar.DAY_OF_MONTH)))
+                                put("hour", JsonPrimitive(calendar.get(Calendar.HOUR_OF_DAY)))
+                                put("minute", JsonPrimitive(calendar.get(Calendar.MINUTE)))
+                                put("second", JsonPrimitive(calendar.get(Calendar.SECOND)))
+                                put("timezone_id", JsonPrimitive(timeZone.id))
+                                put("timezone_display", JsonPrimitive(timeZone.displayName))
+                                put("utc_offset", JsonPrimitive(utcOffsetString))
+                                put("is_daylight_time", JsonPrimitive(timeZone.inDaylightTime(now)))
+                            }
+
+                            resultJson.toString()
+                        } catch (e: Exception) {
+                            "Error getting date/time: ${e.message}"
                         }
-                    } catch (e: Exception) {
-                        "Error: Failed to search with Brave LLM Context – ${e.message}"
                     }
-                }
 
-                "brave_news" -> {
-                    try {
-                        val arguments =
-                            json.decodeFromString<JsonObject>(toolCall.function.arguments)
-                        val query = arguments["query"]?.jsonPrimitive?.content
-                        val freshness = arguments["freshness"]?.jsonPrimitive?.contentOrNull
-                        val count = arguments["count"]?.jsonPrimitive?.intOrNull ?: 20
-                        val safesearch =
-                            arguments["safesearch"]?.jsonPrimitive?.contentOrNull ?: "moderate"
+                    "set_sound_mode" -> {
+                        try {
+                            val context = getApplication<Application>().applicationContext
+                            val audioManager =
+                                context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
-                        if (query.isNullOrBlank()) {
-                            "Error: No news query provided."
-                        } else {
-                            searchBraveNews(query, freshness, count, safesearch)
+                            val arguments =
+                                json.decodeFromString<JsonObject>(toolCall.function.arguments)
+                            val targetMode = arguments["mode"]?.jsonPrimitive?.contentOrNull
+
+                            // Helper function to read current state
+                            fun getCurrentMode(): String {
+                                return when (audioManager.ringerMode) {
+                                    AudioManager.RINGER_MODE_NORMAL -> "normal"
+                                    AudioManager.RINGER_MODE_VIBRATE -> "vibrate"
+                                    AudioManager.RINGER_MODE_SILENT -> "silent"
+                                    else -> "unknown"
+                                }
+                            }
+
+                            if (targetMode.isNullOrBlank()) {
+                                // Just report current status
+                                "Current sound mode is: ${getCurrentMode()}."
+                            } else {
+                                // Change the mode
+                                val newMode = when (targetMode.lowercase()) {
+                                    "normal" -> AudioManager.RINGER_MODE_NORMAL
+                                    "vibrate" -> AudioManager.RINGER_MODE_VIBRATE
+                                    "silent" -> AudioManager.RINGER_MODE_SILENT
+                                    else -> -1
+                                }
+
+                                if (newMode != -1) {
+                                    audioManager.ringerMode = newMode
+                                    "Sound mode changed to '${targetMode.lowercase()}'. Current mode is now: ${getCurrentMode()}."
+                                } else {
+                                    "Error: Invalid mode specified. Use 'normal', 'vibrate', or 'silent'."
+                                }
+                            }
+                        } catch (e: Exception) {
+                            "Error changing sound mode: ${e.localizedMessage}"
                         }
-                    } catch (e: Exception) {
-                        "Error: Failed to search Brave News – ${e.message}"
                     }
-                }
 
-                "open_file" -> {
-                    try {
-                        val arguments =
-                            json.decodeFromString<JsonObject>(toolCall.function.arguments)
-                        val filepath = arguments["filepath"]?.jsonPrimitive?.content
-                        val mimeType = arguments["mimetype"]?.jsonPrimitive?.content
+                    "set_alarm" -> {
+                        try {
+                            val arguments =
+                                json.decodeFromString<JsonObject>(toolCall.function.arguments)
+                            val hour = arguments["hour"]?.jsonPrimitive?.intOrNull
+                            val minutes = arguments["minutes"]?.jsonPrimitive?.intOrNull
+                            val message = arguments["message"]?.jsonPrimitive?.content
 
-                        if (filepath != null) {
-                            openFileViaSaf(filepath, mimeType)
-                        } else {
-                            "Error: No filepath provided."
+                            if (hour != null && hour in 0..23 && minutes != null && minutes in 0..59) {
+                                val context = getApplication<Application>().applicationContext
+                                val intent = Intent(AlarmClock.ACTION_SET_ALARM).apply {
+                                    putExtra(AlarmClock.EXTRA_HOUR, hour)
+                                    putExtra(AlarmClock.EXTRA_MINUTES, minutes)
+                                    message?.let { putExtra(AlarmClock.EXTRA_MESSAGE, it) }
+                                    putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                context.startActivity(intent)
+                                "Alarm was set successfully for $hour:$minutes."
+                            } else {
+                                val error = "Failed to set alarm: Invalid hour or minutes."
+                                error
+                            }
+                        } catch (e: Exception) {
+                            //   Log.e("ToolCall", "Error executing set_alarm", e)
+                            val error = "Failed to set alarm: Error parsing arguments."
+                            error
                         }
-                    } catch (e: Exception) {
-                        "Error opening file: ${e.message}"
                     }
-                }
 
+                    "start_navigation" -> {
+                        try {
+                            val arguments =
+                                json.decodeFromString<JsonObject>(toolCall.function.arguments)
+                            val destination = arguments["destination"]?.jsonPrimitive?.content
+                            val mode =
+                                arguments["mode"]?.jsonPrimitive?.content ?: "d" // Default to driving
+                            val avoid = arguments["avoid"]?.jsonPrimitive?.content
 
-                "list_oxproxion_files" -> {
-                    try {
-                        val arguments =
-                            json.decodeFromString<JsonObject>(toolCall.function.arguments)
-                        val path = arguments["path"]?.jsonPrimitive?.contentOrNull ?: ""
-                        listOpenChatFilesViaSaf(path)
-                    } catch (e: Exception) {
-                        "Error listing files: ${e.message}"
-                    }
-                }
+                            if (destination.isNullOrBlank()) {
+                                "Error: destination is required to start navigation."
+                            } else {
+                                val context = getApplication<Application>().applicationContext
 
-                "read_oxproxion_file" -> {
-                    try {
-                        val arguments =
-                            json.decodeFromString<JsonObject>(toolCall.function.arguments)
-                        val filepath = arguments["filepath"]?.jsonPrimitive?.content
-                        if (filepath != null) {
-                            readOpenChatFileViaSaf(filepath)
-                        } else {
-                            "Error: No filepath provided."
+                                // Encode the destination to safely handle spaces and special characters
+                                val encodedDestination = Uri.encode(destination)
+                                var uriString = "google.navigation:q=$encodedDestination&mode=$mode"
+
+                                if (!avoid.isNullOrBlank()) {
+                                    uriString += "&avoid=$avoid"
+                                }
+
+                                val gmmIntentUri = uriString.toUri()
+                                val mapIntent = Intent(Intent.ACTION_VIEW, gmmIntentUri).apply {
+                                    setPackage("com.google.android.apps.maps")
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+
+                                // Verify Google Maps is installed before firing
+                                if (mapIntent.resolveActivity(context.packageManager) != null) {
+                                    context.startActivity(mapIntent)
+                                    val successMsg = "Navigation started to $destination."
+                                    // _toastUiEvent.postValue(Event(successMsg))
+                                    successMsg
+                                } else {
+                                    // Fallback to general geo intent if Maps app isn't found
+                                    val fallbackUri = "geo:0,0?q=$encodedDestination".toUri()
+                                    val fallbackIntent = Intent(Intent.ACTION_VIEW, fallbackUri).apply {
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }
+                                    if (fallbackIntent.resolveActivity(context.packageManager) != null) {
+                                        context.startActivity(fallbackIntent)
+                                        "Google Maps not found. Launched default map app for $destination."
+                                    } else {
+                                        "Error: No map application found on the device."
+                                    }
+                                }
+                            }
+                        } catch (e: Exception) {
+                            "Error launching navigation: ${e.message}"
                         }
-                    } catch (e: Exception) {
-                        "Error reading file: ${e.message}"
                     }
+
+                    "edit_file" -> {
+                        try {
+                            val arguments =
+                                json.decodeFromString<JsonObject>(toolCall.function.arguments)
+                            val filepath = arguments["filepath"]?.jsonPrimitive?.contentOrNull
+                            val content = arguments["content"]?.jsonPrimitive?.contentOrNull
+                            val mimeType = arguments["mimetype"]?.jsonPrimitive?.contentOrNull
+
+                            if (filepath.isNullOrBlank() || content == null) {
+                                "Error: filepath and content are required."
+                            } else {
+                                // Pass null for mimeType if not provided; helper will detect or default
+                                editFileViaSaf(filepath, content, mimeType)
+                            }
+                        } catch (e: Exception) {
+                            Log.e("ToolCall", "Error executing edit_file", e)
+                            "Error editing file: ${e.message}"
+                        }
+                    }
+
+                    "copy_file" -> {
+                        try {
+                            val arguments =
+                                json.decodeFromString<JsonObject>(toolCall.function.arguments)
+                            val sourcePath = arguments["source_filepath"]?.jsonPrimitive?.contentOrNull
+                            val destPath = arguments["destination_path"]?.jsonPrimitive?.contentOrNull
+
+                            if (sourcePath.isNullOrBlank() || destPath.isNullOrBlank()) {
+                                "Error: Both source_filepath and destination_path are required."
+                            } else {
+                                copyFileViaSaf(sourcePath, destPath)
+                            }
+                        } catch (e: Exception) {
+                            Log.e("ToolCall", "Error executing copy_file", e)
+                            "Error copying file: ${e.message}"
+                        }
+                    }
+
+                    "process_plus_code" -> {
+                        try {
+                            val arguments =
+                                json.decodeFromString<JsonObject>(toolCall.function.arguments)
+                            val action = arguments["action"]?.jsonPrimitive?.content
+                            val lat = arguments["latitude"]?.jsonPrimitive?.doubleOrNull
+                            val lng = arguments["longitude"]?.jsonPrimitive?.doubleOrNull
+                            val plusCode = arguments["plus_code"]?.jsonPrimitive?.contentOrNull
+
+                            // Pass to the helper logic
+                            performPlusCodeConversion(action, lat, lng, plusCode)
+                        } catch (e: Exception) {
+                            "Error parsing plus code arguments: ${e.message}"
+                        }
+                    }
+
+                    "create_folder" -> {
+                        try {
+                            val arguments =
+                                json.decodeFromString<JsonObject>(toolCall.function.arguments)
+                            val folderPath = arguments["folder_path"]?.jsonPrimitive?.content
+                            if (folderPath != null) {
+                                createFolderInWorkspaceViaMediaStore(folderPath)
+                                "Folder '$folderPath' created successfully." // <--- Add this line!
+                            } else {
+                                "Error: No folder_path provided."
+                            }
+                        } catch (e: Exception) {
+                            "Error creating folder: ${e.message}"
+                        }
+                    }
+
+
+                    "add_calendar_event" -> {
+                        try {
+                            val arguments =
+                                json.decodeFromString<JsonObject>(toolCall.function.arguments)
+                            val title = arguments["title"]?.jsonPrimitive?.content ?: ""
+                            val location = arguments["location"]?.jsonPrimitive?.content ?: ""
+                            val description = arguments["description"]?.jsonPrimitive?.content ?: ""
+                            val allDay = arguments["allDay"]?.jsonPrimitive?.booleanOrNull ?: false
+                            val startDateTimeStr =
+                                arguments["startDateTime"]?.jsonPrimitive?.content ?: ""
+                            val endDateTimeStr = arguments["endDateTime"]?.jsonPrimitive?.content
+
+                            if (title.isBlank() || startDateTimeStr.isBlank()) {
+                                val error =
+                                    "Failed to add calendar event: Title and start date/time are required."
+                                _toastUiEvent.postValue(Event(error))
+                                error
+                            } else {
+                                val dateFormat =
+                                    SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.getDefault())
+                                val startMillis = try {
+                                    dateFormat.parse(startDateTimeStr)?.time
+                                        ?: throw Exception("Invalid start date/time format")
+                                } catch (e: Exception) {
+                                    throw Exception("Failed to parse start date/time: ${e.message}")
+                                }
+
+                                val calendar = Calendar.getInstance()
+                                calendar.timeInMillis = startMillis
+
+                                val (dtStart, dtEnd) = if (allDay) {
+                                    // For all-day: Set to start of day, end to end of day (or next day if no end provided)
+                                    calendar.set(Calendar.HOUR_OF_DAY, 0)
+                                    calendar.set(Calendar.MINUTE, 0)
+                                    calendar.set(Calendar.SECOND, 0)
+                                    calendar.set(Calendar.MILLISECOND, 0)
+                                    val start = calendar.timeInMillis
+                                    val end = if (endDateTimeStr != null) {
+                                        val endMillis = try {
+                                            dateFormat.parse(endDateTimeStr)?.time
+                                                ?: throw Exception("Invalid end date/time format")
+                                        } catch (e: Exception) {
+                                            throw Exception("Failed to parse end date/time: ${e.message}")
+                                        }
+                                        val endCal = Calendar.getInstance()
+                                        endCal.timeInMillis = endMillis
+                                        endCal.set(Calendar.HOUR_OF_DAY, 0)
+                                        endCal.set(Calendar.MINUTE, 0)
+                                        endCal.set(Calendar.SECOND, 0)
+                                        endCal.set(Calendar.MILLISECOND, 0)
+                                        endCal.timeInMillis
+                                    } else {
+                                        start + (24 * 60 * 60 * 1000)  // Next day
+                                    }
+                                    Pair(start, end)
+                                } else {
+                                    // For timed: Use exact times, default end to 1 hour after start
+                                    val start = calendar.timeInMillis
+                                    val end = if (endDateTimeStr != null) {
+                                        try {
+                                            dateFormat.parse(endDateTimeStr)?.time
+                                                ?: throw Exception("Invalid end date/time format")
+                                        } catch (e: Exception) {
+                                            throw Exception("Failed to parse end date/time: ${e.message}")
+                                        }
+                                    } else {
+                                        start + (60 * 60 * 1000)  // 1 hour later
+                                    }
+                                    Pair(start, end)
+                                }
+
+                                val context = getApplication<Application>().applicationContext
+                                val intent = Intent(Intent.ACTION_INSERT).apply {
+                                    data = CalendarContract.Events.CONTENT_URI
+                                    putExtra(CalendarContract.Events.TITLE, title)
+                                    if (location.isNotBlank()) putExtra(
+                                        CalendarContract.Events.EVENT_LOCATION,
+                                        location
+                                    )
+                                    if (description.isNotBlank()) putExtra(
+                                        CalendarContract.Events.DESCRIPTION,
+                                        description
+                                    )
+                                    putExtra(CalendarContract.EXTRA_EVENT_ALL_DAY, allDay)
+                                    putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, dtStart)
+                                    putExtra(CalendarContract.EXTRA_EVENT_END_TIME, dtEnd)
+
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                context.startActivity(intent)
+                                val eventSummary =
+                                    "Event '$title' added to calendar (${if (allDay) "all-day" else "timed"})."
+                                _toastUiEvent.postValue(Event(eventSummary))
+                                eventSummary
+                            }
+                        } catch (e: Exception) {
+                            val error = "Failed to add calendar event: ${e.message}"
+                            _toastUiEvent.postValue(Event(error))
+                            error
+                        }
+                    }
+
+                    "make_file" -> {
+                        try {
+                            val args = json.decodeFromString<JsonObject>(toolCall.function.arguments)
+                            val filename = args["filename"]?.jsonPrimitive?.content ?: ""
+                            val content = args["content"]?.jsonPrimitive?.content ?: ""
+                            val mimeType = args["mimetype"]?.jsonPrimitive?.content ?: "text/plain"
+                            val subfolder = args["subfolder"]?.jsonPrimitive?.contentOrNull ?: "" // NEW
+
+                            if (filename.isBlank() || content.isBlank()) {
+                                "Error: filename or content empty."
+                            } else {
+                                // Use the new function instead of saveFileToDownloads
+                                saveFileToOpenChatWorkspace(filename, content, mimeType, subfolder)
+
+                                val displayPath =
+                                    if (subfolder.isNotBlank()) "oxproxion/$subfolder/$filename" else "oxproxion/$filename"
+                                _toolUiEvent.postValue(Event("File saved to Downloads: $displayPath"))
+                                "File “$filename” successfully created in Downloads/$displayPath."
+                            }
+                        } catch (e: Exception) {
+                            //  Log.e("ToolCall", "make_file failed", e)
+                            "Error creating file: ${e.message}"
+                        }
+                    }
+
+                    "delete_files" -> {
+                        try {
+                            val arguments =
+                                json.decodeFromString<JsonObject>(toolCall.function.arguments)
+                            val filepaths = parseFilepaths(arguments["filepaths"])
+
+                            if (filepaths.isNotEmpty()) {
+                                deleteFilesViaSaf(filepaths)
+                            } else {
+                                "Error: No filepaths provided."
+                            }
+                        } catch (e: Exception) {
+                            "Error deleting files: ${e.message}"
+                        }
+                    }
+
+                    "wait" -> {
+                        try {
+                            val arguments =
+                                json.decodeFromString<JsonObject>(toolCall.function.arguments)
+                            val seconds = arguments["seconds"]?.jsonPrimitive?.intOrNull
+                            val reason = arguments["reason"]?.jsonPrimitive?.contentOrNull
+
+                            if (seconds != null && seconds in 10..600) {
+                                val displayReason = if (!reason.isNullOrBlank()) " ($reason)" else ""
+                                _toastUiEvent.postValue(Event("Waiting for $seconds seconds$displayReason..."))
+
+                                // Use delay to pause execution
+                                delay((seconds * 1000L).milliseconds)
+
+                                "Waited for $seconds seconds successfully$displayReason. The wait has completed."
+                            } else {
+                                "Error: Invalid seconds value. Must be between 10 and 600."
+                            }
+                        } catch (e: Exception) {
+                            "Error executing wait: ${e.message}"
+                        }
+                    }
+
+                    "find_nearby_places" -> {
+                        try {
+                            val arguments =
+                                json.decodeFromString<JsonObject>(toolCall.function.arguments)
+                            val query = arguments["query"]?.jsonPrimitive?.contentOrNull ?: ""
+                            val location = arguments["location"]?.jsonPrimitive?.contentOrNull
+                            val latitude = arguments["latitude"]?.jsonPrimitive?.doubleOrNull
+                            val longitude = arguments["longitude"]?.jsonPrimitive?.doubleOrNull
+                            val radius = arguments["radius"]?.jsonPrimitive?.intOrNull ?: 5000
+
+                            if (location.isNullOrBlank() && (latitude == null || longitude == null)) {
+                                "Error: Provide either a 'location' name or 'latitude'/'longitude' coordinates."
+                            } else {
+                                searchNearbyPlaces(query, latitude, longitude, radius, location)
+                            }
+                        } catch (e: Exception) {
+                            "Error finding nearby places: ${e.message}"
+                        }
+                    }
+
+                    "get_location" -> {
+                        try {
+                            val context = getApplication<Application>().applicationContext
+                            val hasFine = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.ACCESS_FINE_LOCATION
+                            ) == PackageManager.PERMISSION_GRANTED
+                            val hasCoarse = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.ACCESS_COARSE_LOCATION
+                            ) == PackageManager.PERMISSION_GRANTED
+
+                            if (!hasFine && !hasCoarse) {
+                                "Permission denied: Location permission has not been granted to the app. Please ask the user to grant location permission in app settings."
+                            } else {
+                                fetchCurrentLocation()
+                            }
+                        } catch (e: Exception) {
+                            "Error checking location permissions: ${e.message}"
+                        }
+                    }
+
+                    "brave_search" -> {
+                        try {
+                            val arguments =
+                                json.decodeFromString<JsonObject>(toolCall.function.arguments)
+                            val query = arguments["query"]?.jsonPrimitive?.content
+                            val freshness = arguments["freshness"]?.jsonPrimitive?.contentOrNull
+                            val count = arguments["count"]?.jsonPrimitive?.intOrNull ?: 10
+                            val maxTokens = arguments["max_tokens"]?.jsonPrimitive?.intOrNull ?: 4096
+                            val threshold = arguments["threshold"]?.jsonPrimitive?.contentOrNull
+                            val safesearch =
+                                arguments["safesearch"]?.jsonPrimitive?.contentOrNull ?: "moderate"
+
+                            if (query.isNullOrBlank()) {
+                                "Error: No search query provided."
+                            } else {
+                                searchBraveLlmContext(
+                                    query,
+                                    freshness,
+                                    count,
+                                    maxTokens,
+                                    threshold,
+                                    safesearch
+                                )
+                            }
+                        } catch (e: Exception) {
+                            "Error: Failed to search with Brave LLM Context – ${e.message}"
+                        }
+                    }
+
+                    "brave_news" -> {
+                        try {
+                            val arguments =
+                                json.decodeFromString<JsonObject>(toolCall.function.arguments)
+                            val query = arguments["query"]?.jsonPrimitive?.content
+                            val freshness = arguments["freshness"]?.jsonPrimitive?.contentOrNull
+                            val count = arguments["count"]?.jsonPrimitive?.intOrNull ?: 20
+                            val safesearch =
+                                arguments["safesearch"]?.jsonPrimitive?.contentOrNull ?: "moderate"
+
+                            if (query.isNullOrBlank()) {
+                                "Error: No news query provided."
+                            } else {
+                                searchBraveNews(query, freshness, count, safesearch)
+                            }
+                        } catch (e: Exception) {
+                            "Error: Failed to search Brave News – ${e.message}"
+                        }
+                    }
+
+                    "open_file" -> {
+                        try {
+                            val arguments =
+                                json.decodeFromString<JsonObject>(toolCall.function.arguments)
+                            val filepath = arguments["filepath"]?.jsonPrimitive?.content
+                            val mimeType = arguments["mimetype"]?.jsonPrimitive?.content
+
+                            if (filepath != null) {
+                                openFileViaSaf(filepath, mimeType)
+                            } else {
+                                "Error: No filepath provided."
+                            }
+                        } catch (e: Exception) {
+                            "Error opening file: ${e.message}"
+                        }
+                    }
+
+
+                    "list_oxproxion_files" -> {
+                        try {
+                            val arguments =
+                                json.decodeFromString<JsonObject>(toolCall.function.arguments)
+                            val path = arguments["path"]?.jsonPrimitive?.contentOrNull ?: ""
+                            listOpenChatFilesViaSaf(path)
+                        } catch (e: Exception) {
+                            "Error listing files: ${e.message}"
+                        }
+                    }
+
+                    "read_oxproxion_file" -> {
+                        try {
+                            val arguments =
+                                json.decodeFromString<JsonObject>(toolCall.function.arguments)
+                            val filepath = arguments["filepath"]?.jsonPrimitive?.content
+                            if (filepath != null) {
+                                readOpenChatFileViaSaf(filepath)
+                            } else {
+                                "Error: No filepath provided."
+                            }
+                        } catch (e: Exception) {
+                            "Error reading file: ${e.message}"
+                        }
+                    }
+
+
+                    /* "generate_pdf" -> {
+                         try {
+                             val arguments = json.decodeFromString<JsonObject>(toolCall.function.arguments)
+                             val content = arguments["content"]?.jsonPrimitive?.content ?: ""
+                             val filename = arguments["filename"]?.jsonPrimitive?.content
+                             pdfToolHandler.handleGeneratePdf(content, filename)
+                         } catch (e: Exception) {
+                             Log.e("ToolCall", "Error executing generate_pdf", e)
+                             "Error: Could not generate PDF."
+                         }
+                     }*/
+
+
+                    else -> "Error: Unknown tool call"
                 }
-
-
-                /* "generate_pdf" -> {
-                     try {
-                         val arguments = json.decodeFromString<JsonObject>(toolCall.function.arguments)
-                         val content = arguments["content"]?.jsonPrimitive?.content ?: ""
-                         val filename = arguments["filename"]?.jsonPrimitive?.content
-                         pdfToolHandler.handleGeneratePdf(content, filename)
-                     } catch (e: Exception) {
-                         Log.e("ToolCall", "Error executing generate_pdf", e)
-                         "Error: Could not generate PDF."
-                     }
-                 }*/
-
-
-                else -> "Error: Unknown tool call"
             }
             resultCache["${toolCall.function.name}:${toolCall.function.arguments}"] = result
             toolResults.add(
@@ -4933,7 +4986,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                             formatCitations(accumulatedAnnotations)
                         } else ""
 
-                        if (hadToolCalls && !toolCallsHandledForTurn) {
+                        if (hadToolCalls && !toolCallsHandledForTurn && _isToolsEnabled.value == true) {
                             val assistantMessage = FlexibleMessage(
                                 role = "assistant",
                                 content = JsonPrimitive(accumulatedResponse + citationsMarkdown),
@@ -5319,7 +5372,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     // --- 6. Final UI Update ---
                     val hadToolCalls = toolCallBuffer.isNotEmpty()
-                    if (hadToolCalls && !toolCallsHandledForTurn) {
+                    if (hadToolCalls && !toolCallsHandledForTurn && _isToolsEnabled.value == true) {
                         val assistantMessage = FlexibleMessage(
                             role = "assistant",
                             content = JsonPrimitive(accumulatedResponse + citationsMarkdown),
