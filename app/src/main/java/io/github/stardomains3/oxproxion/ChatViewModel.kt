@@ -2417,6 +2417,32 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 )
             ),
+            Tool(
+                type = "function",
+                function = FunctionTool(
+                    name = "ssh_exec",
+                    description = run {
+                        val activeHost = sharedPreferencesHelper.getActiveVerifiedSshProfile()?.displayName()
+                        val hostNote = if (!activeHost.isNullOrBlank()) " on '$activeHost'" else ""
+                        "Executes a single non-interactive shell command over SSH$hostNote and returns exit status, stdout, and stderr. " +
+                                "Use concise, safe commands. Output is truncated if very large."
+                    },
+                    parameters = buildJsonObject {
+                        put("type", "object")
+                        putJsonObject("properties") {
+                            putJsonObject("command") {
+                                put("type", "string")
+                                put("description", "The shell command to execute on the remote host (e.g., 'uname -a', 'ls -la ~/Documents').")
+                            }
+                            putJsonObject("timeout_seconds") {
+                                put("type", "integer")
+                                put("description", "Optional command timeout in seconds (default 30, range 5-120).")
+                            }
+                        }
+                        putJsonArray("required") { add(JsonPrimitive("command")) }
+                    }
+                )
+            )
             // Add more tools here as your app grows – the filtering logic below stays the same!
         )
         val hasStoredPrefs = sharedPreferencesHelper.hasEnabledToolsStored()
@@ -2435,6 +2461,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 // web_search is LAN-only (it hits the Mac, not Brave directly)
                 add("web_search")
+            }
+            // Hide SSH tool completely unless a verified host with a stored key is selected
+            if (sharedPreferencesHelper.getActiveVerifiedSshProfile() == null) {
+                add("ssh_exec")
             }
         }
         // ------------------------------------------------------------
@@ -2543,6 +2573,40 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
         for (toolCall in uniqueToolCalls) {  // Now looping over uniques only
             val result: String = when (toolCall.function.name) {
+                "ssh_exec" -> {
+                    try {
+                        val arguments = json.decodeFromString<JsonObject>(toolCall.function.arguments)
+                        val command = arguments["command"]?.jsonPrimitive?.contentOrNull?.trim()
+                        val timeoutSec = arguments["timeout_seconds"]?.jsonPrimitive?.intOrNull?.coerceIn(5, 120) ?: 30
+
+                        if (command.isNullOrBlank()) {
+                            "Error: 'command' is required."
+                        } else {
+                            val profile = sharedPreferencesHelper.getActiveVerifiedSshProfile()
+                            if (profile == null) {
+                                "SSH error: No verified SSH host is selected in Settings → Network & API → SSH Tool Settings."
+                            } else {
+                                val privateKeyText = sharedPreferencesHelper.getSshPrivateKey(profile.id)
+                                val passphrase = sharedPreferencesHelper.getSshPassphrase(profile.id)
+                                if (privateKeyText.isBlank()) {
+                                    "SSH error: Private key missing for '${profile.displayName()}'."
+                                } else {
+                                    SshTestHelper.execCommand(
+                                        profile = profile,
+                                        privateKeyData = privateKeyText.toByteArray(Charsets.UTF_8),
+                                        passphrase = passphrase,
+                                        command = command,
+                                        timeoutMs = timeoutSec * 1000L
+                                    )
+                                }
+                            }
+                        }
+                    } catch (e: Exception) {
+                        Log.e("ToolCall", "Error executing ssh_exec", e)
+                        "Error executing ssh_exec: ${e.message}"
+                    }
+                }
+
                 "set_timer" -> {
                     try {
                         val arguments =

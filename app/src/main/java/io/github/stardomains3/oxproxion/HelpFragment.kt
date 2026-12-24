@@ -407,6 +407,14 @@ class HelpFragment : Fragment(R.layout.fragment_help) {
              *   Enable reasoning traces in response, max reasoning tokens, and effort can be set here.
              *   When enabled the Reasoning button will have a bright orange outline.
              
+             ## SSH Tool (Experimental)
+             *   Giving an AI SSH access lets it run commands directly on your computer.
+             *   Commands can read, modify, or delete files on the remote machine.
+             *   The AI (whether local or via a provider like OpenRouter) can receive information obtained from your computer.
+             *   We strongly recommend enabling Tool Approval in Settings so you review every command before it runs.
+             *   You are solely responsible for the commands executed on your devices.
+             *   Recommended for advanced users only.
+             
             ---
 
             ## ℹ️ Other Info

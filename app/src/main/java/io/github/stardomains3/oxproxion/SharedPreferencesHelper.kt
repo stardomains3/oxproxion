@@ -6,8 +6,10 @@ import android.content.res.Configuration
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import android.util.Log
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.security.KeyStore
 import javax.crypto.Cipher
@@ -52,6 +54,10 @@ class SharedPreferencesHelper(context: Context) {
         private const val KEY_WG_TUNNEL_NAME = "wg_tunnel_name"
         private const val PREF_ALLOW_INSECURE_LAN_TLS = "allow_insecure_lan_tls"
         private const val KEY_LAN_CLIENT_CERT_ALIAS = "lan_client_cert_alias"
+        private const val KEY_SSH_PROFILES = "ssh_profiles"
+        private const val KEY_ACTIVE_SSH_PROFILE_ID = "active_ssh_profile_id"
+        const val ALIAS_SSH_KEY_PREFIX = "ssh_private_key_"
+        const val ALIAS_SSH_PASSPHRASE_PREFIX = "ssh_passphrase_"
         private const val KEY_WATERMARK_STT_ENABLED = "watermark_stt_enabled"
         private const val KEY_WATERMARK_ICON_VISIBLE = "watermark_icon_visible"   // ← add
         private const val KEY_READING_FOCUS_DIM_ENABLED = "reading_focus_dim_enabled"
@@ -1511,5 +1517,108 @@ class SharedPreferencesHelper(context: Context) {
         return mainPrefs.getBoolean(KEY_CLEAR_CHAT_DEFAULT2, false)  // Default to unchecked (false)
     }
 
+    // --- SSH Tool Profiles & Encrypted Keys ---
+
+    fun sshKeyAlias(profileId: String): String = "$ALIAS_SSH_KEY_PREFIX$profileId"
+    fun sshPassphraseAlias(profileId: String): String = "$ALIAS_SSH_PASSPHRASE_PREFIX$profileId"
+
+    fun getSshProfiles(): List<SshProfile> {
+        val jsonStr = mainPrefs.getString(KEY_SSH_PROFILES, null) ?: return emptyList()
+        return try {
+            json.decodeFromString<List<SshProfile>>(jsonStr)
+        } catch (e: Exception) {
+            Log.w("SSH_PREFS", "Failed to parse SSH profiles", e)
+            emptyList()
+        }
+    }
+
+    fun saveSshProfiles(profiles: List<SshProfile>) {
+        val jsonStr = json.encodeToString(profiles)
+        mainPrefs.edit { putString(KEY_SSH_PROFILES, jsonStr) }
+    }
+
+    fun upsertSshProfile(profile: SshProfile) {
+        val current = getSshProfiles().toMutableList()
+        val idx = current.indexOfFirst { it.id == profile.id }
+        if (idx >= 0) current[idx] = profile else current.add(profile)
+        saveSshProfiles(current)
+    }
+
+    fun deleteSshProfile(profileId: String) {
+        clearSshPrivateKey(profileId)
+        clearSshPassphrase(profileId)
+        val remaining = getSshProfiles().filterNot { it.id == profileId }
+        saveSshProfiles(remaining)
+        if (getActiveSshProfileId() == profileId) {
+            setActiveSshProfileId(null)
+        }
+    }
+
+    fun getActiveSshProfileId(): String? =
+        mainPrefs.getString(KEY_ACTIVE_SSH_PROFILE_ID, null)?.takeIf { it.isNotBlank() }
+
+    fun setActiveSshProfileId(profileId: String?) {
+        mainPrefs.edit {
+            if (profileId.isNullOrBlank()) remove(KEY_ACTIVE_SSH_PROFILE_ID)
+            else putString(KEY_ACTIVE_SSH_PROFILE_ID, profileId)
+        }
+    }
+
+    /**
+     * Returns the currently selected SSH profile only if it is fully usable:
+     * host/username set, host key verified with a pinned fingerprint, and private key stored.
+     */
+    fun getActiveVerifiedSshProfile(): SshProfile? {
+        val activeId = getActiveSshProfileId() ?: return null
+        val profile = getSshProfiles().firstOrNull { it.id == activeId } ?: return null
+        if (!profile.verified || profile.hostKeyFingerprint.isNullOrBlank()) return null
+        if (profile.host.isBlank() || profile.username.isBlank()) return null
+        if (!hasSshPrivateKey(profile.id)) return null
+        return profile
+    }
+
+    fun saveSshPrivateKey(profileId: String, keyText: String) {
+        saveApiKey(sshKeyAlias(profileId), keyText)
+    }
+
+    fun getSshPrivateKey(profileId: String): String =
+        getApiKeyFromPrefs(sshKeyAlias(profileId))
+
+    fun hasSshPrivateKey(profileId: String): Boolean =
+        hasApiKey(sshKeyAlias(profileId))
+
+    fun clearSshPrivateKey(profileId: String) {
+        clearApiKey(sshKeyAlias(profileId))
+    }
+
+    fun saveSshPassphrase(profileId: String, passphrase: String) {
+        saveApiKey(sshPassphraseAlias(profileId), passphrase)
+    }
+
+    fun getSshPassphrase(profileId: String): String =
+        getApiKeyFromPrefs(sshPassphraseAlias(profileId))
+
+    fun clearSshPassphrase(profileId: String) {
+        clearApiKey(sshPassphraseAlias(profileId))
+    }
+}
+
+@Serializable
+data class SshProfile(
+    val id: String,
+    val label: String = "",
+    val host: String = "",
+    val port: Int = 22,
+    val username: String = "",
+    val hostKeyAlgorithm: String? = null,
+    val hostKeyFingerprint: String? = null,
+    val verified: Boolean = false
+) {
+    fun displayName(): String = when {
+        label.isNotBlank() -> label
+        host.isNotBlank() && username.isNotBlank() -> "$username@$host:$port"
+        host.isNotBlank() -> "$host:$port"
+        else -> "New SSH Host"
+    }
 }
 

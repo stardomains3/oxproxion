@@ -27,8 +27,8 @@ android {
         applicationId = "io.github.stardomains3.oxproxion"
         minSdk = 31
         targetSdk = 37
-        versionCode = 296
-        versionName = "2.3.35"
+        versionCode = 297
+        versionName = "2.3.36"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
             useSupportLibrary = false
@@ -138,7 +138,7 @@ dependencies {
     ksp(libs.androidx.room.compiler)
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)
-
+    implementation(libs.cbssh)
     // Testing
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)

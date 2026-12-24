@@ -177,6 +177,12 @@ data class ToolItem(
                 displayName = "Wait / Delay",
                 description = "Pauses execution for a specified duration (10-600 seconds). Use for timed delays between repeated actions.",
                 isEnabled = "wait" in enabledSet
+            ),
+            ToolItem(
+                name = "ssh_exec",
+                displayName = "SSH Command",
+                description = "Run a shell command on your selected verified SSH host (Tool Approval recommended)",
+                isEnabled = "ssh_exec" in enabledSet
             )
 
             // Add more tools here as your app grows

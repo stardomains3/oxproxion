@@ -108,6 +108,8 @@ class ToolsFragment : Fragment(R.layout.fragment_tools) {
             sharedPreferencesHelper.getCustomModels().any { it.apiIdentifier == id && it.isLANModel }
         }
 
+        val hasVerifiedSsh = sharedPreferencesHelper.getActiveVerifiedSshProfile() != null
+
         val allItems = ToolItem.getAllToolItems(effectiveEnabledSet).filter { item ->
             val braveAllowed = item.name !in setOf("brave_search", "brave_news", "find_nearby_places") || hasBraveKey
             val modelAllowed = when {
@@ -115,7 +117,8 @@ class ToolsFragment : Fragment(R.layout.fragment_tools) {
                 item.name == "web_search" -> activeIsLan && lanProvider == SharedPreferencesHelper.LAN_PROVIDER_OMLX
                 else -> true
             }
-            braveAllowed && modelAllowed
+            val sshAllowed = item.name != "ssh_exec" || hasVerifiedSsh
+            braveAllowed && modelAllowed && sshAllowed
         }
 
         val notificationManager = requireContext().getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager

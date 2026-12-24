@@ -75,6 +75,7 @@ class NetworkSettingsFragment : Fragment(R.layout.fragment_settings_network) {
         val viewModel: ChatViewModel by activityViewModels()
         val orAuthorizeButton = view.findViewById<MaterialButton>(R.id.orAuthorizeButton)
         val lanButton = view.findViewById<MaterialButton>(R.id.lanButton)
+        val sshButton = view.findViewById<MaterialButton>(R.id.sshButton)
         val timeoutButton = view.findViewById<MaterialButton>(R.id.timeoutButton)
         // ---- assign the FIELDS (no val/local here) ----
         orSetButton = view.findViewById(R.id.apiKeyButton)
@@ -116,6 +117,15 @@ class NetworkSettingsFragment : Fragment(R.layout.fragment_settings_network) {
             parentFragmentManager.beginTransaction()
                 .hide(this)
                 .add(R.id.fragment_container, LanSettingsFragment())
+                .addToBackStack(null)
+                .commit()
+        }
+
+        // ---- SSH Tool Settings ----
+        sshButton.setOnClickListener {
+            parentFragmentManager.beginTransaction()
+                .hide(this)
+                .add(R.id.fragment_container, SshSettingsFragment())
                 .addToBackStack(null)
                 .commit()
         }

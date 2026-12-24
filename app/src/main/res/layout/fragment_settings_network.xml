@@ -67,6 +67,34 @@
                     app:strokeColor="@color/chestnut"
                     app:strokeWidth="1dp"
                     app:backgroundTint="?attr/colorSurface" />
+                <com.google.android.material.textview.MaterialTextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="SSH TOOL"
+                    android:textColor="?android:attr/textColorSecondary"
+                    android:textSize="12sp"
+                    android:letterSpacing="0.1"
+                    android:textStyle="bold"
+                    android:paddingStart="4dp"
+                    android:layout_marginTop="16dp"
+                    android:layout_marginBottom="4dp" />
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/sshButton"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+
+                    android:text="SSH Tool Settings"
+                    app:icon="@drawable/ic_key"
+                    app:iconSize="24dp"
+                    app:iconTint="#A8A8A8"
+                    app:iconTintMode="src_in"
+                    app:iconGravity="textStart"
+                    app:iconPadding="12dp"
+                    android:textColor="?android:attr/textColorPrimary"
+                    app:strokeColor="@color/chestnut"
+                    app:strokeWidth="1dp"
+                    app:backgroundTint="?attr/colorSurface" />
 
                 <!-- ============ 2. Request Timeout ============ -->
                 <com.google.android.material.textview.MaterialTextView
