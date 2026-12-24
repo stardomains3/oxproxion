@@ -942,6 +942,13 @@ class SharedPreferencesHelper(context: Context) {
     fun getLastAiResponseForChannel(channelId: Int): String? {
         return mainPrefs.getString("${KEY_LAST_AI_RESPONSE_CHANNEL}${channelId}", null)
     }
+    fun saveIconDimPercent(percent: Int) {
+        mainPrefs.edit { putInt("button_icon_dim_percent", percent.coerceIn(20, 100)) }
+    }
+
+    fun getIconDimPercent(): Int {
+        return mainPrefs.getInt("button_icon_dim_percent", 100).coerceIn(20, 100)
+    }
 
     fun saveWebSearchEnabled(enabled: Boolean) {
         mainPrefs.edit { putBoolean(KEY_WEB_SEARCH_ENABLED, enabled) }

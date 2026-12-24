@@ -1,0 +1,2 @@
+- User can percentage dim chat screen buttons/elements. Settings -> Display & Theme
+- Optimization to the "Open Folder" notification when a file is created.

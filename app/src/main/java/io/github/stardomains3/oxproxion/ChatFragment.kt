@@ -6,8 +6,10 @@ import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.NotificationManager
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ComponentName
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -37,6 +39,7 @@ import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.StrictMode
 import android.print.PrintManager
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.Settings
 import android.speech.RecognizerIntent
@@ -828,31 +831,15 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
                                         if (success) {
                                             val rootView = view   // nullable — safe if fragment view is gone
                                             if (rootView != null) {
-                                                val ctx = rootView.context
-                                                val path = File(
-                                                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-                                                    "oxproxion"
-                                                )
-                                                if (!path.exists()) path.mkdirs()
-
-                                                val intent = Intent(Intent.ACTION_VIEW)
-                                                try {
-                                                    val m = StrictMode::class.java
-                                                        .getMethod("disableDeathOnFileUriExposure")
-                                                    m.invoke(null)
-                                                } catch (e: Exception) {
-                                                    e.printStackTrace()
-                                                }
-                                                intent.setDataAndType(
-                                                    "file://${path.absolutePath}".toUri(),
-                                                    "resource/folder"
-                                                )
-                                                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                                val chooserIntent = Intent.createChooser(intent, "Open with File Manager")
-
                                                 Snackbar.make(rootView, "✅ Saved to Downloads: $fileName", Snackbar.LENGTH_LONG)
                                                     .setAction("Open Folder") {
-                                                        ctx.startActivity(chooserIntent)
+                                                        if (isAdded) {
+                                                            val folderPath = File(
+                                                                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                                                                "oxproxion"
+                                                            )
+                                                            openFolderWithSystemChooser(folderPath)
+                                                        }
                                                     }
                                                     .show()
                                             } else {
@@ -1530,32 +1517,10 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
                             Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
                             "oxproxion"
                         )
-                        if (!folderPath.exists()) folderPath.mkdirs()
-                        val path = File(
-                            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-                            "oxproxion"
-                        )
-                        val intent = Intent(Intent.ACTION_VIEW)
-
-                        // Disable StrictMode check for file:// URI
-                        try {
-                            val m =
-                                StrictMode::class.java.getMethod("disableDeathOnFileUriExposure")
-                            m.invoke(null)
-                        } catch (e: Exception) {
-                            e.printStackTrace()
-                        }
-
-                        intent.setDataAndType(
-                            "file://${path.absolutePath}".toUri(),
-                            "resource/folder"
-                        )
-                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-
-                        // Always show system chooser
-                        val chooserIntent = Intent.createChooser(intent, "Open with File Manager")
-                        startActivity(chooserIntent)
+                        openFolderWithSystemChooser(folderPath)
                     }
+
+
                     .show()
             }
         }
@@ -1898,6 +1863,8 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
             checkLocalNetworkPermission()
         }
         maybeShowLanTlsMigrationNotice()
+        applyButtonIconDim()
+
         // Clean up any orphaned voice recordings from previous sessions
         clearStaleVoiceFiles()
         // Clean up temp copies from previous tap-to-open sessions
@@ -2288,7 +2255,10 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
             onSaveAsFile = { content ->
                 showSaveFileDialog(content)
             },
-            onReadingMode = { position -> toggleReadingMode(position) }
+            onReadingMode = { position -> toggleReadingMode(position) },
+            onOpenFolder = { folderPath ->
+                if (isAdded) openFolderWithSystemChooser(folderPath)
+            }
         )
         chatRecyclerView.apply {
             adapter = chatAdapter
@@ -2904,39 +2874,16 @@ $cleanContent
 
                 withContext(Dispatchers.Main) {
                     if (filePath != null) {
-                        val rootView = requireView()
-                        val context = rootView.context
-
-                        // Disable StrictMode check for file:// URI
-                        try {
-                            val m =
-                                StrictMode::class.java.getMethod("disableDeathOnFileUriExposure")
-                            m.invoke(null)
-                        } catch (e: Exception) {
-                            e.printStackTrace()
-                        }
-
-                        // Define the target folder path (keeping 'oxproxion')
-                        val path = File(
-                            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-                            "oxproxion"
-                        )
-
-                        // Create intent to view the folder
-                        val intent = Intent(Intent.ACTION_VIEW)
-                        intent.setDataAndType(
-                            "file://${path.absolutePath}".toUri(),
-                            "resource/folder"
-                        )
-                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-
-                        // Create the system chooser intent
-                        val chooserIntent = Intent.createChooser(intent, "Open Folder")
-
-                        // Show Snackbar with the action
+                        val rootView = view ?: return@withContext
                         Snackbar.make(rootView, "PDF saved to Downloads", Snackbar.LENGTH_LONG)
                             .setAction("Open Folder") {
-                                context.startActivity(chooserIntent)
+                                if (isAdded) {
+                                    val folderPath = File(
+                                        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                                        "oxproxion"
+                                    )
+                                    openFolderWithSystemChooser(folderPath)
+                                }
                             }
                             .show()
                     } else {
@@ -4455,6 +4402,126 @@ $cleanContent
             centerWatermarkIcon.animate().alpha(0.50f).setDuration(300).start()
         }
     }
+    private fun openFolderWithSystemChooser(
+        folderPath: File,
+        title: String = "Open with File Manager"
+    ) {
+        if (!folderPath.exists()) folderPath.mkdirs()
+
+        // Disable StrictMode check for file:// URI
+        try {
+            StrictMode::class.java
+                .getMethod("disableDeathOnFileUriExposure")
+                .invoke(null)
+        } catch (_: Exception) {
+        }
+
+        val context = requireContext()
+        val pm = context.packageManager
+
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType("file://${folderPath.absolutePath}".toUri(), "resource/folder")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+
+        // 1. Get all apps that can handle the resource/folder intent
+        val activities = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.queryIntentActivities(
+                intent,
+                PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong())
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            pm.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+        }
+
+        val systemFilesPackages = setOf(
+            "com.android.documentsui",
+            "com.google.android.documentsui"
+        )
+
+        // 2. Exclude apps that don't declare MANAGE_EXTERNAL_STORAGE (always keep system Files)
+        val toExclude = activities.filter { resolveInfo ->
+            val pkg = resolveInfo.activityInfo.packageName
+            if (pkg in systemFilesPackages) return@filter false
+
+            try {
+                val pkgInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    pm.getPackageInfo(
+                        pkg,
+                        PackageManager.PackageInfoFlags.of(PackageManager.GET_PERMISSIONS.toLong())
+                    )
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.getPackageInfo(pkg, PackageManager.GET_PERMISSIONS)
+                }
+                val perms = pkgInfo.requestedPermissions ?: emptyArray()
+                !perms.contains(Manifest.permission.MANAGE_EXTERNAL_STORAGE)
+            } catch (_: Exception) {
+                true // can't read → exclude to be safe
+            }
+        }.map {
+            ComponentName(it.activityInfo.packageName, it.activityInfo.name)
+        }.toTypedArray()
+
+        // 3. Build a separate intent for the system Files app (if not already in the list)
+        val systemFilesAlreadyIncluded = activities.any {
+            it.activityInfo.packageName in systemFilesPackages
+        }
+
+        val extraIntents = mutableListOf<Intent>()
+        if (!systemFilesAlreadyIncluded) {
+            val rootPath = Environment.getExternalStorageDirectory().absolutePath
+            val relativePath = folderPath.absolutePath
+                .removePrefix(rootPath)
+                .trimStart('/')
+
+            val docUri = DocumentsContract.buildDocumentUri(
+                "com.android.externalstorage.documents",
+                "primary:$relativePath"
+            )
+            val systemFilesIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(docUri, DocumentsContract.Document.MIME_TYPE_DIR)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+
+            val systemMatches = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.queryIntentActivities(
+                    systemFilesIntent,
+                    PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong())
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                pm.queryIntentActivities(systemFilesIntent, PackageManager.MATCH_DEFAULT_ONLY)
+            }
+
+            val systemFilesMatch = systemMatches.firstOrNull {
+                it.activityInfo.packageName in systemFilesPackages
+            }
+            if (systemFilesMatch != null) {
+                systemFilesIntent.setClassName(
+                    systemFilesMatch.activityInfo.packageName,
+                    systemFilesMatch.activityInfo.name
+                )
+                extraIntents.add(systemFilesIntent)
+            }
+
+        }
+
+        // 4. Build and launch chooser
+        val chooser = Intent.createChooser(intent, title).apply {
+            putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, toExclude)
+            if (extraIntents.isNotEmpty()) {
+                putExtra(Intent.EXTRA_INITIAL_INTENTS, extraIntents.toTypedArray())
+            }
+        }
+
+        try {
+            startActivity(chooser)
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(context, "No file manager found", Toast.LENGTH_SHORT).show()
+        }
+    }
 
 
     private fun applyPttRestIconSize() {
@@ -5027,6 +5094,7 @@ $cleanContent
             updateFloatingImmersiveVisibility()
             viewModel.checkAdvancedReasoningStatus()
             applyAutoHideTopBar()   // ← NEW: re-evaluate on return from Settings
+            applyButtonIconDim()
         }
     }
 
@@ -6748,7 +6816,56 @@ $cleanContent
             //  Log.e("ChatFragment", "Failed to clear stale voice files", e)
         }
     }
+    private fun applyButtonIconDim() {
+        val root = view ?: return
+        val percent = sharedPreferencesHelper.getIconDimPercent()
+        val alpha = (percent / 100f * 255).toInt().coerceIn(0, 255)
 
+        // Resolve the current theme's base icon color (light in dark/AMOLED, dark in day mode)
+        val baseColor = com.google.android.material.color.MaterialColors.getColor(
+            requireContext(),
+            com.google.android.material.R.attr.colorOnSurfaceVariant,
+            Color.GRAY
+        )
+        val tintedColor = androidx.core.graphics.ColorUtils.setAlphaComponent(baseColor, alpha)
+        val tintList = ColorStateList.valueOf(tintedColor)
+
+        fun walk(v: View) {
+            when (v) {
+                is MaterialButton -> {
+                    if (v.icon != null) {
+                        v.iconTint = tintList
+                    }
+                }
+                is ViewGroup -> {
+                    for (i in 0 until v.childCount) {
+                        walk(v.getChildAt(i))
+                    }
+                }
+            }
+        }
+        walk(root)
+        // Dim modelNameTextView text + its drawableEnd icon
+        val primaryTextColor = com.google.android.material.color.MaterialColors.getColor(
+            requireContext(),
+            android.R.attr.textColorPrimary,
+            Color.GRAY
+        )
+        modelNameTextView.setTextColor(
+            androidx.core.graphics.ColorUtils.setAlphaComponent(primaryTextColor, alpha)
+        )
+        chatMemoryMenuButton.setTextColor(
+            androidx.core.graphics.ColorUtils.setAlphaComponent(primaryTextColor, alpha)
+        )
+        val hintColor = com.google.android.material.color.MaterialColors.getColor(
+            requireContext(),
+            android.R.attr.textColorSecondary,
+            Color.GRAY
+        )
+        chatEditText.setHintTextColor(
+            androidx.core.graphics.ColorUtils.setAlphaComponent(hintColor, alpha)
+        )
+    }
     private fun showCopyButton(text: String) {
         // 1. Kill any pending auto-hide from a PREVIOUS transcription
         tempCopyHideJob?.cancel()

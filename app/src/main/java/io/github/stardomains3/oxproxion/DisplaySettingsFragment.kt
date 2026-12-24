@@ -49,7 +49,9 @@ class DisplaySettingsFragment : Fragment(R.layout.fragment_settings_display) {
         val toolbar = view.findViewById<MaterialToolbar>(R.id.toolbar)
         val autoReaderModeSwitch = view.findViewById<MaterialSwitch>(R.id.autoReaderModeSwitch)
         toolbar.setNavigationOnClickListener { parentFragmentManager.popBackStack() }
-
+        val iconDimSlider = view.findViewById<com.google.android.material.slider.Slider>(R.id.iconDimSlider)
+        val iconDimValueText = view.findViewById<TextView>(R.id.iconDimValueText)
+        val iconDimPreview = view.findViewById<android.widget.ImageView>(R.id.iconDimPreview)
         aiColorButton = view.findViewById(R.id.aiColorButton)
         userColorButton = view.findViewById(R.id.userColorButton)
 
@@ -101,7 +103,29 @@ class DisplaySettingsFragment : Fragment(R.layout.fragment_settings_display) {
         autoHideTopBarSwitch.setOnCheckedChangeListener { _, isChecked ->
             prefs.saveAutoHideTopBarEnabled(isChecked)
         }
+        val currentDim = prefs.getIconDimPercent()
+        val baseIconColor = com.google.android.material.color.MaterialColors.getColor(
+            requireContext(),
+            com.google.android.material.R.attr.colorOnSurfaceVariant,
+            Color.GRAY
+        )
+        fun updateIconDimPreview(percent: Int) {
+            iconDimValueText.text = "$percent%"
+            val alpha = (percent / 100f * 255).toInt().coerceIn(0, 255)
+            val tinted = androidx.core.graphics.ColorUtils.setAlphaComponent(baseIconColor, alpha)
+            iconDimPreview.imageTintList = android.content.res.ColorStateList.valueOf(tinted)
+        }
 
+        iconDimSlider.value = currentDim.toFloat()
+        updateIconDimPreview(currentDim)
+
+        iconDimSlider.addOnChangeListener { _, value, fromUser ->
+            val percent = value.toInt()
+            updateIconDimPreview(percent)
+            if (fromUser) {
+                prefs.saveIconDimPercent(percent)
+            }
+        }
         // in onViewCreated:
         amoledContainer = view.findViewById(R.id.amoledContainer)
         amoledSwitch = view.findViewById<MaterialSwitch>(R.id.amoledSwitch).apply {

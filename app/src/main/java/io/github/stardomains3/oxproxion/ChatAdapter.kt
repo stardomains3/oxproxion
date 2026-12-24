@@ -1,19 +1,15 @@
 package io.github.stardomains3.oxproxion
 
 import android.animation.ObjectAnimator
-import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.net.Uri
 import android.os.Environment
-import android.os.StrictMode
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.BackgroundColorSpan
@@ -70,7 +66,8 @@ class ChatAdapter(
     private val onSaveText: (Int, String) -> Unit,
     private val onCollapse: () -> Unit,
     private val onSaveAsFile: (String) -> Unit,
-    private val onReadingMode: (Int) -> Unit
+    private val onReadingMode: (Int) -> Unit,
+    private val onOpenFolder: (File) -> Unit
 
 
 
@@ -1243,35 +1240,13 @@ class ChatAdapter(
                     }
 
                     if (pdfUri != null) {
-                        val context = itemView.context
-
                         Snackbar.make(itemView, "PDF saved to Downloads", Snackbar.LENGTH_LONG)
                             .setAction("Open Folder") {
                                 val path = File(
                                     Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
                                     "oxproxion"
                                 )
-
-                                val intent = Intent(Intent.ACTION_VIEW).apply {
-                                    setDataAndType(Uri.fromFile(path), "resource/folder")
-                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                    addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                                }
-
-                                // StrictMode hack for the file:// folder URI (same as before)
-                                try {
-                                    val m = StrictMode::class.java.getMethod("disableDeathOnFileUriExposure")
-                                    m.invoke(null)
-                                } catch (e: Exception) {
-                                    e.printStackTrace()
-                                }
-
-                                // ✅ No setPackage(): system chooser offers ALL file managers
-                                try {
-                                    context.startActivity(Intent.createChooser(intent, "Open folder with"))
-                                } catch (e: ActivityNotFoundException) {
-                                    Toast.makeText(context, "No file manager found", Toast.LENGTH_SHORT).show()
-                                }
+                                onOpenFolder(path)
                             }
                             .show()
                     } else {
