@@ -1,0 +1,2 @@
+- Switched to pipelined SFTP upload/download for better speeds.
+- SSH optimizations.

@@ -707,11 +707,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
-        super.onCleared()
         _chatMessages.removeObserver(draftObserver)   // ← add this
         httpClient.close()
         lanHttpClient.close()
         lanTranscriptionHttpClient.close()
+        OpenRouterOAuthManager.cancelPending()
+        SshTestHelper.disconnectCached()
     }
 
 
@@ -2694,10 +2695,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                     }
                                 }
                             }
+                        } catch (e: CancellationException) {
+                            throw e
                         } catch (e: Exception) {
                             Log.e("ToolCall", "Error executing ssh_exec", e)
                             "Error executing ssh_exec: ${e.message}"
                         }
+
                     }
 
                     "sftp_transfer" -> {

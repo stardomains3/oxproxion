@@ -4,10 +4,12 @@ import android.util.Base64
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -20,11 +22,15 @@ import org.connectbot.sshlib.ConnectResult
 import org.connectbot.sshlib.HostKeyVerifier
 import org.connectbot.sshlib.PublicKey
 import org.connectbot.sshlib.SftpClient
+import org.connectbot.sshlib.SftpFileHandle
 import org.connectbot.sshlib.SftpOpenFlag
 import org.connectbot.sshlib.SftpResult
 import org.connectbot.sshlib.SftpStatusCode
 import org.connectbot.sshlib.SshClient
 import org.connectbot.sshlib.SshClientConfig
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.io.OutputStream
 import java.security.MessageDigest
@@ -38,13 +44,15 @@ import kotlin.time.Duration.Companion.milliseconds
 object SshTestHelper {
 
     private const val MAX_OUTPUT_CHARS = 12_000
+    private const val MAX_OUTPUT_BYTES = MAX_OUTPUT_CHARS * 4 + 4 // Worst-case UTF-8 byte ceiling
     private const val IDLE_TIMEOUT_MS = 3 * 60_000L // 3 minutes
-    private const val SFTP_CHUNK_SIZE = 32 * 1024 // 32 KiB for broad SFTP v3 compatibility
+    private const val SFTP_CHUNK_SIZE = 64 * 1024 // 64 KiB chunks
+    private const val SFTP_PIPELINE_DEPTH = 8 // 8 x 64 KiB = 512 KiB in flight
     private const val POSIX_FILE_TYPE_MASK = 0xF000
     private const val POSIX_DIR_TYPE = 0x4000
 
     const val DEFAULT_SFTP_TIMEOUT_MS = 5 * 60_000L // 5 minutes
-    const val DEFAULT_MAX_SFTP_BYTES = 500L * 1024L * 1024L // 500 MiB
+    const val DEFAULT_MAX_SFTP_BYTES = 100L * 1024L * 1024L // 100 MiB (raise to 250 MiB if needed)
 
     private val poolScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val poolMutex = Mutex()
@@ -52,6 +60,17 @@ object SshTestHelper {
     private var cachedProfileKey: String? = null
     private var disconnectObserverJob: Job? = null
     private var idleDisconnectJob: Job? = null
+
+    private class PendingWrite(
+        val offset: Long,
+        val deferred: Deferred<SftpResult<*>>
+    )
+
+    private class PendingRead(
+        val offset: Long,
+        val requestedLength: Int,
+        val deferred: Deferred<SftpResult<ByteArray?>>
+    )
 
     private fun profileCacheKey(profile: SshProfile): String =
         "${profile.id}|${profile.host}|${profile.port}|${profile.username}|${profile.hostKeyFingerprint}"
@@ -74,10 +93,12 @@ object SshTestHelper {
         cachedClient = null
         cachedProfileKey = null
         if (client != null) {
-            try {
-                client.disconnect()
-            } catch (_: Exception) {
-                // Ignore disconnect cleanup errors
+            withContext(NonCancellable) {
+                try {
+                    client.disconnect()
+                } catch (_: Exception) {
+                    // Ignore disconnect cleanup errors
+                }
             }
         }
     }
@@ -152,6 +173,7 @@ object SshTestHelper {
         var capturedHostKey: HostKeyInfo? = null
         var newlyTrusted = false
         var mismatchDetected: HostKeyInfo? = null
+        val isTofu = savedFingerprint.isNullOrBlank()
 
         val verifier = object : HostKeyVerifier {
             override suspend fun verify(key: PublicKey): Boolean {
@@ -159,7 +181,7 @@ object SshTestHelper {
                 capturedHostKey = info
 
                 return when {
-                    savedFingerprint.isNullOrBlank() -> {
+                    isTofu -> {
                         val trusted = onPromptTrustHost(info)
                         if (trusted) newlyTrusted = true
                         trusted
@@ -174,18 +196,23 @@ object SshTestHelper {
             }
         }
 
-        val client = SshClient(
-            host = host,
-            port = port,
+        val client = SshClient(SshClientConfig {
+            this.host = host
+            this.port = port
             hostKeyVerifier = verifier
-        )
+            handshakeTimeoutMs = if (isTofu) 0 else 30_000
+            disconnectTimeoutMs = 3_000
+        })
+
+        // Give the user up to 2 minutes to inspect/approve a first-time TOFU fingerprint
+        val connectTimeoutMs = if (isTofu) maxOf(timeoutMs, 120_000L) else timeoutMs
 
         try {
-            val connectResult = withTimeoutOrNull(timeoutMs.milliseconds) {
+            val connectResult = withTimeoutOrNull(connectTimeoutMs.milliseconds) {
                 client.connect()
             } ?: return@withContext TestOutcome.Failure(
                 stage = "Connect",
-                detail = "Timed out after ${timeoutMs / 1000}s connecting to $host:$port."
+                detail = "Timed out after ${connectTimeoutMs / 1000}s connecting to $host:$port."
             )
 
             if (connectResult !is ConnectResult.Success) {
@@ -195,7 +222,7 @@ object SshTestHelper {
                         actual = actual
                     )
                 }
-                if (capturedHostKey != null && savedFingerprint.isNullOrBlank() && !newlyTrusted) {
+                if (capturedHostKey != null && isTofu && !newlyTrusted) {
                     return@withContext TestOutcome.HostKeyRejected(capturedHostKey)
                 }
                 return@withContext TestOutcome.Failure(
@@ -236,16 +263,20 @@ object SshTestHelper {
                             "Android may need BouncyCastle (bcprov-jdk18on 1.84+) registered as a fallback JCA provider."
                 )
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             TestOutcome.Failure(
                 stage = "Error",
                 detail = "${e::class.simpleName}: ${e.message ?: "Unknown error"}"
             )
         } finally {
-            try {
-                client.disconnect()
-            } catch (_: Exception) {
-                // Ignore disconnect cleanup errors
+            withContext(NonCancellable) {
+                try {
+                    client.disconnect()
+                } catch (_: Exception) {
+                    // Ignore disconnect cleanup errors
+                }
             }
         }
     }
@@ -274,120 +305,150 @@ object SshTestHelper {
             idleDisconnectJob?.cancel()
             idleDisconnectJob = null
 
-            val result = withTimeoutOrNull(timeoutMs.milliseconds) {
-                var client: SshClient? = cachedClient?.takeIf { cachedProfileKey == targetKey }
-                var reused = client != null
+            val result = try {
+                withTimeoutOrNull(timeoutMs.milliseconds) {
+                    var client: SshClient? = cachedClient?.takeIf { cachedProfileKey == targetKey }
+                    val reused = client != null
 
-                if (!reused) {
-                    disconnectCachedLocked()
-                    val [freshClient, connectError] = connectAndAuthPinned(
-                        profile = profile,
-                        expectedFingerprint = expectedFingerprint,
-                        privateKeyData = privateKeyData,
-                        passphrase = passphrase
-                    )
-                    if (freshClient == null) {
-                        return@withTimeoutOrNull connectError ?: "SSH connection failed."
-                    }
-                    client = freshClient
-                    cacheClientLocked(freshClient, targetKey)
-                }
-
-                // Open a session channel; if a cached connection silently died, reconnect once
-                var session = try {
-                    client!!.openSession()
-                } catch (_: Exception) {
-                    null
-                }
-
-                if (session == null && reused) {
-                    disconnectCachedLocked()
-                    val [freshClient, connectError] = connectAndAuthPinned(
-                        profile = profile,
-                        expectedFingerprint = expectedFingerprint,
-                        privateKeyData = privateKeyData,
-                        passphrase = passphrase
-                    )
-                    if (freshClient == null) {
-                        return@withTimeoutOrNull connectError ?: "SSH reconnection failed."
-                    }
-                    client = freshClient
-                    cacheClientLocked(freshClient, targetKey)
-                    session = try {
-                        freshClient.openSession()
-                    } catch (e: Exception) {
+                    if (!reused) {
                         disconnectCachedLocked()
-                        return@withTimeoutOrNull "SSH error: Failed to open remote session (${e.message})."
-                    }
-                }
-
-                if (session == null) {
-                    disconnectCachedLocked()
-                    return@withTimeoutOrNull "SSH error: Failed to open remote session."
-                }
-
-                try {
-                    val execAccepted = session.requestExec(command)
-                    if (!execAccepted) {
-                        return@withTimeoutOrNull "SSH error: Server rejected exec request."
+                        val [freshClient, connectError] = connectAndAuthPinned(
+                            profile = profile,
+                            expectedFingerprint = expectedFingerprint,
+                            privateKeyData = privateKeyData,
+                            passphrase = passphrase
+                        )
+                        if (freshClient == null) {
+                            return@withTimeoutOrNull connectError ?: "SSH connection failed."
+                        }
+                        client = freshClient
+                        cacheClientLocked(freshClient, targetKey)
                     }
 
-                    val stdoutBuf = StringBuilder()
-                    val stderrBuf = StringBuilder()
-                    var stdoutTruncated = false
-                    var stderrTruncated = false
+                    // Open a session channel; if a cached connection silently died, reconnect once
+                    var session = try {
+                        client.openSession()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        null
+                    }
 
-                    coroutineScope {
-                        val errJob = launch {
-                            for (chunk in session.stderr) {
-                                if (stderrBuf.length < MAX_OUTPUT_CHARS) {
-                                    val remaining = MAX_OUTPUT_CHARS - stderrBuf.length
-                                    val text = chunk.toString(Charsets.UTF_8)
-                                    stderrBuf.append(text.take(remaining))
-                                    if (text.length > remaining) stderrTruncated = true
-                                } else {
-                                    stderrTruncated = true
+                    if (session == null && reused) {
+                        disconnectCachedLocked()
+                        val [freshClient, connectError] = connectAndAuthPinned(
+                            profile = profile,
+                            expectedFingerprint = expectedFingerprint,
+                            privateKeyData = privateKeyData,
+                            passphrase = passphrase
+                        )
+                        if (freshClient == null) {
+                            return@withTimeoutOrNull connectError ?: "SSH reconnection failed."
+                        }
+                        // client = freshClient
+                        cacheClientLocked(freshClient, targetKey)
+                        session = try {
+                            freshClient.openSession()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            disconnectCachedLocked()
+                            return@withTimeoutOrNull "SSH error: Failed to open remote session (${e.message})."
+                        }
+                    }
+
+                    if (session == null) {
+                        disconnectCachedLocked()
+                        return@withTimeoutOrNull "SSH error: Failed to open remote session."
+                    }
+
+                    try {
+                        val execAccepted = session.requestExec(command)
+                        if (!execAccepted) {
+                            return@withTimeoutOrNull "SSH error: Server rejected exec request."
+                        }
+
+                        val stdoutBytes = ByteArrayOutputStream()
+                        val stderrBytes = ByteArrayOutputStream()
+                        var stdoutTruncated = false
+                        var stderrTruncated = false
+
+                        coroutineScope {
+                            val errJob = launch {
+                                for (chunk in session.stderr) {
+                                    if (stderrBytes.size() < MAX_OUTPUT_BYTES) {
+                                        val remaining = MAX_OUTPUT_BYTES - stderrBytes.size()
+                                        val toWrite = minOf(chunk.size, remaining)
+                                        stderrBytes.write(chunk, 0, toWrite)
+                                        if (chunk.size > remaining) stderrTruncated = true
+                                    } else {
+                                        stderrTruncated = true
+                                    }
                                 }
                             }
+
+                            for (chunk in session.stdout) {
+                                if (stdoutBytes.size() < MAX_OUTPUT_BYTES) {
+                                    val remaining = MAX_OUTPUT_BYTES - stdoutBytes.size()
+                                    val toWrite = minOf(chunk.size, remaining)
+                                    stdoutBytes.write(chunk, 0, toWrite)
+                                    if (chunk.size > remaining) stdoutTruncated = true
+                                } else {
+                                    stdoutTruncated = true
+                                }
+                            }
+                            errJob.join()
                         }
 
-                        for (chunk in session.stdout) {
-                            if (stdoutBuf.length < MAX_OUTPUT_CHARS) {
-                                val remaining = MAX_OUTPUT_CHARS - stdoutBuf.length
-                                val text = chunk.toString(Charsets.UTF_8)
-                                stdoutBuf.append(text.take(remaining))
-                                if (text.length > remaining) stdoutTruncated = true
-                            } else {
-                                stdoutTruncated = true
+                        val rawStdout = stdoutBytes.toByteArray().toString(Charsets.UTF_8)
+                        val stdoutText = if (rawStdout.length > MAX_OUTPUT_CHARS) {
+                            stdoutTruncated = true
+                            rawStdout.take(MAX_OUTPUT_CHARS)
+                        } else {
+                            rawStdout
+                        }
+
+                        val rawStderr = stderrBytes.toByteArray().toString(Charsets.UTF_8)
+                        val stderrText = if (rawStderr.length > MAX_OUTPUT_CHARS) {
+                            stderrTruncated = true
+                            rawStderr.take(MAX_OUTPUT_CHARS)
+                        } else {
+                            rawStderr
+                        }
+
+                        val exitInfo = session.exitInfo.await()
+                        buildString {
+                            append("host: ").append(profile.displayName()).append('\n')
+                            if (exitInfo != null) {
+                                append("exit: ").append(exitInfo).append('\n')
+                            }
+                            append("stdout:\n")
+                            append(if (stdoutText.isEmpty()) "(empty)" else stdoutText)
+                            if (stdoutTruncated) append("\n...[stdout truncated at $MAX_OUTPUT_CHARS chars]")
+                            if (stderrText.isNotEmpty()) {
+                                append("\nstderr:\n").append(stderrText)
+                                if (stderrTruncated) append("\n...[stderr truncated at $MAX_OUTPUT_CHARS chars]")
                             }
                         }
-                        errJob.join()
-                    }
-
-                    val exitInfo = session.exitInfo.await()
-                    buildString {
-                        append("host: ").append(profile.displayName()).append('\n')
-                        if (exitInfo != null) {
-                            append("exit: ").append(exitInfo).append('\n')
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        disconnectCachedLocked()
+                        "SSH error (${e::class.simpleName}): ${e.message ?: "Unknown error"}"
+                    } finally {
+                        withContext(NonCancellable) {
+                            try {
+                                session.close()
+                            } catch (_: Exception) {
+                                // Ignore channel close errors
+                            }
                         }
-                        append("stdout:\n")
-                        append(if (stdoutBuf.isEmpty()) "(empty)" else stdoutBuf.toString())
-                        if (stdoutTruncated) append("\n...[stdout truncated at $MAX_OUTPUT_CHARS chars]")
-                        if (stderrBuf.isNotEmpty()) {
-                            append("\nstderr:\n").append(stderrBuf.toString())
-                            if (stderrTruncated) append("\n...[stderr truncated at $MAX_OUTPUT_CHARS chars]")
-                        }
-                    }
-                } catch (e: Exception) {
-                    disconnectCachedLocked()
-                    "SSH error (${e::class.simpleName}): ${e.message ?: "Unknown error"}"
-                } finally {
-                    try {
-                        session.close()
-                    } catch (_: Exception) {
-                        // Ignore channel close errors
                     }
                 }
+            } catch (e: CancellationException) {
+                // External cancellation (e.g. user stopped generation)
+                cachedClient?.let { scheduleIdleDisconnectLocked(it) }
+                throw e
             }
 
             if (result == null) {
@@ -404,9 +465,9 @@ object SshTestHelper {
 
     /**
      * Uploads a file from Android via [openSource] to [remotePath] over SFTP on a verified
-     * [profile] using strict host-key pinning and the shared cached SSH connection.
+     * [profile] using strict host-key pinning, pipelined writes, and the shared cached SSH connection.
      *
-     * Safety-minded v1 defaults:
+     * Safety-minded defaults:
      * - Refuses to overwrite an existing remote path (stat check + EXCLUDE flag).
      * - Enforces [maxBytes] cap during streaming.
      * - Attempts best-effort removal of partially uploaded files if transfer fails.
@@ -434,7 +495,7 @@ object SshTestHelper {
             return@withPooledSftp "SFTP error: Local file '$localDisplayPath' (${formatBytes(expectedLocalSize)}) exceeds the ${formatBytes(maxBytes)} transfer limit."
         }
 
-        // Reject if destination already exists (no overwrites in v1)
+        // Reject if destination already exists (no overwrites)
         when (val statRes = sftp.stat(resolvedRemote)) {
             is SftpResult.Success -> {
                 return@withPooledSftp "SFTP error: Remote path '$resolvedRemote' already exists. Overwriting is disabled; choose a new remote filename."
@@ -458,17 +519,18 @@ object SshTestHelper {
 
         var remoteCreated = false
         var transferSucceeded = false
-        var handle: org.connectbot.sshlib.SftpFileHandle? = null
+        var handle: SftpFileHandle? = null
 
         try {
-            inputStream.use { input ->
+            BufferedInputStream(inputStream, SFTP_CHUNK_SIZE).use { input ->
                 val openResult = sftp.open(
                     path = resolvedRemote,
                     flags = setOf(SftpOpenFlag.WRITE, SftpOpenFlag.CREATE, SftpOpenFlag.EXCLUDE)
                 )
-                handle = when (openResult) {
+                val openHandle = when (openResult) {
                     is SftpResult.Success -> {
                         remoteCreated = true
+                        handle = openResult.value
                         openResult.value
                     }
                     else -> {
@@ -479,24 +541,63 @@ object SshTestHelper {
                 val buffer = ByteArray(SFTP_CHUNK_SIZE)
                 var offset = 0L
 
-                while (true) {
-                    val bytesRead = input.read(buffer)
-                    if (bytesRead <= 0) break
+                val uploadError: String? = coroutineScope {
+                    val inFlight = ArrayDeque<PendingWrite>(SFTP_PIPELINE_DEPTH)
 
-                    if (offset + bytesRead > maxBytes) {
-                        return@withPooledSftp "SFTP error: Upload aborted because '$localDisplayPath' exceeded the ${formatBytes(maxBytes)} transfer limit."
+                    suspend fun awaitOldest(): String? {
+                        val pending = inFlight.removeFirst()
+                        val writeResult = pending.deferred.await()
+                        return if (writeResult is SftpResult.Success) {
+                            null
+                        } else {
+                            "SFTP error writing to '$resolvedRemote' at offset ${pending.offset}: ${formatSftpError(writeResult)}"
+                        }
                     }
 
-                    val chunk = if (bytesRead == buffer.size) buffer.copyOf() else buffer.copyOf(bytesRead)
-                    when (val writeResult = sftp.write(handle!!, offset, chunk)) {
-                        is SftpResult.Success -> offset += bytesRead
-                        else -> {
-                            return@withPooledSftp "SFTP error writing to '$resolvedRemote' at offset $offset: ${formatSftpError(writeResult)}"
+                    try {
+                        while (true) {
+                            val bytesRead = input.read(buffer)
+                            if (bytesRead <= 0) break
+
+                            if (offset + bytesRead > maxBytes) {
+                                return@coroutineScope "SFTP error: Upload aborted because '$localDisplayPath' exceeded the ${formatBytes(maxBytes)} transfer limit."
+                            }
+
+                            val chunkOffset = offset
+                            val chunk = buffer.copyOf(bytesRead)
+                            offset += bytesRead
+
+                            inFlight.addLast(
+                                PendingWrite(
+                                    offset = chunkOffset,
+                                    deferred = async { sftp.write(openHandle, chunkOffset, chunk) }
+                                )
+                            )
+
+                            if (inFlight.size >= SFTP_PIPELINE_DEPTH) {
+                                val err = awaitOldest()
+                                if (err != null) return@coroutineScope err
+                            }
+                        }
+
+                        while (inFlight.isNotEmpty()) {
+                            val err = awaitOldest()
+                            if (err != null) return@coroutineScope err
+                        }
+
+                        null
+                    } finally {
+                        for (pending in inFlight) {
+                            pending.deferred.cancel()
                         }
                     }
                 }
 
-                val closeHandleResult = sftp.close(handle!!)
+                if (uploadError != null) {
+                    return@withPooledSftp uploadError
+                }
+
+                val closeHandleResult = sftp.close(openHandle)
                 handle = null
                 if (closeHandleResult !is SftpResult.Success) {
                     return@withPooledSftp "SFTP error finalizing remote file '$resolvedRemote': ${formatSftpError(closeHandleResult)}"
@@ -533,9 +634,10 @@ object SshTestHelper {
     }
 
     /**
-     * Downloads [remotePath] over SFTP on a verified [profile] into Android SAF via [openDestination].
+     * Downloads [remotePath] over SFTP on a verified [profile] into Android SAF via [openDestination]
+     * using pipelined reads with automatic short-read gap recovery.
      *
-     * Safety-minded v1 defaults:
+     * Safety-minded defaults:
      * - Verifies the remote file exists, is not a directory, and is within [maxBytes] BEFORE
      *   calling [openDestination] (so no empty/partial SAF file or folder is created on failure).
      * - Calls [cleanupPartial] if the transfer fails or is cancelled after [openDestination] opens.
@@ -585,35 +687,120 @@ object SshTestHelper {
         var outputStream: OutputStream? = null
 
         try {
-            outputStream = try {
+            val rawStream = try {
                 openDestination()
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 return@withPooledSftp "SFTP error: Could not create local file '$localDisplayPath' (${e.message ?: "Unknown error"})."
             }
 
-            if (outputStream == null) {
+            if (rawStream == null) {
                 return@withPooledSftp "SFTP error: Could not open output stream for local file '$localDisplayPath'."
             }
+            outputStream = BufferedOutputStream(rawStream, SFTP_CHUNK_SIZE)
             destinationOpened = true
 
-            var offset = 0L
+            var totalWritten = 0L
             outputStream.use { output ->
-                while (true) {
-                    val data = when (val readRes = sftp.read(handle, offset, SFTP_CHUNK_SIZE)) {
-                        is SftpResult.Success -> readRes.value
-                        else -> {
-                            return@withPooledSftp "SFTP error reading '$resolvedRemote' at offset $offset: ${formatSftpError(readRes)}"
+                val downloadError: String? = coroutineScope {
+                    val inFlight = ArrayDeque<PendingRead>(SFTP_PIPELINE_DEPTH)
+                    var readChunkSize = SFTP_CHUNK_SIZE
+                    var nextOffset = 0L
+
+                    fun scheduleToTarget() {
+                        while (true) {
+                            val targetDepth = when {
+                                remoteSize == null -> SFTP_PIPELINE_DEPTH
+                                remoteSize <= 0L -> 1
+                                nextOffset >= remoteSize -> 1
+                                else -> SFTP_PIPELINE_DEPTH
+                            }
+                            if (inFlight.size >= targetDepth) break
+
+                            val reqOffset = nextOffset
+                            val reqLen = readChunkSize
+                            nextOffset += reqLen
+                            inFlight.addLast(
+                                PendingRead(
+                                    offset = reqOffset,
+                                    requestedLength = reqLen,
+                                    deferred = async { sftp.read(handle, reqOffset, reqLen) }
+                                )
+                            )
                         }
                     }
-                    if (data == null || data.isEmpty()) break
 
-                    if (offset + data.size > maxBytes) {
-                        return@withPooledSftp "SFTP error: Download aborted because '$resolvedRemote' exceeded the ${formatBytes(maxBytes)} transfer limit."
+                    try {
+                        scheduleToTarget()
+
+                        while (inFlight.isNotEmpty()) {
+                            val pending = inFlight.removeFirst()
+                            val data = when (val readRes = pending.deferred.await()) {
+                                is SftpResult.Success -> readRes.value
+                                else -> {
+                                    return@coroutineScope "SFTP error reading '$resolvedRemote' at offset ${pending.offset}: ${formatSftpError(readRes)}"
+                                }
+                            }
+
+                            if (data == null || data.isEmpty()) {
+                                break
+                            }
+
+                            if (totalWritten + data.size > maxBytes) {
+                                return@coroutineScope "SFTP error: Download aborted because '$resolvedRemote' exceeded the ${formatBytes(maxBytes)} transfer limit."
+                            }
+
+                            output.write(data)
+                            totalWritten += data.size
+
+                            if (data.size < pending.requestedLength) {
+                                // Either EOF or a server-capped short read: fill any remaining gap
+                                // before the next pipelined offset so bytes are never skipped.
+                                var gapOffset = pending.offset + data.size
+                                val chunkEnd = pending.offset + pending.requestedLength
+                                var hitEof = false
+
+                                while (gapOffset < chunkEnd) {
+                                    val gapLen = (chunkEnd - gapOffset).toInt()
+                                    val gapData = when (val gapRes = sftp.read(handle, gapOffset, gapLen)) {
+                                        is SftpResult.Success -> gapRes.value
+                                        else -> {
+                                            return@coroutineScope "SFTP error reading '$resolvedRemote' at offset $gapOffset: ${formatSftpError(gapRes)}"
+                                        }
+                                    }
+                                    if (gapData == null || gapData.isEmpty()) {
+                                        hitEof = true
+                                        break
+                                    }
+                                    if (totalWritten + gapData.size > maxBytes) {
+                                        return@coroutineScope "SFTP error: Download aborted because '$resolvedRemote' exceeded the ${formatBytes(maxBytes)} transfer limit."
+                                    }
+                                    output.write(gapData)
+                                    totalWritten += gapData.size
+                                    gapOffset += gapData.size
+                                }
+
+                                if (hitEof) {
+                                    break
+                                } else {
+                                    // Match the server's read cap for future pipelined requests
+                                    readChunkSize = data.size.coerceIn(4 * 1024, SFTP_CHUNK_SIZE)
+                                }
+                            }
+
+                            scheduleToTarget()
+                        }
+
+                        null
+                    } finally {
+                        for (pending in inFlight) {
+                            pending.deferred.cancel()
+                        }
                     }
+                }
 
-                    output.write(data)
-                    offset += data.size
+                if (downloadError != null) {
+                    return@withPooledSftp downloadError
                 }
                 output.flush()
             }
@@ -624,7 +811,7 @@ object SshTestHelper {
             "SFTP download complete from ${profile.displayName()}:\n" +
                     "from (remote): $resolvedRemote\n" +
                     "to (SAF): $savedPath\n" +
-                    "size: ${formatBytes(offset)} ($offset bytes)"
+                    "size: ${formatBytes(totalWritten)} ($totalWritten bytes)"
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -677,7 +864,7 @@ object SshTestHelper {
 
                     if (!reused) {
                         disconnectCachedLocked()
-                        val (freshClient, connectError) = connectAndAuthPinned(
+                        val [freshClient, connectError] = connectAndAuthPinned(
                             profile = profile,
                             expectedFingerprint = expectedFingerprint,
                             privateKeyData = privateKeyData,
@@ -691,7 +878,7 @@ object SshTestHelper {
                     }
 
                     var sftpResult = try {
-                        client!!.openSftp()
+                        client.openSftp()
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -705,7 +892,7 @@ object SshTestHelper {
 
                     if (shouldReconnect) {
                         disconnectCachedLocked()
-                        val (freshClient, connectError) = connectAndAuthPinned(
+                        val [freshClient, connectError] = connectAndAuthPinned(
                             profile = profile,
                             expectedFingerprint = expectedFingerprint,
                             privateKeyData = privateKeyData,
@@ -832,13 +1019,21 @@ object SshTestHelper {
             port = profile.port
             hostKeyVerifier = verifier
             autoDisconnectOnLastChannelClose = false
+            handshakeTimeoutMs = 20_000
+            disconnectTimeoutMs = 3_000
+            enableCompression = false
+            environment = mapOf("LANG" to "en_US.UTF-8")
+            sessionWindowSize = 256 * 1024     // 256 KiB (exec output is capped at 12k chars)
+            sftpWindowSize = 2 * 1024 * 1024   // 2 MiB (4x the 512 KiB pipeline in flight)
         }
         val client = SshClient(config)
 
         return try {
             val connectResult = client.connect()
             if (connectResult !is ConnectResult.Success) {
-                client.disconnect()
+                withContext(NonCancellable) {
+                    try { client.disconnect() } catch (_: Exception) {}
+                }
                 val msg = mismatchDetail?.let {
                     "SSH error: Host key mismatch — connection aborted. ($it)"
                 } ?: "SSH connection failed: $connectResult"
@@ -851,16 +1046,21 @@ object SshTestHelper {
                 passphrase = passphrase?.takeIf { it.isNotEmpty() }
             )
             if (authResult !is AuthResult.Success) {
-                client.disconnect()
+                withContext(NonCancellable) {
+                    try { client.disconnect() } catch (_: Exception) {}
+                }
                 return null to "SSH authentication failed: $authResult"
             }
 
             client to null
+        } catch (e: CancellationException) {
+            withContext(NonCancellable) {
+                try { client.disconnect() } catch (_: Exception) {}
+            }
+            throw e
         } catch (e: Exception) {
-            try {
-                client.disconnect()
-            } catch (_: Exception) {
-                // Ignore disconnect cleanup errors
+            withContext(NonCancellable) {
+                try { client.disconnect() } catch (_: Exception) {}
             }
             null to "SSH error (${e::class.simpleName}): ${e.message ?: "Unknown error"}"
         }
