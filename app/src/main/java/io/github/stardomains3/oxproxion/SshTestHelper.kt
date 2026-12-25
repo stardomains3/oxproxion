@@ -45,7 +45,7 @@ object SshTestHelper {
 
     private const val MAX_OUTPUT_CHARS = 12_000
     private const val MAX_OUTPUT_BYTES = MAX_OUTPUT_CHARS * 4 + 4 // Worst-case UTF-8 byte ceiling
-    private const val IDLE_TIMEOUT_MS = 3 * 60_000L // 3 minutes
+    private const val IDLE_TIMEOUT_MS = 2 * 60_000L // 2 minutes
     private const val SFTP_CHUNK_SIZE = 64 * 1024 // 64 KiB chunks
     private const val SFTP_PIPELINE_DEPTH = 8 // 8 x 64 KiB = 512 KiB in flight
     private const val POSIX_FILE_TYPE_MASK = 0xF000
@@ -291,7 +291,8 @@ object SshTestHelper {
         privateKeyData: ByteArray,
         passphrase: String?,
         command: String,
-        timeoutMs: Long = 30_000L
+        timeoutMs: Long = 30_000L,
+        disconnectAfter: Boolean = false
     ): String = withContext(Dispatchers.IO) {
         val expectedFingerprint = profile.hostKeyFingerprint
         if (!profile.verified || expectedFingerprint.isNullOrBlank()) {
@@ -452,14 +453,16 @@ object SshTestHelper {
             }
 
             if (result == null) {
-                // Command timed out — drop the connection so nothing hangs in a bad state
                 disconnectCachedLocked()
                 "SSH error: Command timed out after ${timeoutMs / 1000}s."
+            } else if (disconnectAfter) {
+                disconnectCachedLocked()
+                result
             } else {
-                // Reset the 3-minute idle disconnect timer if the connection is still cached
                 cachedClient?.let { scheduleIdleDisconnectLocked(it) }
                 result
             }
+
         }
     }
 
@@ -481,12 +484,14 @@ object SshTestHelper {
         expectedLocalSize: Long? = null,
         maxBytes: Long = DEFAULT_MAX_SFTP_BYTES,
         timeoutMs: Long = DEFAULT_SFTP_TIMEOUT_MS,
-        openSource: () -> InputStream?
+        openSource: () -> InputStream?,
+        disconnectAfter: Boolean = false
     ): String = withPooledSftp(
         profile = profile,
         privateKeyData = privateKeyData,
         passphrase = passphrase,
-        timeoutMs = timeoutMs
+        timeoutMs = timeoutMs,
+        disconnectAfter = disconnectAfter
     ) { sftp ->
         val resolvedRemote = resolveRemotePath(sftp, remotePath)
             ?: return@withPooledSftp "SFTP error: Invalid remote path '$remotePath'."
@@ -652,12 +657,14 @@ object SshTestHelper {
         timeoutMs: Long = DEFAULT_SFTP_TIMEOUT_MS,
         openDestination: () -> OutputStream?,
         cleanupPartial: suspend () -> Unit,
+        disconnectAfter: Boolean = false,
         describeSavedPath: () -> String = { localDisplayPath }
     ): String = withPooledSftp(
         profile = profile,
         privateKeyData = privateKeyData,
         passphrase = passphrase,
-        timeoutMs = timeoutMs
+        timeoutMs = timeoutMs,
+        disconnectAfter = disconnectAfter
     ) { sftp ->
         val resolvedRemote = resolveRemotePath(sftp, remotePath)
             ?: return@withPooledSftp "SFTP error: Invalid remote path '$remotePath'."
@@ -844,7 +851,8 @@ object SshTestHelper {
         privateKeyData: ByteArray,
         passphrase: String?,
         timeoutMs: Long,
-        block: suspend (SftpClient) -> String
+        disconnectAfter: Boolean = false,
+        block: suspend (SftpClient) -> String,
     ): String = withContext(Dispatchers.IO) {
         val expectedFingerprint = profile.hostKeyFingerprint
         if (!profile.verified || expectedFingerprint.isNullOrBlank()) {
@@ -940,6 +948,9 @@ object SshTestHelper {
             if (result == null) {
                 disconnectCachedLocked()
                 "SFTP error: Transfer timed out after ${timeoutMs / 1000}s."
+            } else if (disconnectAfter) {
+                disconnectCachedLocked()
+                result
             } else {
                 cachedClient?.let { scheduleIdleDisconnectLocked(it) }
                 result

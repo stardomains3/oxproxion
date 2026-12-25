@@ -80,11 +80,13 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -591,6 +593,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     // var runningCost: Double = 0.0 // Updated on successful responses
 
     companion object {
+        const val USER_INTERRUPTED_TEXT = "User interrupted."
         //  private const val TIMEOUT_MS = 300_000L
         val THINKING_MESSAGE = FlexibleMessage(
             role = "assistant",
@@ -863,6 +866,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     fun loadChat(sessionId: Long) {
         //  generatedImages.clear()
+        cancelInFlightSilently()
         _isChatLoading.value = true
         viewModelScope.launch {
             try {
@@ -1071,6 +1075,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         lanFetchJob?.cancel()
         approvalDeferred?.cancel()   // NEW: wakes a suspended await() with CancellationException
         approvalDeferred = null      // NEW
+        finalizeUserInterruption()
     }
 
     /** Cancels ONLY the LAN models list fetch. Never touches the chat request. */
@@ -1078,7 +1083,60 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         lanFetchJob?.cancel()
         lanFetchJob = null
     }
+    private fun finalizeUserInterruption() {
+        updateMessages { list ->
+            // 1. Replace any dangling "working..." placeholders with "User interrupted."
+            for (i in list.indices) {
+                val msg = list[i]
+                if (msg.role == "assistant" && getMessageText(msg.content) == "working...") {
+                    list[i] = msg.copy(
+                        content = JsonPrimitive(USER_INTERRUPTED_TEXT),
+                        reasoning = null
+                    )
+                }
+            }
 
+            // 2. If the last non-interrupted assistant message has unanswered tool_calls,
+            //    insert cancellation tool results immediately after it.
+            val lastToolCallIdx = list.indexOfLast {
+                it.role == "assistant" && !it.toolCalls.isNullOrEmpty()
+            }
+            if (lastToolCallIdx != -1) {
+                val toolCalls = list[lastToolCallIdx].toolCalls.orEmpty()
+                val answeredIds = list
+                    .drop(lastToolCallIdx + 1)
+                    .takeWhile { it.role == "tool" }
+                    .mapNotNull { it.toolCallId }
+                    .toSet()
+
+                val missing = toolCalls
+                    .filter { it.id.isNotBlank() && it.id !in answeredIds }
+                    .map { tc ->
+                        FlexibleMessage(
+                            role = "tool",
+                            content = JsonPrimitive("Cancelled by user before completion."),
+                            toolCallId = tc.id
+                        )
+                    }
+
+                if (missing.isNotEmpty()) {
+                    list.addAll(lastToolCallIdx + 1, missing)
+                }
+            }
+
+            // 3. Ensure there is a visible "User interrupted." bubble if we stopped
+            //    mid-tool-call (where no "working..." bubble was on screen).
+            val lastVisible = list.lastOrNull { it.role != "tool" }
+            if (lastVisible != null && getMessageText(lastVisible.content) != USER_INTERRUPTED_TEXT) {
+                list.add(
+                    FlexibleMessage(
+                        role = "assistant",
+                        content = JsonPrimitive(USER_INTERRUPTED_TEXT)
+                    )
+                )
+            }
+        }
+    }
     private var toolCallsHandledForTurn = false
     private var toolRecursionDepth = 0
     fun sendUserMessage(
@@ -2440,6 +2498,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                 put("type", "integer")
                                 put("description", "Optional command timeout in seconds (default 30, range 5-120).")
                             }
+                            putJsonObject("disconnect_after") {
+                                put("type", "boolean")
+                                put("description", "Optional. If true, closes the SSH connection immediately after this call finishes instead of keeping it open for 3 minutes.")
+                            }
                         }
                         putJsonArray("required") { add(JsonPrimitive("command")) }
                     }
@@ -2452,7 +2514,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     description = run {
                         val activeHost = sharedPreferencesHelper.getActiveVerifiedSshProfile()?.displayName()
                         val hostNote = if (!activeHost.isNullOrBlank()) " with '$activeHost'" else ""
-                        "Transfers a single file (binary or text, max 500 MB) over SFTP$hostNote between the Android Download/oxproxion SAF workspace and any accessible path on the remote host. " +
+                        "Transfers a single file (binary or text, max 100 MB) over SFTP$hostNote between the Android Download/oxproxion SAF workspace and any accessible path on the remote host. " +
                                 "Overwriting is disabled on both sides; if the destination exists, the transfer is rejected. Missing parent folders in the Android workspace are created automatically on download. " +
                                 "Timeout is 5 minutes. Use 'list_oxproxion_files' or 'ssh_exec' first if you need to discover exact paths."
                     },
@@ -2662,6 +2724,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val resultCache = mutableMapOf<String, String>()
 
         for (toolCall in uniqueToolCalls) {  // Now looping over uniques only
+            if (!currentCoroutineContext().isActive) {
+                throw CancellationException("Cancelled by user")
+            }
             val toolName = toolCall.function.name
             val result: String = if (enabledToolNames != null && toolName !in enabledToolNames) {
                 "Error: Tool '$toolName' is disabled by the user."
@@ -2671,6 +2736,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         try {
                             val arguments = json.decodeFromString<JsonObject>(toolCall.function.arguments)
                             val command = arguments["command"]?.jsonPrimitive?.contentOrNull?.trim()
+                            val disconnectAfter = arguments["disconnect_after"]?.jsonPrimitive?.booleanOrNull ?: false
                             val timeoutSec = arguments["timeout_seconds"]?.jsonPrimitive?.intOrNull?.coerceIn(5, 120) ?: 30
 
                             if (command.isNullOrBlank()) {
@@ -2690,7 +2756,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                             privateKeyData = privateKeyText.toByteArray(Charsets.UTF_8),
                                             passphrase = passphrase,
                                             command = command,
-                                            timeoutMs = timeoutSec * 1000L
+                                            timeoutMs = timeoutSec * 1000L,
+                                            disconnectAfter = disconnectAfter
                                         )
                                     }
                                 }
@@ -2710,11 +2777,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                             val action = arguments["action"]?.jsonPrimitive?.contentOrNull?.trim()?.lowercase()
                             val localPath = arguments["local_path"]?.jsonPrimitive?.contentOrNull?.trim()
                             val remotePath = arguments["remote_path"]?.jsonPrimitive?.contentOrNull?.trim()
-
+                            val disconnectAfter = arguments["disconnect_after"]?.jsonPrimitive?.booleanOrNull ?: false
                             if (action.isNullOrBlank() || localPath.isNullOrBlank() || remotePath.isNullOrBlank()) {
                                 "Error: 'action' ('upload' or 'download'), 'local_path', and 'remote_path' are required."
                             } else {
-                                sftpTransferViaSaf(action, localPath, remotePath)
+                                sftpTransferViaSaf(action, localPath, remotePath, disconnectAfter)
                             }
                         } catch (e: CancellationException) {
                             throw e
@@ -6216,6 +6283,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun handleError(e: Throwable, thinkingMessage: FlexibleMessage?) {
+        if (e is CancellationException) return
         val errorMsg = when (e) {
             is ClientRequestException -> {
                 // Handle in a coroutine scope
@@ -6331,13 +6399,16 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun startNewChat() {
+        cancelInFlightSilently()
         _isChatLoading.value = true
         _chatMessages.value = emptyList()
         pendingUserImageUris = emptyList()
         currentSessionId = null
+        SshTestHelper.disconnectCached()
     }
 
     fun truncateHistory(startIndex: Int) {
+        cancelInFlightSilently()
         val current = _chatMessages.value?.toMutableList() ?: return
         if (startIndex >= 0 && startIndex < current.size) {
             current.subList(startIndex, current.size).clear()
@@ -6347,6 +6418,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     // NEW: Delete message at index and all after (like truncate, but starts at index)
     fun deleteMessageAt(index: Int) {
+        cancelInFlightSilently()
         val current = _chatMessages.value?.toMutableList() ?: return
         if (index >= 0 && index < current.size) {
             current.subList(index, current.size).clear()
@@ -6375,33 +6447,54 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             else msg.copy(reasoning = cleanReasoning, thinking = cleanThinking)
         }
 
-        // Repair pass: recover missing tool_call_ids by pairing tool messages
-        // with the preceding assistant message's tool_calls (by position).
-        var lastCalls: List<ToolCall>? = null
-        var toolIdx = 0
-        return cleaned.map { msg ->
-            when {
-                msg.role == "assistant" && !msg.toolCalls.isNullOrEmpty() -> {
-                    lastCalls = msg.toolCalls
-                    toolIdx = 0
-                    msg
-                }
+        val result = mutableListOf<FlexibleMessage>()
+        var i = 0
+        while (i < cleaned.size) {
+            val msg = cleaned[i]
+            if (msg.role == "assistant" && !msg.toolCalls.isNullOrEmpty()) {
+                result.add(msg)
+                val expectedCalls = msg.toolCalls
+                val answeredIds = mutableSetOf<String>()
+                var toolIdx = 0
+                i++
 
-                msg.role == "tool" -> {
-                    val id = msg.toolCallId?.takeIf { it.isNotBlank() }
-                        ?: lastCalls?.getOrNull(toolIdx)?.id?.takeIf { it.isNotBlank() }
+                // Collect and repair immediately following tool messages
+                while (i < cleaned.size && cleaned[i].role == "tool") {
+                    val toolMsg = cleaned[i]
+                    val id = toolMsg.toolCallId?.takeIf { it.isNotBlank() }
+                        ?: expectedCalls.getOrNull(toolIdx)?.id?.takeIf { it.isNotBlank() }
+                    if (id != null) {
+                        answeredIds.add(id)
+                        result.add(toolMsg.copy(toolCallId = id))
+                    }
                     toolIdx++
-                    if (id == null) msg.copy(role = "user", toolCallId = null)
-                    else msg.copy(toolCallId = id)
+                    i++
                 }
 
-                else -> {
-                    lastCalls = null
-                    msg
+                // Backfill any tool_call_id that never got a response
+                for (tc in expectedCalls) {
+                    if (tc.id.isNotBlank() && tc.id !in answeredIds) {
+                        result.add(
+                            FlexibleMessage(
+                                role = "tool",
+                                content = JsonPrimitive("Cancelled by user before completion."),
+                                toolCallId = tc.id
+                            )
+                        )
+                    }
                 }
+            } else if (msg.role == "tool") {
+                // Orphan tool message with no preceding tool_calls
+                result.add(msg.copy(role = "user", toolCallId = null))
+                i++
+            } else {
+                result.add(msg)
+                i++
             }
         }
+        return result
     }
+
 
     fun checkRemainingCredits() {
         viewModelScope.launch {
@@ -7351,6 +7444,15 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
         zip.close()
         return outputStream.toByteArray()
+    }
+    private fun cancelInFlightSilently() {
+        networkJob?.cancel()
+        networkJob = null
+        approvalDeferred?.cancel()
+        approvalDeferred = null
+        _isAwaitingResponse.value = false
+        toolCallsHandledForTurn = false
+        toolRecursionDepth = 0
     }
 
     private fun createEpubBytesold(title: String, contentHtml: String): ByteArray {
@@ -9433,7 +9535,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun sftpTransferViaSaf(
         action: String,
         localPath: String,
-        remotePath: String
+        remotePath: String,
+        disconnectAfter: Boolean
     ): String = withContext(Dispatchers.IO) {
         if (action != "upload" && action != "download") {
             return@withContext "SFTP error: Invalid action '$action'. Use 'upload' or 'download'."
@@ -9499,6 +9602,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 localDisplayPath = normalizedLocal,
                 remotePath = remotePath,
                 expectedLocalSize = localSize,
+                disconnectAfter = disconnectAfter,
                 openSource = { context.contentResolver.openInputStream(sourceFile.uri) }
             )
             _toastUiEvent.postValue(
@@ -9545,6 +9649,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             passphrase = passphrase,
             remotePath = remotePath,
             localDisplayPath = normalizedLocal,
+            disconnectAfter = disconnectAfter,
             openDestination = {
                 var destDir = rootDir
                 for (dirName in parentParts) {
@@ -9684,6 +9789,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         if (!isVpnActive()) return
         val tunnelName = sharedPreferencesHelper.getWgTunnelName()
         if (tunnelName.isBlank()) return
+        SshTestHelper.disconnectCached()
         sendTunnelIntent(tunnelName, up = false)
     }
 
@@ -9992,6 +10098,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         wgTunnelStartedByApp = false
+        SshTestHelper.disconnectCached()
         sendTunnelIntent(tunnelName, up = false)
         _toastUiEvent.postValue(Event("Stopping WireGuard tunnel: $tunnelName"))
     }

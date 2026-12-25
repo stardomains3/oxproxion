@@ -414,6 +414,8 @@ class HelpFragment : Fragment(R.layout.fragment_help) {
              *   The AI (whether local or via a provider like OpenRouter) can receive information obtained from your computer.
              *   We strongly recommend enabling Tool Approval in Settings so you review every command before it runs.
              *   You are solely responsible for the commands executed on your devices.
+             *   After an SSH command is done, there is a default 2 minute pooling timeout. This is so you can reuse the connection for proximate tool calls. 
+             *   If you don't want that pooling timeout, when you make an SSH-tool inducing prompt, just tell the AI to close the connection after the command in that prompt. e.g., "What are the documents on my remote desktop? And close the connection after you receive the response." 
              *   Recommended for advanced users only.
              
              ## SFTP File Transfer (Experimental)

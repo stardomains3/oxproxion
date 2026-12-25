@@ -1537,7 +1537,10 @@ class ChatAdapter(
             val msg = snapshot[pos]
             if (msg.role == "tool") continue
             val contentText = getMessageText(msg.content)
-            if (msg.role == "assistant" && contentText == "working...") continue
+            if (msg.role == "assistant" &&
+                (contentText == "working..." || contentText == ChatViewModel.USER_INTERRUPTED_TEXT)
+            ) continue
+
 
             if (includeReasoning && msg.role == "assistant") {
                 val reasoning = getCleanReasoning(msg)

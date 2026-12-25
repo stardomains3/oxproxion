@@ -968,67 +968,101 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
                 val denyButton =
                     dialogView.findViewById<MaterialButton>(R.id.denyButton)
 
-                // Resolve the theme's primary text color for the programmatically-added views
-                val typedValue = TypedValue()
-                requireContext().theme.resolveAttribute(
-                    android.R.attr.textColorPrimary,
-                    typedValue,
-                    true
-                )
-                val primaryColor = ContextCompat.getColor(
-                    requireContext(),
-                    typedValue.resourceId
-                )
+                val sshToolNames = setOf("ssh_exec", "sftp_transfer")
+                val activeSshHost = if (pending.toolCalls.any { it.function.name in sshToolNames }) {
+                    sharedPreferencesHelper.getActiveVerifiedSshProfile()?.displayName()
+                } else null
 
                 // --- Tool names, one line each ---
                 pending.toolCalls.forEach { tc ->
+                    val hostSuffix =
+                        if (tc.function.name in sshToolNames && !activeSshHost.isNullOrBlank()) {
+                            "  →  $activeSshHost"
+                        } else ""
                     namesContainer.addView(
                         TextView(requireContext()).apply {
-                            text = "•  ${tc.function.name}"
+                            text = "•  ${tc.function.name}$hostSuffix"
                             textSize = 15f
                             setTextColor("#a0610a".toColorInt())
                         }
                     )
                 }
 
-                // --- Parameters: pretty-printed JSON per tool, EACH CAPPED at 400 chars.
-                //     Per-tool (not total) so one huge make_file payload can never
-                //     starve the other tools' params out of view. Display-only —
-                //     approval/denial still operates on the full ToolCall objects.
-                paramsText.text = pending.toolCalls.joinToString("\n\n") { tc ->
+                // --- Parameters: full (for expandable viewer) + per-tool capped preview ---
+                val formattedCalls = pending.toolCalls.map { tc ->
                     val pretty = runCatching {
                         kotlinx.serialization.json.Json.parseToJsonElement(tc.function.arguments)
                             .toString()
                     }.getOrDefault(tc.function.arguments)
-                    "«${tc.function.name}»\n${truncateForDisplay(pretty)}"
+                    tc.function.name to pretty
                 }
 
-                toolApprovalDialog = MaterialAlertDialogBuilder(
-                    requireContext()
-                    // com.google.android.material.R.style.ThemeOverlay_Material3_MaterialAlertDialog_Centered
-                )
+                val fullParams = formattedCalls.joinToString("\n\n") { (name, pretty) ->
+                    "«$name»\n$pretty"
+                }
+
+                val previewParams = formattedCalls.joinToString("\n\n") { (name, pretty) ->
+                    "«$name»\n${truncateForDisplay(pretty)}"
+                }
+
+                paramsText.text = previewParams
+
+                if (fullParams.length > previewParams.length) {
+                    namesContainer.addView(
+                        TextView(requireContext()).apply {
+                            text = "View full parameters (${fullParams.length} chars) ↗"
+                            textSize = 13f
+                            setTextColor("#a0610a".toColorInt())
+                            setPadding(0, (8 * resources.displayMetrics.density).toInt(), 0, 0)
+                            setOnClickListener {
+                                val pad = (16 * resources.displayMetrics.density).toInt()
+                                val fullTextView = TextView(requireContext()).apply {
+                                    text = fullParams
+                                    textSize = 12.5f
+                                    typeface = Typeface.MONOSPACE
+                                    setTextIsSelectable(true)
+                                    setPadding(pad, pad, pad, pad)
+                                }
+                                val scroll = ScrollView(requireContext()).apply {
+                                    addView(fullTextView)
+                                }
+                                MaterialAlertDialogBuilder(requireContext())
+                                    .setTitle("Full Tool Parameters")
+                                    .setView(scroll)
+                                    .setPositiveButton("Close", null)
+                                    .show()
+                            }
+                        }
+                    )
+                }
+
+                toolApprovalDialog = MaterialAlertDialogBuilder(requireContext())
                     .setView(dialogView)
-                    .setOnCancelListener { viewModel.denyPendingTools() }   // tap-outside = deny, never dangle
+                    .setOnCancelListener {
+                        toolApprovalDialog = null
+                        viewModel.denyPendingTools()
+                    }
                     .create()
 
                 approveButton.setOnClickListener {
                     toolApprovalDialog?.dismiss()
+                    toolApprovalDialog = null
                     viewModel.approvePendingTools()
                 }
                 denyButton.setOnClickListener {
                     toolApprovalDialog?.dismiss()
+                    toolApprovalDialog = null
                     viewModel.denyPendingTools()
                 }
 
                 toolApprovalDialog?.show()
 
-                // --- Dim behind + orange outline ---
                 toolApprovalDialog?.window?.apply {
                     setDimAmount(0.8f)
-                    //  setBackgroundDrawableResource(R.drawable.bg_ai_message_outlined)
                 }
             }
         }
+
 
 
         viewModel.activeChatModel.observe(viewLifecycleOwner) { model ->
@@ -2312,6 +2346,11 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
             windowInsetsController?.hide(WindowInsets.Type.ime())
             requestFocus()
         }
+    }
+    override fun onDestroyView() {
+        toolApprovalDialog?.dismiss()
+        toolApprovalDialog = null
+        super.onDestroyView()
     }
 
     override fun onDestroy() {

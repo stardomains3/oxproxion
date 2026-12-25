@@ -1,0 +1,4 @@
+- Improvement for when user cancels a tool call.
+- General improvements to SSH related code.
+- Tool approval dialog has link to expand entire tool params.
+- For an SSH tool call prompt, you can tell the AI to disconnect after the command if you don't want to leave the connection ready during the default 2 minute pooling timeout.
