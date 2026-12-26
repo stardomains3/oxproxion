@@ -1,0 +1,2 @@
+- Change so the user can select an on-device speech recognizer that can't be set to default in System settings.
+- Better feedback to user when AI tried to call tools without them being enabled, or reasons only without a response.

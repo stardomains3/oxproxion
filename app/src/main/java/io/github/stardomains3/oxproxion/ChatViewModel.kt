@@ -5138,9 +5138,16 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                 updateMessages { list ->
                                     if (list.isNotEmpty()) {
                                         val last = list.last()
-                                        val finalContent =
-                                            (accumulatedResponse + citationsMarkdown).takeIf { it.isNotBlank() }
-                                                ?: "No response received."
+                                        val finalContent = when {
+                                            (accumulatedResponse + citationsMarkdown).isNotBlank() ->
+                                                accumulatedResponse + citationsMarkdown
+                                            hadToolCalls && _isToolsEnabled.value != true ->
+                                                "Model attempted to call tool(s) (${toolCallBuffer.joinToString { it.function.name }}), but tools are turned off."
+                                            accumulatedReasoning.isNotBlank() ->
+                                                "*(Model returned reasoning only, with no final response.)*"
+                                            else ->
+                                                "No response received."
+                                        }
 
                                         list[list.size - 1] = last.copy(
                                             content = JsonPrimitive(finalContent),
@@ -5520,8 +5527,16 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         }
                         handleToolCalls(toolCallBuffer, thinkingMessage)
                     } else {
-                        val finalContent = (accumulatedResponse + citationsMarkdown)
-                            .takeIf { it.isNotBlank() } ?: "No response received."
+                        val finalContent = when {
+                            (accumulatedResponse + citationsMarkdown).isNotBlank() ->
+                                accumulatedResponse + citationsMarkdown
+                            hadToolCalls && _isToolsEnabled.value != true ->
+                                "Model attempted to call tool(s) (${toolCallBuffer.joinToString { it.function.name }}), but tools are turned off."
+                            accumulatedReasoning.isNotBlank() ->
+                                "*(Model returned reasoning only, with no final response.)*"
+                            else ->
+                                "No response received."
+                        }
 
                         withContext(Dispatchers.Main) {
                             updateMessages { list ->
@@ -6207,19 +6222,29 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         val message =
             chatResponse.choices.firstOrNull()?.message ?: throw IllegalStateException("No message")
-        val responseText = message.content ?: "No response received."
 
         val reasoningForDisplay = extractReasoning(message)
 
-
-        //val separator = if (reasoningForDisplay.isNotBlank()) "\n\n---\n\n" else ""
         val citationsMarkdown = if (sharedPreferencesHelper.getShowCitations()) {
             formatCitations(message.annotations)
         } else {
             ""
         }
 
-        val finalContent = responseText + citationsMarkdown
+        val rawContent = message.content.orEmpty()
+        val attemptedTools = message.toolCalls.orEmpty()
+
+        val finalContent = when {
+            (rawContent + citationsMarkdown).isNotBlank() ->
+                rawContent + citationsMarkdown
+            attemptedTools.isNotEmpty() && _isToolsEnabled.value != true ->
+                "Model attempted to call tool(s) (${attemptedTools.joinToString { it.function.name }}), but tools are turned off."
+            reasoningForDisplay.isNotBlank() ->
+                "*(Model returned reasoning only, with no final response.)*"
+            else ->
+                "No response received."
+        }
+
 
         var finalAiMessage = FlexibleMessage(
             role = "assistant",

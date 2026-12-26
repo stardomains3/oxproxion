@@ -5006,8 +5006,25 @@ $cleanContent
         }
 
     }
-
     private fun startSpeechRecognition() {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(
+                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+            )
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak now...")
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        }
+
+        try {
+            // Simply launch the intent.
+            // Android will automatically use the default service or show a chooser.
+            speechLauncher.launch(intent)
+        } catch (e: Exception) {
+            Toast.makeText(requireContext(), "Speech recognition not supported", Toast.LENGTH_SHORT).show()
+        }
+    }
+    /* doesn't pick FUTO VOICE private fun startSpeechRecognition() {
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(
                 RecognizerIntent.EXTRA_LANGUAGE_MODEL,
@@ -5043,7 +5060,7 @@ $cleanContent
             Toast.makeText(requireContext(), "Speech recognition not supported", Toast.LENGTH_SHORT)
                 .show()
         }
-    }
+    }*/
 
     /*private fun startForegroundService() {
         try {
