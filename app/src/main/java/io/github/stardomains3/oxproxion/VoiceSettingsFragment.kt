@@ -1,11 +1,17 @@
 package io.github.stardomains3.oxproxion
-
-
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
+import android.speech.RecognizerIntent
 import android.view.View
+import android.widget.TextView
+import android.widget.Toast
 import androidx.core.widget.doAfterTextChanged
 import androidx.fragment.app.Fragment
 import com.google.android.material.appbar.MaterialToolbar
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
 
 class VoiceSettingsFragment : Fragment(R.layout.fragment_settings_voice) {
@@ -31,6 +37,22 @@ class VoiceSettingsFragment : Fragment(R.layout.fragment_settings_voice) {
         voiceModelEdit.setText(prefs.getVoiceInputModel())
         watermarkSttSwitch.isChecked = prefs.getWatermarkSttEnabled()
         pushToTalkSwitch.isChecked = prefs.getPushToTalkEnabled()
+        val selectedSttText = view.findViewById<TextView>(R.id.selectedOnDeviceSttText)
+        val setOnDeviceSttButton = view.findViewById<MaterialButton>(R.id.setOnDeviceSttButton)
+
+        fun updateOnDeviceSttLabel() {
+            val savedLabel = prefs.getOnDeviceSttLabel()
+            selectedSttText.text = if (!savedLabel.isNullOrBlank()) {
+                savedLabel
+            } else {
+                "System Default (Ask every time)"
+            }
+        }
+        updateOnDeviceSttLabel()
+
+        setOnDeviceSttButton.setOnClickListener {
+            showSttPickerDialog(prefs) { updateOnDeviceSttLabel() }
+        }
 
         when (prefs.getVoiceInputProvider()) {
             "cloud" -> voiceProviderToggle.check(R.id.providerCloudButton)
@@ -91,5 +113,62 @@ class VoiceSettingsFragment : Fragment(R.layout.fragment_settings_voice) {
             view.findViewById<MaterialSwitch>(id)?.styleSwitch()
         }
     }
+    private fun showSttPickerDialog(
+        prefs: SharedPreferencesHelper,
+        onSelectionChanged: () -> Unit
+    ) {
+        val pm = requireContext().packageManager
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
 
+        val resolveInfos = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.queryIntentActivities(
+                intent,
+                PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong())
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            pm.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+        }
+
+        // Deduplicate by packageName in case an app exposes multiple aliases
+        val options = mutableListOf<Pair<String?, String>>()
+        options.add(null to "Default")
+
+        resolveInfos
+            .distinctBy { it.activityInfo.packageName }
+            .forEach { info ->
+                val pkg = info.activityInfo.packageName
+                val appLabel = info.activityInfo.applicationInfo.loadLabel(pm).toString()
+                options.add(pkg to appLabel)
+            }
+
+        if (options.size <= 1) {
+            Toast.makeText(
+                requireContext(),
+                "No speech recognition apps found on this device",
+                Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
+
+        val currentPkg = prefs.getOnDeviceSttPackage()
+        val checkedIndex = options.indexOfFirst { it.first == currentPkg }.coerceAtLeast(0)
+        val labels = options.map { it.second }.toTypedArray()
+
+        val dialog =  MaterialAlertDialogBuilder(requireContext())
+            .setTitle("Select On-Device STT")
+            .setSingleChoiceItems(labels, checkedIndex) { dialog, which ->
+                val [pkg, label] = options[which]
+                prefs.saveOnDeviceStt(pkg, if (pkg == null) null else label)
+                onSelectionChanged()
+                dialog.dismiss()
+            }
+            .setNegativeButton("Cancel", null)
+            .create()
+            .apply {
+                window?.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg)
+
+            }
+        dialog.show()
+    }
 }

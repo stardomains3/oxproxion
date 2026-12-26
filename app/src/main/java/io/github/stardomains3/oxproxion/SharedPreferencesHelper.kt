@@ -43,6 +43,9 @@ class SharedPreferencesHelper(context: Context) {
     companion object {
         const val ALIAS_OPENROUTER = "openrouter_api_key"
         const val ALIAS_BRAVE = "brave_search_api_key"
+        private const val KEY_ON_DEVICE_STT_PACKAGE = "on_device_stt_package"
+        private const val KEY_ON_DEVICE_STT_LABEL = "on_device_stt_label"
+
         private const val KEY_PROXY_ENABLED = "proxy_enabled"
         private const val KEY_PROXY_MODE = "proxy_mode"
         private const val KEY_PROXY_HOST = "proxy_host"
@@ -1166,7 +1169,23 @@ class SharedPreferencesHelper(context: Context) {
 
     fun getBotPickerSourceFilter(): String =
         mainPrefs.getString("bot_picker_source_filter", "ALL") ?: "ALL"
+    fun getOnDeviceSttPackage(): String? =
+        mainPrefs.getString(KEY_ON_DEVICE_STT_PACKAGE, null)
 
+    fun getOnDeviceSttLabel(): String? =
+        mainPrefs.getString(KEY_ON_DEVICE_STT_LABEL, null)
+
+    fun saveOnDeviceStt(packageName: String?, label: String?) {
+        mainPrefs.edit {
+            if (packageName.isNullOrBlank()) {
+                remove(KEY_ON_DEVICE_STT_PACKAGE)
+                remove(KEY_ON_DEVICE_STT_LABEL)
+            } else {
+                putString(KEY_ON_DEVICE_STT_PACKAGE, packageName)
+                putString(KEY_ON_DEVICE_STT_LABEL, label)
+            }
+        }
+    }
     // --- API Key Management ---
 
     fun saveApiKey(alias: String, apiKey: String) {

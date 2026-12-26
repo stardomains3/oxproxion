@@ -1,0 +1,1 @@
+- Added ability to choose your preferred on-device STT provider(e.g. FUTO Voice, Marmalade STT). Settings -> Voice Input(STT)

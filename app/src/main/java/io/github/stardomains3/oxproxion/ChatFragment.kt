@@ -5016,14 +5016,32 @@ $cleanContent
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
         }
 
+        val prefs = SharedPreferencesHelper(requireContext())
+        val savedPkg = prefs.getOnDeviceSttPackage()
+
+        if (!savedPkg.isNullOrBlank()) {
+            val targetedIntent = Intent(intent).setPackage(savedPkg)
+            if (targetedIntent.resolveActivity(requireContext().packageManager) != null) {
+                try {
+                    speechLauncher.launch(targetedIntent)
+                    return
+                } catch (_: Exception) {
+                    // Fall through to default launcher below
+                }
+            } else {
+                // Saved app was likely uninstalled; clear it so we don't keep failing
+                prefs.saveOnDeviceStt(null, null)
+            }
+        }
+
         try {
-            // Simply launch the intent.
-            // Android will automatically use the default service or show a chooser.
             speechLauncher.launch(intent)
         } catch (e: Exception) {
-            Toast.makeText(requireContext(), "Speech recognition not supported", Toast.LENGTH_SHORT).show()
+            Toast.makeText(requireContext(), "Speech recognition not supported", Toast.LENGTH_SHORT)
+                .show()
         }
     }
+
     /* doesn't pick FUTO VOICE private fun startSpeechRecognition() {
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(
