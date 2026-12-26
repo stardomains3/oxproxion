@@ -1,0 +1,2 @@
+- Make tapping on tool call bubble show the tool command even if the tool bubble is a comment from the AI.
+- Updated cbssh dependency.
