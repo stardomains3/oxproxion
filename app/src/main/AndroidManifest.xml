@@ -131,6 +131,14 @@
 
         </activity>
         <activity
+            android:name=".OnDeviceTransactivity"
+            android:excludeFromRecents="true"
+            android:taskAffinity=":transcription_task"
+            android:launchMode="singleInstance"
+            android:windowSoftInputMode="stateAlwaysHidden"
+            android:exported="false"
+            android:theme="@style/Theme.Oxproxion.AIFix" />
+        <activity
             android:name=".SpellCheckActivity"
             android:label="Fix with oxproxion"
             android:theme="@style/Theme.Oxproxion.AIFix"

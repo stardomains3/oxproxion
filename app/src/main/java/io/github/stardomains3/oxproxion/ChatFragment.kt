@@ -88,11 +88,8 @@ import androidx.core.graphics.createBitmap
 import androidx.core.graphics.toColorInt
 import androidx.core.net.toUri
 import androidx.core.view.ViewCompat
-import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.doOnPreDraw
-import androidx.core.view.isEmpty
 import androidx.core.view.isGone
 import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
@@ -153,8 +150,11 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import kotlin.compareTo
 import kotlin.math.abs
+import kotlin.text.clear
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.toString
 
 interface OnKeyboardShortcutListener {
     fun handleKeyDown(keyCode: Int, event: KeyEvent?): Boolean
@@ -170,23 +170,14 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
     }
 
     private var pendingReaderMode = false
-    private var centerRetryJob: Job? = null
     private lateinit var dockHandleContainer: FrameLayout
     private var isDockHidden = false
     private var menuClosedByTouch = false
-    private var isReadingMode = false
-    private var readerFocusPosition: Int? = null
-    private var readerDismissTouchListener: RecyclerView.SimpleOnItemTouchListener? = null
-
-    private var originalRvPaddingTop = -1
     private var toolApprovalDialog: AlertDialog? = null
     private var sudoPasswordDialog: AlertDialog? = null
     private var sawAwaitingResponse: Boolean = false
     private lateinit var wgTunnelUpButton: MaterialButton
     private lateinit var wgTunnelDownButton: MaterialButton
-
-
-    private var originalRvPaddingBottom = -1
 
     private lateinit var fullReaderButton: MaterialButton
 
@@ -344,10 +335,6 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
     private lateinit var localNetworkPermissionLauncher: ActivityResultLauncher<String>
     private lateinit var locationPermissionLauncher: ActivityResultLauncher<String>
     private lateinit var notificationPolicyLauncher: ActivityResultLauncher<Intent>
-    private var readerLayoutListener: View.OnLayoutChangeListener? = null
-    private var lastCenteredRvH = -1
-    private var lastCenteredItemH = -1
-    private var lastCenteredPos = -1
     private lateinit var imagePicker: ActivityResultLauncher<Intent>  // Renamed for clarity (gallery picker)
     private lateinit var folderPickerLauncher: ActivityResultLauncher<Uri?>
     private lateinit var layoutManager: LinearLayoutManager
@@ -1069,6 +1056,7 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
                 sudoPasswordDialog = null
 
                 val dialogView = layoutInflater.inflate(R.layout.dialog_sudo_password, null)
+                val scrollView = dialogView.findViewById<ScrollView>(R.id.sudoScrollView)
                 val hostText = dialogView.findViewById<TextView>(R.id.sudoHostText)
                 val commandText = dialogView.findViewById<TextView>(R.id.sudoCommandText)
                 val retryText = dialogView.findViewById<TextView>(R.id.sudoRetryText)
@@ -1081,7 +1069,6 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
 
                 hostText.text = "Host: ${prompt.hostDisplayName}"
                 commandText.text = prompt.command
-                commandText.movementMethod = android.text.method.ScrollingMovementMethod()
 
                 when {
                     prompt.isRetry -> {
@@ -1121,7 +1108,23 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
                     .setOnCancelListener { finishCancel() }
                     .create()
                 dialog.setCanceledOnTouchOutside(false)
+
+                // Some Android versions leave WRAP_CONTENT dialogs clipped after IME dismiss.
+                // Force a clean re-layout once the keyboard finishes hiding.
+                val relayoutRunnable = Runnable {
+                    if (dialog.isShowing) {
+                        dialog.window?.let { w ->
+                            w.setLayout(w.attributes.width, WindowManager.LayoutParams.WRAP_CONTENT)
+                            w.decorView.requestLayout()
+                            w.decorView.invalidate()
+                        }
+                        dialogView.requestLayout()
+                        scrollView.requestLayout()
+                    }
+                }
+
                 dialog.setOnDismissListener {
+                    dialogView.removeCallbacks(relayoutRunnable)
                     passwordInput.text?.clear()
                     if (sudoPasswordDialog === dialog) {
                         sudoPasswordDialog = null
@@ -1144,12 +1147,51 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
                 }
 
                 sudoPasswordDialog = dialog
-                dialog.show()
+
+                // Configure window BEFORE show() so FLAG_SECURE and softInputMode apply on first frame.
+                val density = resources.displayMetrics.density
+                val hInset = (20 * density).toInt()
+                val vInset = (24 * density).toInt()
                 dialog.window?.apply {
+                    setBackgroundDrawable(
+                        android.graphics.drawable.InsetDrawable(
+                            android.graphics.drawable.ColorDrawable(Color.TRANSPARENT),
+                            hInset, vInset, hInset, vInset
+                        )
+                    )
                     addFlags(WindowManager.LayoutParams.FLAG_SECURE)
                     setDimAmount(0.8f)
                     setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
                 }
+
+                var lastImeVisible = false
+                ViewCompat.setOnApplyWindowInsetsListener(dialogView) { view, insets ->
+                    val imeVisible = insets.isVisible(WindowInsetsCompat.Type.ime())
+                    if (lastImeVisible && !imeVisible) {
+                        view.post(relayoutRunnable)
+                    }
+                    lastImeVisible = imeVisible
+                    insets
+                }
+                ViewCompat.setWindowInsetsAnimationCallback(
+                    dialogView,
+                    object : androidx.core.view.WindowInsetsAnimationCompat.Callback(
+                        androidx.core.view.WindowInsetsAnimationCompat.Callback.DISPATCH_MODE_CONTINUE_ON_SUBTREE
+                    ) {
+                        override fun onProgress(
+                            insets: WindowInsetsCompat,
+                            runningAnimations: MutableList<androidx.core.view.WindowInsetsAnimationCompat>
+                        ): WindowInsetsCompat = insets
+
+                        override fun onEnd(animation: androidx.core.view.WindowInsetsAnimationCompat) {
+                            if (animation.typeMask and WindowInsetsCompat.Type.ime() != 0) {
+                                dialogView.post(relayoutRunnable)
+                            }
+                        }
+                    }
+                )
+
+                dialog.show()
             }
         }
 
@@ -1319,7 +1361,7 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
                                 }
                             }
                         }
-                    } else if (currentLen > lastContentLength && !hasScrolled && !isReadingMode && !pendingReaderMode) {
+                    } else if (currentLen > lastContentLength && !hasScrolled && !pendingReaderMode) {
                         lastContentLength = currentLen
                         chatRecyclerView.post {
                             chatRecyclerView.post {
@@ -1443,7 +1485,8 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
 
                 if (sawAwaitingResponse &&
                     sharedPreferencesHelper.getAutoReaderModeOnResponse() &&
-                    !pendingReaderMode
+                    !pendingReaderMode &&
+                    parentFragmentManager.findFragmentByTag(ReaderFragment.TAG) == null
                 ) {
                     val messages = viewModel.chatMessages.value
                     if (!messages.isNullOrEmpty()) {
@@ -1451,17 +1494,7 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
                         val isError = (lastMessage.content as? JsonPrimitive)
                             ?.content?.startsWith("**Error:**") == true
                         if (isFocusableAiMessage(lastMessage) && !isError) {
-                            val lastPos = messages.size - 1
-                            if (isReadingMode) {
-                                // A previous background response already put us in
-                                // reader mode — refocus on the NEW latest response
-                                readerFocusPosition = lastPos
-                                chatAdapter.setReaderFocus(lastPos)
-                                centerFocusedItem(lastPos)
-                                installReaderDismissListener()
-                            } else {
-                                toggleReadingMode(lastPos)
-                            }
+                            openSingularReaderMode(messages.size - 1)
                         }
                     }
                 }
@@ -1998,18 +2031,11 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
         // Clean up temp copies from previous tap-to-open sessions
         clearStaleViewedImages()
         ViewCompat.setOnApplyWindowInsetsListener(topBarLayout) { v, insets ->
-            if (!isReadingMode) {
-                val statusBars = insets.getInsets(WindowInsetsCompat.Type.statusBars())
-                v.setPadding(v.paddingLeft, statusBars.top, v.paddingRight, v.paddingBottom)
-            } else {
-                v.setPadding(v.paddingLeft, 0, v.paddingRight, v.paddingBottom)
-            }
+            val statusBars = insets.getInsets(WindowInsetsCompat.Type.statusBars())
+            v.setPadding(v.paddingLeft, statusBars.top, v.paddingRight, v.paddingBottom)
             insets
         }
         ViewCompat.setOnApplyWindowInsetsListener(chatRecyclerView) { v, insets ->
-            if (isReadingMode && readerFocusPosition != null) {
-                return@setOnApplyWindowInsetsListener insets
-            }
             val statusBars = insets.getInsets(WindowInsetsCompat.Type.statusBars())
             val basePadding = (8 * resources.displayMetrics.density).toInt()
             val hidden = topBarLayout.isGone
@@ -2254,8 +2280,6 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
                         null
                     )          // null = auto-dismiss, no need for dialog.dismiss()
                     .setPositiveButton("Edit") { _, _ ->
-                        if (isReadingMode) toggleReadingMode()
-
                         // clear any pending attachment
                         clearPendingImages()
 
@@ -2288,12 +2312,6 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
                         val systemMessage =
                             sharedPreferencesHelper.getSelectedSystemMessage().prompt
                                 .trim().takeIf { it.isNotBlank() }
-
-                        if (sharedPreferencesHelper.getAutoReaderModeOnResponse()) {
-                            // Reader mode will trigger when the response arrives — don't enter it on send
-                        } else if (sharedPreferencesHelper.getPreferFullscreenChat() && !isReadingMode) {
-                            toggleReadingMode()
-                        }
 
                         // NEW: Use specialized resend (keeps original UI, sends content)
                         viewModel.resendExistingPrompt(position, systemMessage)
@@ -2383,7 +2401,7 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
             onSaveAsFile = { content ->
                 showSaveFileDialog(content)
             },
-            onReadingMode = { position -> toggleReadingMode(position) },
+            onReadingMode = { position -> openSingularReaderMode(position) },
             onOpenFolder = { folderPath ->
                 if (isAdded) openFolderWithSystemChooser(folderPath)
             },
@@ -2672,11 +2690,6 @@ $cleanContent
                     attachmentPreviewContainer.visibility = View.GONE
                     pendingFiles.clear()
                     updateAttachmentButton()
-                    if (sharedPreferencesHelper.getAutoReaderModeOnResponse()) {
-                        // Reader mode will trigger when the response arrives — don't enter it on send
-                    } else if (sharedPreferencesHelper.getPreferFullscreenChat() && !isReadingMode) {
-                        toggleReadingMode()
-                    }
                 }
             }
         }
@@ -3215,7 +3228,7 @@ $cleanContent
 
         fullReaderButton.setOnClickListener {
             hideMenu()
-            toggleReadingMode()   // no focus position → full, non-dimmed reader mode
+            openFullReaderMode()
         }
 
         settingsButton.setOnClickListener {
@@ -4461,16 +4474,6 @@ $cleanContent
             KeyEvent.KEYCODE_VOLUME_UP -> {
                 if (isSpeaking) return false // Let the system handle Volume Up
 
-                // NEW: Singular reading mode → step to the PREVIOUS AI bubble (skip user bubbles)
-                if (doVolScroll && isReadingMode && readerFocusPosition != null) {
-                    when {
-                        event?.isLongPress == true -> jumpReaderFocus(toEnd = false) // first AI bubble
-                        event?.repeatCount == 0 -> stepReaderFocus(forward = false)
-                    }
-                    return true // always consume so volume doesn't change while reading
-                }
-
-                // Existing behavior (full reader mode / normal chat) — unchanged
                 val hasMessages = (viewModel.chatMessages.value?.size ?: 0) > 0
                 if (doVolScroll && hasMessages) {
                     when {
@@ -4488,16 +4491,6 @@ $cleanContent
             KeyEvent.KEYCODE_VOLUME_DOWN -> {
                 if (isSpeaking) return false // Let the system handle Volume Down
 
-                // NEW: Singular reading mode → step to the NEXT AI bubble (skip user bubbles)
-                if (doVolScroll && isReadingMode && readerFocusPosition != null) {
-                    when {
-                        event?.isLongPress == true -> jumpReaderFocus(toEnd = true) // last AI bubble
-                        event?.repeatCount == 0 -> stepReaderFocus(forward = true)
-                    }
-                    return true
-                }
-
-                // Existing behavior — unchanged
                 val messages = viewModel.chatMessages.value ?: emptyList()
                 if (doVolScroll && messages.isNotEmpty()) {
                     when {
@@ -4722,13 +4715,13 @@ $cleanContent
     }
 
     private fun updateScrollButtonsVisibility() {
-        if (!isScrollersEnabled || isReadingMode) {
+        if (!isScrollersEnabled) {
             scrollToTopButton.visibility = View.INVISIBLE
             scrollToBottomButton.visibility = View.INVISIBLE
             return
         }
         chatRecyclerView.post {
-            if (!isScrollersEnabled || isReadingMode) {
+            if (!isScrollersEnabled) {
                 scrollToTopButton.visibility = View.INVISIBLE
                 scrollToBottomButton.visibility = View.INVISIBLE
                 return@post
@@ -4740,7 +4733,7 @@ $cleanContent
         }
     }
     private fun hideDock() {
-        if (isReadingMode || isSearchActive) return
+        if (isSearchActive) return
         isDockHidden = true
         collapseExpandedInput()
         chatInputContainer.visibility = View.GONE
@@ -4755,11 +4748,11 @@ $cleanContent
     private fun showDock() {
         isDockHidden = false
         dockHandleContainer.visibility = View.GONE
-        if (!isReadingMode && !isSearchActive) {
+        if (!isSearchActive) {
             chatInputContainer.visibility = View.VISIBLE
         }
 
-        if (!sharedPreferencesHelper.getAutoHideTopBarEnabled() && !isReadingMode) {
+        if (!sharedPreferencesHelper.getAutoHideTopBarEnabled()) {
             topBarLayout.visibility = View.VISIBLE
             ViewCompat.requestApplyInsets(chatRecyclerView)
             ViewCompat.requestApplyInsets(chatInputContainer)
@@ -4968,7 +4961,7 @@ $cleanContent
                             lp.leftMargin, lp.topMargin
                         )
                     } else if (event.action == MotionEvent.ACTION_UP) {
-                        toggleReadingMode()
+                        openFullReaderMode()
                     }
                     true
                 }
@@ -4983,9 +4976,8 @@ $cleanContent
         if (!::floatingTranscribeButton.isInitialized) return
         val enabled = sharedPreferencesHelper.getFloatingTranscribeEnabled()
         val hasMessages = !(viewModel.chatMessages.value.isNullOrEmpty())
-        // Show on chat screen only with messages; always while in reading mode
         floatingTranscribeButton.visibility =
-            if (enabled && (hasMessages || isReadingMode)) View.VISIBLE else View.GONE
+            if (enabled && hasMessages) View.VISIBLE else View.GONE
     }
 
     private fun setupPlusButtonListener() {
@@ -5266,6 +5258,14 @@ $cleanContent
             updatePttButtonVisibility()
             chatAdapter.refreshBubbleColors()
             updateFloatingImmersiveVisibility()
+            val (savedX, savedY) = sharedPreferencesHelper.getFloatingTranscribePos()
+            if (savedX >= 0 && savedY >= 0 && ::floatingTranscribeButton.isInitialized) {
+                val lp = floatingTranscribeButton.layoutParams as FrameLayout.LayoutParams
+                lp.leftMargin = savedX
+                lp.topMargin = savedY
+                lp.gravity = Gravity.TOP or Gravity.START
+                floatingTranscribeButton.layoutParams = lp
+            }
             viewModel.checkAdvancedReasoningStatus()
             applyAutoHideTopBar()   // ← NEW: re-evaluate on return from Settings
             applyButtonIconDim()
@@ -5278,11 +5278,7 @@ $cleanContent
         // backcopyButton.visibility = View.GONE
         //updateHomeButtonVisibility()
         // Restore status bar if leaving while in reading mode
-        if (isReadingMode) {
-            val window = requireActivity().window
-            val insetsController = WindowCompat.getInsetsController(window, window.decorView)
-            insetsController.hide(WindowInsetsCompat.Type.systemBars())
-        }
+
     }
 
     override fun onResume() {
@@ -5293,11 +5289,7 @@ $cleanContent
         // val notificationManager = requireContext().getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         //notificationManager.cancel(2)
         ForegroundService.dismissNotificationIfNotSpeaking()
-        if (isReadingMode) {
-            val window = requireActivity().window
-            val insetsController = WindowCompat.getInsetsController(window, window.decorView)
-            insetsController.hide(WindowInsetsCompat.Type.systemBars())
-        }
+
         //  chatRecyclerView.post { applyReadingFocusDim() }
 
         /*if (viewModel.isChatLoading.value == false) {
@@ -5317,10 +5309,6 @@ $cleanContent
     fun onBackPressed(): Boolean {
         if (isSearchActive) {
             closeSearch()
-            return true
-        }
-        if (isReadingMode) {
-            toggleReadingMode()
             return true
         }
 
@@ -6206,10 +6194,56 @@ $cleanContent
         titleView?.paintFlags = titleView.paintFlags.or(Paint.UNDERLINE_TEXT_FLAG)
     }
 
-    private fun toggleReadingMode(focusPosition: Int? = null) {
-        isReadingMode = !isReadingMode
-        readerFocusPosition = if (isReadingMode) focusPosition else null
-        applyReadingMode()
+    private fun openFullReaderMode() {
+        val messages = viewModel.chatMessages.value?.toList() ?: return
+        if (messages.isEmpty()) return
+        if (parentFragmentManager.findFragmentByTag(ReaderFragment.TAG) != null) return
+
+        collapseExpandedInput()
+        hideMenu()
+        if (isSearchActive) closeSearch()
+
+        viewModel.readerSnapshotMessages = messages
+        viewModel.readerSnapshotIsSingular = false
+        viewModel.readerSnapshotInitialPosition = 0
+
+        parentFragmentManager.beginTransaction()
+            .hide(this)
+            .add(R.id.fragment_container, ReaderFragment(), ReaderFragment.TAG)
+            .addToBackStack(ReaderFragment.TAG)
+            .commit()
+    }
+
+    private fun openSingularReaderMode(position: Int) {
+        val allMessages = viewModel.chatMessages.value?.toList() ?: return
+        val target = allMessages.getOrNull(position) ?: return
+        if (parentFragmentManager.findFragmentByTag(ReaderFragment.TAG) != null) return
+
+        collapseExpandedInput()
+        hideMenu()
+        if (isSearchActive) closeSearch()
+
+        if (isFocusableAiMessage(target)) {
+            // Snapshot focusable AI messages at entry so volume keys step through them
+            // without ever showing new messages that arrive while reading.
+            val aiMessages = allMessages.filter { isFocusableAiMessage(it) }
+            val startIndex = aiMessages.indexOfFirst { it.localId == target.localId }
+                .takeIf { it >= 0 } ?: 0
+            viewModel.readerSnapshotMessages = aiMessages
+            viewModel.readerSnapshotIsSingular = true
+            viewModel.readerSnapshotInitialPosition = startIndex
+        } else {
+            // Single user message (or other bubble): isolate just that message.
+            viewModel.readerSnapshotMessages = listOf(target)
+            viewModel.readerSnapshotIsSingular = true
+            viewModel.readerSnapshotInitialPosition = 0
+        }
+
+        parentFragmentManager.beginTransaction()
+            .hide(this)
+            .add(R.id.fragment_container, ReaderFragment(), ReaderFragment.TAG)
+            .addToBackStack(ReaderFragment.TAG)
+            .commit()
     }
 
     fun enterReaderModeFromNotification() {
@@ -6221,279 +6255,19 @@ $cleanContent
                     val lastPos = chatAdapter.lastAssistantPosition()
                     if (lastPos != null) {
                         pendingReaderMode = false
-                        if (!isReadingMode) {
-                            toggleReadingMode(lastPos)
-                        } else {
-                            readerFocusPosition = lastPos
-                            applyReadingMode()
+                        // Replace any currently open reader screen with the notified reply
+                        if (parentFragmentManager.findFragmentByTag(ReaderFragment.TAG) != null) {
+                            parentFragmentManager.popBackStackImmediate(
+                                ReaderFragment.TAG,
+                                androidx.fragment.app.FragmentManager.POP_BACK_STACK_INCLUSIVE
+                            )
                         }
+                        openSingularReaderMode(lastPos)
                         return@repeatOnLifecycle
                     }
                     delay(50.milliseconds)
                 }
             }
-        }
-    }
-
-
-    /*private fun applyReadingFocusDim() {
-        val shouldDim = isReadingMode && sharedPreferencesHelper.getReadingFocusDimEnabled()
-
-        if (!shouldDim) {
-            // Repair stale dim left on views (cached views re-attach WITHOUT rebind)
-            for (i in 0 until chatRecyclerView.childCount) {
-                val child = chatRecyclerView.getChildAt(i)
-                if (child.alpha != 1f) child.alpha = 1f
-            }
-            dimmingActive = false
-            return
-        }
-        val count = chatRecyclerView.childCount
-        if (count == 0) return
-
-        val atBottom = !chatRecyclerView.canScrollVertically(1)
-        val atTop = !chatRecyclerView.canScrollVertically(-1)
-
-        // Whole chat fits on screen: nothing to focus → don't dim anything
-        if (atTop && atBottom) {
-            for (i in 0 until count) {
-                val child = chatRecyclerView.getChildAt(i)
-                if (child.alpha != 1f) child.alpha = 1f
-            }
-            dimmingActive = false
-            return
-        }
-
-        val rvCenter = chatRecyclerView.height / 2f
-
-        val focused: View? = when {
-            // Hard edges: first/last bubble physically can't reach the middle
-            atTop -> chatRecyclerView.getChildAt(0)
-            atBottom -> chatRecyclerView.getChildAt(count - 1)
-            // Reading line: first bubble whose bottom edge reaches the middle
-            else -> {
-                var pick: View? = null
-                for (i in 0 until count) {
-                    val child = chatRecyclerView.getChildAt(i)
-                    if (child.y + child.height >= rvCenter) {
-                        pick = child
-                        break
-                    }
-                }
-                pick ?: chatRecyclerView.getChildAt(count - 1)  // safety net
-            }
-        }
-
-        for (i in 0 until count) {
-            val child = chatRecyclerView.getChildAt(i)
-            child.alpha = if (child === focused) 1f else READER_DIM_ALPHA
-        }
-        dimmingActive = true
-
-    }*/
-
-    private fun installReaderDismissListener() {
-        if (readerDismissTouchListener != null) return
-        readerDismissTouchListener = object : RecyclerView.SimpleOnItemTouchListener() {
-            override fun onInterceptTouchEvent(rv: RecyclerView, e: MotionEvent): Boolean {
-                if (e.action != MotionEvent.ACTION_DOWN) return false
-                val pos = readerFocusPosition ?: return false
-                val itemView = rv.findViewHolderForAdapterPosition(pos)?.itemView ?: return false
-
-                // Touch coordinates are RecyclerView-local, same as child bounds
-                val insideItem = e.x >= itemView.left && e.x <= itemView.right &&
-                        e.y >= itemView.top && e.y <= itemView.bottom
-
-                if (!insideItem) {
-                    toggleReadingMode()   // exits reader mode (focus cleared)
-                    return true          // consume the tap
-                }
-                return false             // tap on the focused item → pass through
-            }
-        }
-        chatRecyclerView.addOnItemTouchListener(readerDismissTouchListener!!)
-    }
-
-    private fun removeReaderDismissListener() {
-        readerDismissTouchListener?.let { chatRecyclerView.removeOnItemTouchListener(it) }
-        readerDismissTouchListener = null
-    }
-
-    private fun centerFocusedItem(position: Int) {
-        centerRetryJob?.cancel()
-        chatRecyclerView.alpha = 0f
-        centerRetryJob = viewLifecycleOwner.lifecycleScope.launch {
-            repeat(20) {
-                if (tryCenter(position)) return@launch
-                delay(16.milliseconds)
-            }
-            if (!tryCenter(position)) {
-                chatRecyclerView.alpha = 1f
-            }
-        }
-    }
-
-    private fun tryCenter(position: Int): Boolean {
-        if (chatRecyclerView.height == 0 ||
-            chatRecyclerView.isEmpty() ||
-            chatRecyclerView.isLayoutRequested ||
-            chatRecyclerView.hasPendingAdapterUpdates()
-        ) {
-            return false
-        }
-
-        val vh = chatRecyclerView.findViewHolderForAdapterPosition(position)
-        if (vh == null) {
-            layoutManager.scrollToPositionWithOffset(position, 0)
-            return false
-        }
-
-        val rvH = chatRecyclerView.height
-        val itemH = vh.itemView.height
-        if (itemH == 0) return false
-
-        applyCenterPadding(position, rvH, itemH)
-        installReaderLayoutListener()
-
-        chatRecyclerView.doOnPreDraw {
-            layoutManager.scrollToPositionWithOffset(position, 0)
-            chatRecyclerView.alpha = 1f
-        }
-        return true
-    }
-    private fun installReaderLayoutListener() {
-        if (readerLayoutListener != null) return
-        readerLayoutListener = View.OnLayoutChangeListener { _, _, top, _, bottom, _, _, _, _ ->
-            val pos = readerFocusPosition ?: return@OnLayoutChangeListener
-            val rvH = bottom - top
-            val vh = chatRecyclerView.findViewHolderForAdapterPosition(pos) ?: return@OnLayoutChangeListener
-            val itemH = vh.itemView.height
-            if (rvH <= 0 || itemH <= 0) return@OnLayoutChangeListener
-
-            val expectedPad = if (itemH >= rvH) 0 else (rvH - itemH) / 2
-            val geometryChanged = rvH != lastCenteredRvH || itemH != lastCenteredItemH || pos != lastCenteredPos
-            val paddingDrifted = chatRecyclerView.paddingTop != expectedPad || chatRecyclerView.paddingBottom != expectedPad
-
-            if (geometryChanged || paddingDrifted) {
-                applyCenterPadding(pos, rvH, itemH)
-            }
-        }
-        chatRecyclerView.addOnLayoutChangeListener(readerLayoutListener)
-    }
-
-
-    private fun removeReaderLayoutListener() {
-        readerLayoutListener?.let { chatRecyclerView.removeOnLayoutChangeListener(it) }
-        readerLayoutListener = null
-        lastCenteredRvH = -1
-        lastCenteredItemH = -1
-        lastCenteredPos = -1
-    }
-
-    private fun applyCenterPadding(position: Int, rvH: Int, itemH: Int) {
-        lastCenteredRvH = rvH
-        lastCenteredItemH = itemH
-        lastCenteredPos = position
-
-        if (originalRvPaddingTop == -1) {
-            originalRvPaddingTop = chatRecyclerView.paddingTop
-            originalRvPaddingBottom = chatRecyclerView.paddingBottom
-        }
-
-        val pad = if (itemH >= rvH) 0 else (rvH - itemH) / 2
-        chatRecyclerView.clipToPadding = false
-        if (chatRecyclerView.paddingTop != pad || chatRecyclerView.paddingBottom != pad) {
-            chatRecyclerView.setPadding(0, pad, 0, pad)
-        }
-        layoutManager.scrollToPositionWithOffset(position, 0)
-    }
-
-
-    private fun restoreRecyclerViewPadding() {
-        if (originalRvPaddingTop != -1) {
-            chatRecyclerView.setPadding(0, originalRvPaddingTop, 0, originalRvPaddingBottom)
-        }
-    }
-
-    private fun applyReadingMode() {
-        if (isReadingMode) {
-            dockHandleContainer.visibility = View.GONE
-        } else if (isDockHidden && !isSearchActive) {
-            dockHandleContainer.visibility = View.VISIBLE
-        }
-        chatInputContainer.visibility =
-            if (isReadingMode || isSearchActive || isDockHidden) View.GONE else View.VISIBLE
-        chatAdapter.setReaderModeUi(isReadingMode)
-        // readingKeyboardButton.visibility =
-        if (isReadingMode && sharedPreferencesHelper.getPreferFullscreenChat()) View.VISIBLE else View.GONE
-        if (isReadingMode && isSearchActive) {
-            closeSearch()
-        }
-        topBarLayout.visibility = if (isReadingMode) View.GONE else View.VISIBLE
-        chatInputContainer.visibility = if (isReadingMode || isSearchActive) View.GONE else View.VISIBLE
-        hideMenu()
-
-        val window = requireActivity().window
-        val controller = WindowCompat.getInsetsController(window, window.decorView)
-
-        if (isReadingMode) {
-            // 1. Extend into the display cutout / notch area
-            window.attributes = window.attributes.apply {
-                layoutInDisplayCutoutMode =
-                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-            }
-            // 2. Hide all system bars
-            controller.systemBarsBehavior =
-                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            controller.hide(WindowInsetsCompat.Type.systemBars())
-        } else {
-            // 1. Restore standard cutout handling
-            window.attributes = window.attributes.apply {
-                layoutInDisplayCutoutMode =
-                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
-            }
-            // 2. Restore bars
-            controller.show(WindowInsetsCompat.Type.systemBars())
-            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
-        }
-        updateFloatingImmersiveVisibility()
-        updateScrollProgress()
-        updateScrollButtonsVisibility()
-
-        if (readerFocusPosition != null) {
-            chatRecyclerView.alpha = 0f
-            chatAdapter.setReaderFocus(readerFocusPosition)
-            centerFocusedItem(readerFocusPosition!!)
-            installReaderDismissListener()
-        } else {
-            centerRetryJob?.cancel()
-            chatAdapter.setReaderFocus(null)
-            if (!isReadingMode) {
-                restoreRecyclerViewPadding()
-            }
-            chatRecyclerView.alpha = 1f
-            removeReaderDismissListener()
-            removeReaderLayoutListener()
-        }
-
-
-    }
-
-    private fun centerFocusedItemold(position: Int) {
-        chatRecyclerView.post {
-            val vh = chatRecyclerView.findViewHolderForAdapterPosition(position)
-            if (vh == null) {
-                // Not bound yet — scroll roughly there and retry once bound
-                layoutManager.scrollToPositionWithOffset(position, 0)
-                chatRecyclerView.post { centerFocusedItem(position) }
-                return@post
-            }
-            val rvH = chatRecyclerView.height
-            val itemH = vh.itemView.height
-            // Fits on screen → center it. Taller than screen → top-aligned,
-            // overflow hangs off the bottom, still scrollable.
-            val offset = if (itemH >= rvH) 0 else (rvH - itemH) / 2
-            layoutManager.scrollToPositionWithOffset(position, offset)
         }
     }
 
@@ -6607,7 +6381,7 @@ $cleanContent
         }
 
     private fun updateScrollProgress() {
-        if (!isScrollProgressEnabled || isReadingMode) {
+        if (!isScrollProgressEnabled) {
             progressBar.visibility = View.GONE
             return
         }
@@ -7276,37 +7050,6 @@ $cleanContent
                 viewModel.getMessageText(m.content) != "working..." &&
                 !isToolCallBubble(m)
 
-    private fun findNearestAiBubble(fromExclusive: Int, forward: Boolean): Int? {
-        val messages = viewModel.chatMessages.value ?: return null
-        var i = if (forward) fromExclusive + 1 else fromExclusive - 1
-        while (i in messages.indices) {
-            if (isFocusableAiMessage(messages[i])) return i
-            i = if (forward) i + 1 else i - 1
-        }
-        return null
-    }
-
-    private fun stepReaderFocus(forward: Boolean) {
-        val current = readerFocusPosition ?: return
-        val next = findNearestAiBubble(current, forward) ?: return
-        chatRecyclerView.alpha = 0f
-        readerFocusPosition = next
-        chatAdapter.setReaderFocus(next)
-        centerFocusedItem(next)
-    }
-
-    private fun jumpReaderFocus(toEnd: Boolean) {
-        val messages = viewModel.chatMessages.value ?: return
-        val indices = messages.indices.filter { isFocusableAiMessage(messages[it]) }
-        if (indices.isEmpty()) return
-        val target = if (toEnd) indices.last() else indices.first()
-        chatRecyclerView.alpha = 0f
-        readerFocusPosition = target
-        chatAdapter.setReaderFocus(target)
-        centerFocusedItem(target)
-    }
-
-
     private fun showImageOutputFormatDialog(
         model: String,
         caps: ChatViewModel.ImageGenCapabilities
@@ -7974,7 +7717,7 @@ $cleanContent
     private fun applyAutoHideTopBar() {
         val isAutoHideEnabled = sharedPreferencesHelper.getAutoHideTopBarEnabled()
 
-        if (isReadingMode || isDockHidden || isSearchActive) {
+        if (isDockHidden || isSearchActive) {
             topBarLayout.visibility = View.GONE
             headerContainer.setBackgroundResource(R.drawable.rounded_no_topbar)
         }
@@ -8713,16 +8456,14 @@ $cleanContent
         currentSearchMatchIndex = -1
         searchQueryEditText.text?.clear()
         searchBarContainer.visibility = View.GONE
-        if (!isReadingMode) {
-            if (isDockHidden) {
-                dockHandleContainer.visibility = View.VISIBLE
-            } else {
-                chatInputContainer.visibility = View.VISIBLE
-                if (!sharedPreferencesHelper.getAutoHideTopBarEnabled()) {
-                    topBarLayout.visibility = View.VISIBLE
-                    ViewCompat.requestApplyInsets(chatRecyclerView)
-                    ViewCompat.requestApplyInsets(chatInputContainer)
-                }
+        if (isDockHidden) {
+            dockHandleContainer.visibility = View.VISIBLE
+        } else {
+            chatInputContainer.visibility = View.VISIBLE
+            if (!sharedPreferencesHelper.getAutoHideTopBarEnabled()) {
+                topBarLayout.visibility = View.VISIBLE
+                ViewCompat.requestApplyInsets(chatRecyclerView)
+                ViewCompat.requestApplyInsets(chatInputContainer)
             }
         }
         hideKeyboard()

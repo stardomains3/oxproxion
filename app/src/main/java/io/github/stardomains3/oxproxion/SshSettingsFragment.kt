@@ -572,8 +572,10 @@ class SshSettingsFragment : Fragment(R.layout.fragment_settings_ssh) {
             .setMessage(
                 "Giving an AI SSH access lets it run commands directly on your computer.\n\n" +
                         "• Commands can read, modify, or delete files on the remote machine.\n" +
+                        "• The AI (whether local or via a provider like OpenRouter) can receive information obtained from your computer.\n" +
                         "• We strongly recommend enabling Tool Approval in Settings so you review every command before it runs.\n" +
-                        "• You are solely responsible for the commands executed on your devices."
+                        "• You are solely responsible for the commands executed on your devices.\n\n" +
+                        "Recommended for advanced users only."
             )
             .setPositiveButton("Got it", null)
             .create()

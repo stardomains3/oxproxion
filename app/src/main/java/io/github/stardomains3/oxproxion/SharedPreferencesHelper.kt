@@ -45,6 +45,7 @@ class SharedPreferencesHelper(context: Context) {
         const val ALIAS_BRAVE = "brave_search_api_key"
         private const val KEY_ON_DEVICE_STT_PACKAGE = "on_device_stt_package"
         private const val KEY_ON_DEVICE_STT_LABEL = "on_device_stt_label"
+        private const val KEY_ASSISTANT_TRANSCRIPTION_ON_DEVICE = "assistant_transcription_on_device"
 
         private const val KEY_PROXY_ENABLED = "proxy_enabled"
         private const val KEY_PROXY_MODE = "proxy_mode"
@@ -76,6 +77,7 @@ class SharedPreferencesHelper(context: Context) {
 
         // In companion object:
         private const val KEY_AUTO_READER_MODE_ON_RESPONSE = "auto_reader_mode_on_response"
+        private const val KEY_READER_IMMERSIVE = "reader_mode_immersive"
 
         private const val KEY_VOICE_INPUT_MODEL = "voice_input_model"
         private const val KEY_VOICE_INPUT_PROVIDER = "voice_input_provider" // "lan", "cloud", "off"
@@ -582,6 +584,12 @@ class SharedPreferencesHelper(context: Context) {
 
     fun saveAutoReaderModeOnResponse(enabled: Boolean) =
         mainPrefs.edit { putBoolean(KEY_AUTO_READER_MODE_ON_RESPONSE, enabled) }
+    // --- Immersive Mode for ReaderFragment ---
+    fun getReaderImmersiveEnabled(): Boolean =
+        mainPrefs.getBoolean(KEY_READER_IMMERSIVE, false)
+
+    fun saveReaderImmersiveEnabled(enabled: Boolean) =
+        mainPrefs.edit { putBoolean(KEY_READER_IMMERSIVE, enabled) }
 
     fun saveDisableWebSearchAfterSend(enabled: Boolean) {
         mainPrefs.edit { putBoolean(KEY_DISABLE_WEB_SEARCH_AFTER_SEND, enabled) }
@@ -1186,6 +1194,12 @@ class SharedPreferencesHelper(context: Context) {
             }
         }
     }
+
+    fun getAssistantTranscriptionOnDevice(): Boolean =
+        mainPrefs.getBoolean(KEY_ASSISTANT_TRANSCRIPTION_ON_DEVICE, false)
+
+    fun saveAssistantTranscriptionOnDevice(onDevice: Boolean) =
+        mainPrefs.edit { putBoolean(KEY_ASSISTANT_TRANSCRIPTION_ON_DEVICE, onDevice) }
     // --- API Key Management ---
 
     fun saveApiKey(alias: String, apiKey: String) {

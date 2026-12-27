@@ -1,0 +1,3 @@
+- You can choose btw on-device or off-device STT for the digital assistant transcription function.
+- Rewrote code for reader mode. Removed "Prefer Reader Mode for Chat" preference. Added setting to choose if reader mode is immersive or not(default off.)
+- Fixed sudo dialog occasionally not showing buttons.

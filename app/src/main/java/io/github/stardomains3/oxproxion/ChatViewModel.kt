@@ -10188,6 +10188,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         _toastUiEvent.postValue(Event("Stopping WireGuard tunnel: $tunnelName"))
     }
 
-
-
+    // --- Reader Mode snapshot (avoids Bundle size limits for large chats / base64 images) ---
+    var readerSnapshotMessages: List<FlexibleMessage> = emptyList()
+    var readerSnapshotIsSingular: Boolean = false
+    var readerSnapshotInitialPosition: Int = 0
 }

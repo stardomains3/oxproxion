@@ -68,10 +68,10 @@ class DisplaySettingsFragment : Fragment(R.layout.fragment_settings_display) {
 
         val themeToggleGroup =
             view.findViewById<MaterialButtonToggleGroup>(R.id.themeToggleGroup)
-        val preferFullscreenChatSwitch =
-            view.findViewById<MaterialSwitch>(R.id.preferFullscreenChatSwitch)
         val floatingTranscribeSwitch =
             view.findViewById<MaterialSwitch>(R.id.floatingTranscribeSwitch)
+        val readerImmersiveSwitch =
+            view.findViewById<MaterialSwitch>(R.id.readerImmersiveSwitch)
         val keepScreenOnSwitch =
             view.findViewById<MaterialSwitch>(R.id.keepScreenOnSwitch)
 
@@ -146,14 +146,12 @@ class DisplaySettingsFragment : Fragment(R.layout.fragment_settings_display) {
             else                                -> themeToggleGroup.check(R.id.btnThemeSystem)
         }
 
-        preferFullscreenChatSwitch.isChecked = prefs.getPreferFullscreenChat()
         floatingTranscribeSwitch.isChecked = prefs.getFloatingTranscribeEnabled()
+        readerImmersiveSwitch.isChecked = prefs.getReaderImmersiveEnabled()
         keepScreenOnSwitch.isChecked = prefs.getKeepScreenOnPreference()
 
         // ---- Load state (with existing loads) ----
         autoReaderModeSwitch.isChecked = prefs.getAutoReaderModeOnResponse()
-// Old toggle is disabled while the new one owns reader mode
-        preferFullscreenChatSwitch.isEnabled = !autoReaderModeSwitch.isChecked
 
         aiColorButton.setOnClickListener {
             val ctx = requireContext()
@@ -183,13 +181,6 @@ class DisplaySettingsFragment : Fragment(R.layout.fragment_settings_display) {
         // ---- Auto Reader Mode on New Message ----
         autoReaderModeSwitch.setOnCheckedChangeListener { _, isChecked ->
             prefs.saveAutoReaderModeOnResponse(isChecked)
-            if (isChecked) {
-                // New mode owns reader-mode-on-send behavior: turn off & disable the old one
-                preferFullscreenChatSwitch.isChecked = false
-                preferFullscreenChatSwitch.isEnabled = false
-            } else {
-                preferFullscreenChatSwitch.isEnabled = true
-            }
         }
 
         aiTextColorButton.setOnClickListener {
@@ -242,14 +233,14 @@ class DisplaySettingsFragment : Fragment(R.layout.fragment_settings_display) {
             }
         }
 
-        // ---- Prefer Fullscreen Chat ----
-        preferFullscreenChatSwitch.setOnCheckedChangeListener { _, isChecked ->
-            prefs.savePreferFullscreenChat(isChecked)
-        }
-
         // ---- Floating Immersive View Toggle ----
         floatingTranscribeSwitch.setOnCheckedChangeListener { _, isChecked ->
             prefs.saveFloatingTranscribeEnabled(isChecked)
+        }
+
+        // ---- Immersive for Reader Mode ----
+        readerImmersiveSwitch.setOnCheckedChangeListener { _, isChecked ->
+            prefs.saveReaderImmersiveEnabled(isChecked)
         }
 
         // ---- Keep Screen On ----
@@ -301,8 +292,8 @@ class DisplaySettingsFragment : Fragment(R.layout.fragment_settings_display) {
         // ---- Style switches ----
         styleAllSwitches(
             view,
-            R.id.preferFullscreenChatSwitch,
             R.id.floatingTranscribeSwitch,
+            R.id.readerImmersiveSwitch,
             R.id.keepScreenOnSwitch,
             R.id.autoBackSwitch,
             R.id.amoledSwitch,

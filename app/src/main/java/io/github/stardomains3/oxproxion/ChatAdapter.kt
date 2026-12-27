@@ -68,19 +68,18 @@ class ChatAdapter(
     private val onSaveAsFile: (String) -> Unit,
     private val onReadingMode: (Int) -> Unit,
     private val onOpenFolder: (File) -> Unit,
-    private val onToolCallClick: (FlexibleMessage) -> Unit
+    private val onToolCallClick: (FlexibleMessage) -> Unit,
+    private val isReaderMode: Boolean = false
 
 
 
 
 
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
-    private var isReaderMode = false
     private var highlightedTableView: java.lang.ref.WeakReference<TextView>? = null
     private var highlightedTableDrawable: GradientDrawable? = null
     private var tableHighlightAnimator: ObjectAnimator? = null
 
-    private var focusedPosition: Int? = null
     private var searchQuery: String = ""
     private var activeMatchMessagePos: Int = -1
     private var activeMatchTarget: SearchTarget = SearchTarget.CONTENT
@@ -117,18 +116,6 @@ class ChatAdapter(
 
     // 2. OPTIMIZATION: Conflated Channel for throttling
     private val updateChannel = Channel<FlexibleMessage>(Channel.CONFLATED)
-
-    fun setReaderModeUi(enabled: Boolean) {
-        if (isReaderMode == enabled) return
-        isReaderMode = enabled
-        notifyDataSetChanged()   // rebind everything so buttons hide/show
-    }
-    fun setReaderFocus(position: Int?) {
-        if (focusedPosition == position) return
-        focusedPosition = position
-        notifyDataSetChanged()   // rebind so alphas update
-    }
-
 
     init {
         // 3. OPTIMIZATION: Consumer loop
@@ -371,6 +358,13 @@ class ChatAdapter(
         notifyDataSetChanged()
     }
 
+    /** Full rebind without streaming detection (used by ReaderFragment snapshot stepping). */
+    fun replaceAllMessages(newMessages: List<FlexibleMessage>) {
+        messages.clear()
+        messages.addAll(newMessages)
+        notifyDataSetChanged()
+    }
+
     fun addMessage(message: FlexibleMessage) {
         messages.add(message)
         notifyItemInserted(messages.size - 1)
@@ -488,8 +482,6 @@ class ChatAdapter(
     }
 
     override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
-        holder.itemView.alpha = if (focusedPosition == null || focusedPosition == position) 1f else 0.0f
-
         val message = messages[position]
         var contentText = getMessageText(message.content)
 
@@ -609,7 +601,7 @@ class ChatAdapter(
                     if (isActiveSearchContent) {
                         collapsedStates[msgKey] = false
                     }
-                    val isCollapsed = if (isActiveSearchContent) false else collapsedStates.getOrDefault(msgKey, true)  // User: collapsed
+                    val isCollapsed = if (isReaderMode || isActiveSearchContent) false else collapsedStates.getOrDefault(msgKey, true)  // User: collapsed
                     // Hard visual cap when collapsed; unlimited when expanded
                     messageTextView.maxLines = if (isCollapsed) MAX_LINES_THRESHOLD else Int.MAX_VALUE
                     messageTextView.ellipsize =
@@ -1029,9 +1021,9 @@ class ChatAdapter(
             val isError = message.role == "assistant" && text.startsWith("**Error:**")
             val isThinking = text == "working..."
             val hasActiveTools = !message.toolCalls.isNullOrEmpty()
-           // val isPureToolCall = hasActiveTools && getMessageText(message.content).isBlank()
+            // val isPureToolCall = hasActiveTools && getMessageText(message.content).isBlank()
 
-            if (hasActiveTools) {
+            if (hasActiveTools && !isReaderMode) {
                 val openToolInfo = View.OnClickListener { onToolCallClick(message) }
                 messageContainer.setOnClickListener(openToolInfo)
                 messageTextView.setOnClickListener(openToolInfo)
@@ -1332,6 +1324,10 @@ class ChatAdapter(
             messageTextView.ellipsize = if (isCollapsed) android.text.TextUtils.TruncateAt.END else null
         }
         private fun bindReasoning(message: FlexibleMessage, position: Int = bindingAdapterPosition) {
+            if (isReaderMode) {
+                reasoningContainer.visibility = View.GONE
+                return
+            }
             val reasoning = getCleanReasoning(message)
             if (reasoning.isBlank() || suppressReasoning) {
                 reasoningContainer.visibility = View.GONE

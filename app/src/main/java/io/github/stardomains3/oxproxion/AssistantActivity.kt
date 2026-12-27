@@ -67,7 +67,13 @@ class AssistantActivity : AppCompatActivity() {
      * Redirects the user to the specialized Transcription Activity
      */
     private fun launchTranscriptionActivity() {
-        val intent = Intent(this, Transactivity::class.java)
+        val prefs = SharedPreferencesHelper(this)
+        val target = if (prefs.getAssistantTranscriptionOnDevice()) {
+            OnDeviceTransactivity::class.java
+        } else {
+            Transactivity::class.java
+        }
+        val intent = Intent(this, target)
         // We use startActivity and finish so the user doesn't "go back" into the assistant
         startActivity(intent)
         finish()

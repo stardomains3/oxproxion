@@ -112,6 +112,43 @@ class VoiceSettingsFragment : Fragment(R.layout.fragment_settings_voice) {
         listOf(R.id.watermarkSttSwitch, R.id.pushToTalkSwitch).forEach { id ->
             view.findViewById<MaterialSwitch>(id)?.styleSwitch()
         }
+
+        // ---- Digital Assistant Transcription Mode ----
+        val assistantTransModeToggle =
+            view.findViewById<com.google.android.material.button.MaterialButtonToggleGroup>(R.id.assistantTransModeToggle)
+        val assistantTransInfoButton = view.findViewById<View>(R.id.assistantTransInfoButton)
+
+        if (prefs.getAssistantTranscriptionOnDevice()) {
+            assistantTransModeToggle.check(R.id.assistantTransOnDeviceButton)
+        } else {
+            assistantTransModeToggle.check(R.id.assistantTransOffDeviceButton)
+        }
+
+        assistantTransModeToggle.addOnButtonCheckedListener { _, checkedId, isChecked ->
+            if (isChecked) {
+                prefs.saveAssistantTranscriptionOnDevice(checkedId == R.id.assistantTransOnDeviceButton)
+            }
+        }
+
+        assistantTransInfoButton.setOnClickListener {
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle("Digital Assistant Transcription")
+                .setMessage(
+                    "This is a rare, optional use case. If you set this app as your system's " +
+                            "Digital Assistant and create a \"Transcription\" preset (without a " +
+                            "\"Digital Assistant\" preset), invoking the assistant opens a quick " +
+                            "transcription overlay.\n\n" +
+                            "• Off-Device: Records audio and transcribes using your configured LAN or Cloud STT model.\n" +
+                            "• On-Device: Launches the Speech Recognizer selected under On-Device STT above, " +
+                            "then shows the result in the same editable dialog."
+                )
+                .setPositiveButton("Got it", null)
+                .create()
+                .apply {
+                    window?.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg)
+                }
+                .show()
+        }
     }
     private fun showSttPickerDialog(
         prefs: SharedPreferencesHelper,
