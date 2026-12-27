@@ -198,12 +198,21 @@ enum class SortOrder {
 class ChatViewModel(application: Application) : AndroidViewModel(application) {
     // --- Tool approval ---
     data class PendingToolApproval(val toolCalls: List<ToolCall>)
+    data class PendingSudoPrompt(
+        val hostDisplayName: String,
+        val command: String,
+        val attempt: Int,
+        val isRetry: Boolean = false
+    )
 
     private val _pendingToolApproval = MutableLiveData<Event<PendingToolApproval>>()
     val pendingToolApproval: LiveData<Event<PendingToolApproval>> = _pendingToolApproval
+    private val _pendingSudoPrompt = MutableLiveData<Event<PendingSudoPrompt>>()
+    val pendingSudoPrompt: LiveData<Event<PendingSudoPrompt>> = _pendingSudoPrompt
     private val _oauthEvents = Channel<Boolean>(Channel.BUFFERED)
     val oauthEvents = _oauthEvents.receiveAsFlow()
     private var approvalDeferred: CompletableDeferred<Boolean>? = null
+    private var sudoPasswordDeferred: CompletableDeferred<String?>? = null
     private val _errorMessage = MutableLiveData<String?>()
     val errorMessage: LiveData<String?> = _errorMessage
     private val json = Json {
@@ -1075,6 +1084,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         lanFetchJob?.cancel()
         approvalDeferred?.cancel()   // NEW: wakes a suspended await() with CancellationException
         approvalDeferred = null      // NEW
+        sudoPasswordDeferred?.cancel()
+        sudoPasswordDeferred = null
         finalizeUserInterruption()
     }
 
@@ -2482,10 +2493,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 function = FunctionTool(
                     name = "ssh_exec",
                     description = run {
-                        val activeHost = sharedPreferencesHelper.getActiveVerifiedSshProfile()?.displayName()
+                        val activeProfile = sharedPreferencesHelper.getActiveVerifiedSshProfile()
+                        val activeHost = activeProfile?.displayName()
                         val hostNote = if (!activeHost.isNullOrBlank()) " on '$activeHost'" else ""
+                        val sudoNote = if (activeProfile?.allowSudoPasswordPrompt == true) {
+                            " If sudo requires a password, the app prompts the user directly — never ask the user to type their password in chat, and do not redirect stderr (e.g. 2>/dev/null or 2>&1) on sudo commands."
+                        } else ""
                         "Executes a single non-interactive shell command over SSH$hostNote and returns exit status, stdout, and stderr. " +
-                                "Use concise, safe commands. Output is truncated if very large."
+                                "Use concise, safe commands. Output is truncated if very large.$sudoNote"
                     },
                     parameters = buildJsonObject {
                         put("type", "object")
@@ -2757,7 +2772,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                             passphrase = passphrase,
                                             command = command,
                                             timeoutMs = timeoutSec * 1000L,
-                                            disconnectAfter = disconnectAfter
+                                            disconnectAfter = disconnectAfter,
+                                            onPromptSudoPassword = if (profile.allowSudoPasswordPrompt) {
+                                                { hostDisplayName, originalCmd, attempt, isRetry ->
+                                                    awaitSudoPassword(hostDisplayName, originalCmd, attempt, isRetry)
+                                                }
+                                            } else null
                                         )
                                     }
                                 }
@@ -7475,6 +7495,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         networkJob = null
         approvalDeferred?.cancel()
         approvalDeferred = null
+        sudoPasswordDeferred?.cancel()
+        sudoPasswordDeferred = null
         _isAwaitingResponse.value = false
         toolCallsHandledForTurn = false
         toolRecursionDepth = 0
@@ -9733,6 +9755,44 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         result
+    }
+
+    /** Gate: suspends until the user enters a sudo password or cancels. Never logged or sent to AI. */
+    private suspend fun awaitSudoPassword(
+        hostDisplayName: String,
+        command: String,
+        attempt: Int,
+        isRetry: Boolean
+    ): String? {
+        val deferred = CompletableDeferred<String?>()
+        sudoPasswordDeferred = deferred
+
+        withContext(Dispatchers.Main) {
+            _pendingSudoPrompt.value = Event(
+                PendingSudoPrompt(
+                    hostDisplayName = hostDisplayName,
+                    command = command,
+                    attempt = attempt,
+                    isRetry = isRetry
+                )
+            )
+        }
+
+        return try {
+            deferred.await()
+        } finally {
+            if (sudoPasswordDeferred === deferred) sudoPasswordDeferred = null
+        }
+    }
+
+    fun submitSudoPassword(password: String) {
+        sudoPasswordDeferred?.complete(password)
+        sudoPasswordDeferred = null
+    }
+
+    fun cancelSudoPassword() {
+        sudoPasswordDeferred?.complete(null)
+        sudoPasswordDeferred = null
     }
 
     /** Gate: suspends until the user answers the dialog. Returns false if denied. */

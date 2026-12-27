@@ -1631,7 +1631,8 @@ data class SshProfile(
     val username: String = "",
     val hostKeyAlgorithm: String? = null,
     val hostKeyFingerprint: String? = null,
-    val verified: Boolean = false
+    val verified: Boolean = false,
+    val allowSudoPasswordPrompt: Boolean = false
 ) {
     fun displayName(): String = when {
         label.isNotBlank() -> label

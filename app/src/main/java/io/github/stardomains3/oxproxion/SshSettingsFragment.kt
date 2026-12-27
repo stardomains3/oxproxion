@@ -14,6 +14,7 @@ import androidx.lifecycle.lifecycleScope
 import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.radiobutton.MaterialRadioButton
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textview.MaterialTextView
@@ -56,6 +57,7 @@ class SshSettingsFragment : Fragment(R.layout.fragment_settings_ssh) {
     private lateinit var keyClearButton: MaterialButton
     private lateinit var keyStatusText: MaterialTextView
     private lateinit var passphraseInput: TextInputEditText
+    private lateinit var allowSudoSwitch: MaterialSwitch
     private lateinit var testConnectButton: MaterialButton
     private lateinit var deleteButton: MaterialButton
     private lateinit var fingerprintText: MaterialTextView
@@ -63,6 +65,7 @@ class SshSettingsFragment : Fragment(R.layout.fragment_settings_ssh) {
 
     private var editingProfileId: String = LEGACY_DRAFT_ID
     private var suppressRadioCallback = false
+    private var suppressSudoSwitchCallback = false
 
     private val openKeyFileLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -96,6 +99,8 @@ class SshSettingsFragment : Fragment(R.layout.fragment_settings_ssh) {
         keyClearButton = view.findViewById(R.id.sshKeyClearButton)
         keyStatusText = view.findViewById(R.id.sshKeyStatusText)
         passphraseInput = view.findViewById(R.id.sshPassphraseInput)
+        allowSudoSwitch = view.findViewById(R.id.sshAllowSudoSwitch)
+        allowSudoSwitch.styleSwitch()
         testConnectButton = view.findViewById(R.id.sshTestConnectButton)
         deleteButton = view.findViewById(R.id.sshDeleteButton)
         fingerprintText = view.findViewById(R.id.sshFingerprintText)
@@ -147,6 +152,13 @@ class SshSettingsFragment : Fragment(R.layout.fragment_settings_ssh) {
                     window?.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg_red)
                 }
                 .show()
+        }
+
+        allowSudoSwitch.setOnCheckedChangeListener { _, isChecked ->
+            if (suppressSudoSwitchCallback) return@setOnCheckedChangeListener
+            val existing = prefs.getSshProfiles().firstOrNull { it.id == editingProfileId }
+                ?: return@setOnCheckedChangeListener
+            prefs.upsertSshProfile(existing.copy(allowSudoPasswordPrompt = isChecked))
         }
 
         testConnectButton.setOnClickListener {
@@ -212,8 +224,8 @@ class SshSettingsFragment : Fragment(R.layout.fragment_settings_ssh) {
 
         profiles.forEach { profile ->
             val isUsable = profile.verified &&
-                !profile.hostKeyFingerprint.isNullOrBlank() &&
-                prefs.hasSshPrivateKey(profile.id)
+                    !profile.hostKeyFingerprint.isNullOrBlank() &&
+                    prefs.hasSshPrivateKey(profile.id)
 
             val radio = MaterialRadioButton(requireContext()).apply {
                 id = View.generateViewId()
@@ -250,6 +262,9 @@ class SshSettingsFragment : Fragment(R.layout.fragment_settings_ssh) {
         portInput.setText(port.toString())
         usernameInput.setText(profile.username)
         passphraseInput.setText(prefs.getSshPassphrase(profile.id))
+        suppressSudoSwitchCallback = true
+        allowSudoSwitch.isChecked = profile.allowSudoPasswordPrompt
+        suppressSudoSwitchCallback = false
 
         refreshEditorStatusOnly()
     }
@@ -312,7 +327,8 @@ class SshSettingsFragment : Fragment(R.layout.fragment_settings_ssh) {
             username = username,
             hostKeyAlgorithm = if (resetHostIfChanged && endpointChanged) null else existing.hostKeyAlgorithm,
             hostKeyFingerprint = if (resetHostIfChanged && endpointChanged) null else existing.hostKeyFingerprint,
-            verified = if (resetHostIfChanged && (endpointChanged || userChanged)) false else existing.verified
+            verified = if (resetHostIfChanged && (endpointChanged || userChanged)) false else existing.verified,
+            allowSudoPasswordPrompt = allowSudoSwitch.isChecked
         )
         prefs.upsertSshProfile(updated)
 
@@ -375,9 +391,9 @@ class SshSettingsFragment : Fragment(R.layout.fragment_settings_ssh) {
                                 .setTitle("Verify Host Key")
                                 .setMessage(
                                     "First time connecting to ${profile.host}:${profile.port}.\n\n" +
-                                        "Algorithm: ${hostKey.algorithm}\n" +
-                                        "Fingerprint:\n${hostKey.sha256Fingerprint}\n\n" +
-                                        "Trust and remember this host?"
+                                            "Algorithm: ${hostKey.algorithm}\n" +
+                                            "Fingerprint:\n${hostKey.sha256Fingerprint}\n\n" +
+                                            "Trust and remember this host?"
                                 )
                                 .setPositiveButton("Trust & Save") { _, _ -> onResult(true) }
                                 .setNegativeButton("Cancel") { _, _ -> onResult(false) }
@@ -395,9 +411,9 @@ class SshSettingsFragment : Fragment(R.layout.fragment_settings_ssh) {
                                 .setTitle("Host Key Changed!")
                                 .setMessage(
                                     "WARNING: The host key for ${profile.host}:${profile.port} does not match the saved fingerprint.\n\n" +
-                                        "Expected:\n$expected\n\n" +
-                                        "Received (${actual.algorithm}):\n${actual.sha256Fingerprint}\n\n" +
-                                        "Connection aborted. Delete the entry first if you intentionally rebuilt the server."
+                                            "Expected:\n$expected\n\n" +
+                                            "Received (${actual.algorithm}):\n${actual.sha256Fingerprint}\n\n" +
+                                            "Connection aborted. Delete the entry first if you intentionally rebuilt the server."
                                 )
                                 .setPositiveButton("OK") { _, _ -> onResult(false) }
                                 .setOnCancelListener { onResult(false) }
@@ -438,8 +454,8 @@ class SshSettingsFragment : Fragment(R.layout.fragment_settings_ssh) {
 
                 is SshTestHelper.TestOutcome.HostKeyMismatch -> {
                     testOutputText.text = "HOST KEY MISMATCH — connection aborted.\n\n" +
-                        "Expected: ${outcome.expectedFingerprint}\n" +
-                        "Received (${outcome.actual.algorithm}): ${outcome.actual.sha256Fingerprint}"
+                            "Expected: ${outcome.expectedFingerprint}\n" +
+                            "Received (${outcome.actual.algorithm}): ${outcome.actual.sha256Fingerprint}"
                     renderProfilesList()
                     refreshEditorStatusOnly()
                 }
@@ -476,7 +492,7 @@ class SshSettingsFragment : Fragment(R.layout.fragment_settings_ssh) {
         val input = EditText(requireContext()).apply {
             hint = "-----BEGIN OPENSSH PRIVATE KEY-----"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
-                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                    InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             minLines = 6
             maxLines = 12
         }
@@ -556,10 +572,8 @@ class SshSettingsFragment : Fragment(R.layout.fragment_settings_ssh) {
             .setMessage(
                 "Giving an AI SSH access lets it run commands directly on your computer.\n\n" +
                         "• Commands can read, modify, or delete files on the remote machine.\n" +
-                        "• The AI (whether local or via a provider like OpenRouter) can receive information obtained from your computer.\n" +
                         "• We strongly recommend enabling Tool Approval in Settings so you review every command before it runs.\n" +
-                        "• You are solely responsible for the commands executed on your devices.\n\n" +
-                        "Recommended for advanced users only."
+                        "• You are solely responsible for the commands executed on your devices."
             )
             .setPositiveButton("Got it", null)
             .create()

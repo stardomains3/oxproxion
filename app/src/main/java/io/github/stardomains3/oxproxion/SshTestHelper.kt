@@ -35,6 +35,8 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.security.MessageDigest
 import java.util.Locale
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
@@ -46,6 +48,7 @@ object SshTestHelper {
     private const val MAX_OUTPUT_CHARS = 12_000
     private const val MAX_OUTPUT_BYTES = MAX_OUTPUT_CHARS * 4 + 4 // Worst-case UTF-8 byte ceiling
     private const val IDLE_TIMEOUT_MS = 2 * 60_000L // 2 minutes
+    private const val MAX_SUDO_PROMPTS = 3
     private const val SFTP_CHUNK_SIZE = 64 * 1024 // 64 KiB chunks
     private const val SFTP_PIPELINE_DEPTH = 8 // 8 x 64 KiB = 512 KiB in flight
     private const val POSIX_FILE_TYPE_MASK = 0xF000
@@ -281,10 +284,286 @@ object SshTestHelper {
         }
     }
 
+    private class SudoCancelledException : Exception("Cancelled at sudo password prompt")
+    private class ExecTimeoutException : Exception("Command timed out")
+
+    private val sudoOptionsWithArg = setOf('u', 'g', 'C', 'D', 'R', 'T', 'U', 'h', 'p', 'r', 't')
+    private val envAssignRegex = Regex("^[A-Za-z_][A-Za-z0-9_]*=.*")
+
+    /**
+     * Rewrites eligible `sudo` invocations at shell command boundaries to use `-S -p '<token>'`
+     * so sudo reads the password from SSH stdin and emits a unique unforgeable marker on stderr.
+     *
+     * Intentionally skips:
+     * - `sudo` inside single/double quotes
+     * - `sudo` immediately after a single pipe `|` (so piped stdin is never stolen)
+     * - `sudo` with explicit `-n` (non-interactive) or `-p` (custom prompt)
+     */
+    internal fun rewriteSudoForStdinPrompt(command: String, promptToken: String): Pair<String, Boolean> {
+        val sb = StringBuilder(command.length + 64)
+        var rewritten = false
+        var i = 0
+        val n = command.length
+        var inSingle = false
+        var inDouble = false
+        var escaped = false
+        var atCommandStart = true
+        var afterSinglePipe = false
+
+        while (i < n) {
+            val c = command[i]
+
+            if (escaped) {
+                sb.append(c)
+                escaped = false
+                i++
+                continue
+            }
+
+            if (inSingle) {
+                sb.append(c)
+                if (c == '\'') inSingle = false
+                i++
+                continue
+            }
+
+            if (inDouble) {
+                sb.append(c)
+                if (c == '\\') {
+                    escaped = true
+                } else if (c == '"') {
+                    inDouble = false
+                }
+                i++
+                continue
+            }
+
+            when {
+                c == '\\' -> {
+                    sb.append(c)
+                    escaped = true
+                    i++
+                }
+                c == '\'' -> {
+                    sb.append(c)
+                    inSingle = true
+                    atCommandStart = false
+                    i++
+                }
+                c == '"' -> {
+                    sb.append(c)
+                    inDouble = true
+                    atCommandStart = false
+                    i++
+                }
+                c == ';' || c == '\n' || c == '(' || c == '`' -> {
+                    sb.append(c)
+                    atCommandStart = true
+                    afterSinglePipe = false
+                    i++
+                }
+                c == '$' && i + 1 < n && command[i + 1] == '(' -> {
+                    sb.append("$(")
+                    atCommandStart = true
+                    afterSinglePipe = false
+                    i += 2
+                }
+                c == '|' -> {
+                    if (i + 1 < n && command[i + 1] == '|') {
+                        sb.append("||")
+                        atCommandStart = true
+                        afterSinglePipe = false
+                        i += 2
+                    } else {
+                        sb.append('|')
+                        atCommandStart = true
+                        afterSinglePipe = true
+                        i++
+                    }
+                }
+                c == '&' -> {
+                    if (i + 1 < n && command[i + 1] == '&') {
+                        sb.append("&&")
+                        i += 2
+                    } else {
+                        sb.append('&')
+                        i++
+                    }
+                    atCommandStart = true
+                    afterSinglePipe = false
+                }
+                c.isWhitespace() -> {
+                    sb.append(c)
+                    i++
+                }
+                atCommandStart -> {
+                    val start = i
+                    while (i < n && !command[i].isWhitespace() &&
+                        command[i] !in charArrayOf(';', '|', '&', '(', ')', '`', '\'', '"')
+                    ) {
+                        i++
+                    }
+                    val token = command.substring(start, i)
+                    sb.append(token)
+
+                    if (!afterSinglePipe && (token == "sudo" || token == "/usr/bin/sudo")) {
+                        val [hasS, hasP, hasN] = inspectSudoFlags(command, i)
+                        if (!hasN && !hasP) {
+                            if (hasS) {
+                                sb.append(" -p '").append(promptToken).append('\'')
+                            } else {
+                                sb.append(" -S -p '").append(promptToken).append('\'')
+                            }
+                            rewritten = true
+                        }
+                        atCommandStart = false
+                    } else if (envAssignRegex.matches(token)) {
+                        // Keep atCommandStart = true for `FOO=bar sudo ...`
+                    } else {
+                        atCommandStart = false
+                    }
+                }
+                else -> {
+                    sb.append(c)
+                    i++
+                }
+            }
+        }
+
+        return sb.toString() to rewritten
+    }
+
+    private fun inspectSudoFlags(command: String, startIndex: Int): Triple<Boolean, Boolean, Boolean> {
+        var hasS = false
+        var hasP = false
+        var hasN = false
+        var i = startIndex
+        val n = command.length
+
+        while (i < n) {
+            while (i < n && (command[i] == ' ' || command[i] == '\t')) i++
+            if (i >= n) break
+            if (command[i] in charArrayOf(';', '|', '&', '\n', ')', '`')) break
+            if (command[i] != '-') break
+
+            // Read flag token
+            val flagStart = i
+            while (i < n && !command[i].isWhitespace() && command[i] !in charArrayOf(';', '|', '&', ')', '`')) {
+                i++
+            }
+            val flag = command.substring(flagStart, i)
+            if (flag == "--") break
+
+            if (flag.startsWith("--")) {
+                when {
+                    flag == "--stdin" -> hasS = true
+                    flag == "--non-interactive" -> hasN = true
+                    flag == "--prompt" || flag.startsWith("--prompt=") -> hasP = true
+                    flag in setOf("--user", "--group", "--chdir", "--chroot", "--command-timeout", "--other-user", "--host", "--role", "--type", "--close-from") -> {
+                        // Skip separate argument word
+                        while (i < n && (command[i] == ' ' || command[i] == '\t')) i++
+                        i = skipShellWord(command, i)
+                    }
+                }
+                continue
+            }
+
+            // Short option bundle (e.g., -u, -nE, -Sp)
+            var consumeNextWord = false
+            for (k in 1 until flag.length) {
+                val ch = flag[k]
+                when (ch) {
+                    'S' -> hasS = true
+                    'n' -> hasN = true
+                    'p' -> hasP = true
+                }
+                if (ch in sudoOptionsWithArg) {
+                    // If nothing remains in this bundle, the next word is the option's argument
+                    if (k == flag.lastIndex) consumeNextWord = true
+                    break
+                }
+            }
+            if (consumeNextWord) {
+                while (i < n && (command[i] == ' ' || command[i] == '\t')) i++
+                i = skipShellWord(command, i)
+            }
+        }
+
+        return Triple(hasS, hasP, hasN)
+    }
+
+    private fun skipShellWord(s: String, startIndex: Int): Int {
+        var i = startIndex
+        val n = s.length
+        var inSingle = false
+        var inDouble = false
+        var escaped = false
+        while (i < n) {
+            val c = s[i]
+            if (escaped) {
+                escaped = false
+                i++
+                continue
+            }
+            if (inSingle) {
+                if (c == '\'') inSingle = false
+                i++
+                continue
+            }
+            if (inDouble) {
+                if (c == '\\') escaped = true
+                else if (c == '"') inDouble = false
+                i++
+                continue
+            }
+            when {
+                c == '\\' -> escaped = true
+                c == '\'' -> inSingle = true
+                c == '"' -> inDouble = true
+                c.isWhitespace() || c in charArrayOf(';', '|', '&', ')', '`') -> break
+            }
+            i++
+        }
+        return i
+    }
+
+    private fun indexOfBytes(haystack: ByteArray, needle: ByteArray): Int {
+        if (needle.isEmpty() || haystack.size < needle.size) return -1
+        val maxStart = haystack.size - needle.size
+        outer@ for (i in 0..maxStart) {
+            for (j in needle.indices) {
+                if (haystack[i + j] != needle[j]) continue@outer
+            }
+            return i
+        }
+        return -1
+    }
+
+    /** Length of the longest suffix of [data] that equals a proper prefix of [needle]. */
+    private fun matchingPrefixTailLength(data: ByteArray, needle: ByteArray): Int {
+        val maxLen = minOf(data.size, needle.size - 1)
+        for (len in maxLen downTo 1) {
+            var match = true
+            val offset = data.size - len
+            for (j in 0 until len) {
+                if (data[offset + j] != needle[j]) {
+                    match = false
+                    break
+                }
+            }
+            if (match) return len
+        }
+        return 0
+    }
+
     /**
      * Executes a single remote command on a verified [profile] using strict host-key pinning.
-     * Reuses a cached authenticated connection for up to 3 minutes of inactivity so chained
+     * Reuses a cached authenticated connection for up to 2 minutes of inactivity so chained
      * tool calls don't repeat the SSH handshake on every command.
+     *
+     * When [profile.allowSudoPasswordPrompt] is enabled and [onPromptSudoPassword] is supplied,
+     * eligible `sudo` commands are rewritten with `-S -p '<random_token>'` so password prompts
+     * are answered directly by the user via Android UI without ever exposing the password to the AI.
      */
     suspend fun execCommand(
         profile: SshProfile,
@@ -292,7 +571,8 @@ object SshTestHelper {
         passphrase: String?,
         command: String,
         timeoutMs: Long = 30_000L,
-        disconnectAfter: Boolean = false
+        disconnectAfter: Boolean = false,
+        onPromptSudoPassword: (suspend (hostDisplayName: String, command: String, attempt: Int, isRetry: Boolean) -> String?)? = null
     ): String = withContext(Dispatchers.IO) {
         val expectedFingerprint = profile.hostKeyFingerprint
         if (!profile.verified || expectedFingerprint.isNullOrBlank()) {
@@ -300,6 +580,14 @@ object SshTestHelper {
         }
 
         val targetKey = profileCacheKey(profile)
+        val sudoCallback = if (profile.allowSudoPasswordPrompt) onPromptSudoPassword else null
+        val [execCommandLine, sudoPromptToken] = if (sudoCallback != null) {
+            val token = "__OPENCHAT_SUDO_${UUID.randomUUID().toString().replace("-", "")}__:"
+            val [rewritten, didRewrite] = rewriteSudoForStdinPrompt(command, token)
+            if (didRewrite) rewritten to token else command to null
+        } else {
+            command to null
+        }
 
         poolMutex.withLock {
             // Pause the idle timer while a command is actively running
@@ -307,142 +595,278 @@ object SshTestHelper {
             idleDisconnectJob = null
 
             val result = try {
-                withTimeoutOrNull(timeoutMs.milliseconds) {
-                    var client: SshClient? = cachedClient?.takeIf { cachedProfileKey == targetKey }
-                    val reused = client != null
+                // Phase 1: connect, auth, open session, and start exec (standard timeout)
+                val openResult: Pair<org.connectbot.sshlib.SshSession?, String?>? =
+                    withTimeoutOrNull(timeoutMs.milliseconds) {
+                        var client: SshClient? = cachedClient?.takeIf { cachedProfileKey == targetKey }
+                        val reused = client != null
 
-                    if (!reused) {
-                        disconnectCachedLocked()
-                        val [freshClient, connectError] = connectAndAuthPinned(
-                            profile = profile,
-                            expectedFingerprint = expectedFingerprint,
-                            privateKeyData = privateKeyData,
-                            passphrase = passphrase
-                        )
-                        if (freshClient == null) {
-                            return@withTimeoutOrNull connectError ?: "SSH connection failed."
+                        if (!reused) {
+                            disconnectCachedLocked()
+                            val [freshClient, connectError] = connectAndAuthPinned(
+                                profile = profile,
+                                expectedFingerprint = expectedFingerprint,
+                                privateKeyData = privateKeyData,
+                                passphrase = passphrase
+                            )
+                            if (freshClient == null) {
+                                return@withTimeoutOrNull null to (connectError ?: "SSH connection failed.")
+                            }
+                            client = freshClient
+                            cacheClientLocked(freshClient, targetKey)
                         }
-                        client = freshClient
-                        cacheClientLocked(freshClient, targetKey)
-                    }
 
-                    // Open a session channel; if a cached connection silently died, reconnect once
-                    var session = try {
-                        client.openSession()
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        null
-                    }
-
-                    if (session == null && reused) {
-                        disconnectCachedLocked()
-                        val [freshClient, connectError] = connectAndAuthPinned(
-                            profile = profile,
-                            expectedFingerprint = expectedFingerprint,
-                            privateKeyData = privateKeyData,
-                            passphrase = passphrase
-                        )
-                        if (freshClient == null) {
-                            return@withTimeoutOrNull connectError ?: "SSH reconnection failed."
-                        }
-                        // client = freshClient
-                        cacheClientLocked(freshClient, targetKey)
-                        session = try {
-                            freshClient.openSession()
+                        // Open a session channel; if a cached connection silently died, reconnect once
+                        var session = try {
+                            client.openSession()
                         } catch (e: CancellationException) {
                             throw e
-                        } catch (e: Exception) {
+                        } catch (_: Exception) {
+                            null
+                        }
+
+                        if (session == null && reused) {
                             disconnectCachedLocked()
-                            return@withTimeoutOrNull "SSH error: Failed to open remote session (${e.message})."
+                            val [freshClient, connectError] = connectAndAuthPinned(
+                                profile = profile,
+                                expectedFingerprint = expectedFingerprint,
+                                privateKeyData = privateKeyData,
+                                passphrase = passphrase
+                            )
+                            if (freshClient == null) {
+                                return@withTimeoutOrNull null to (connectError ?: "SSH reconnection failed.")
+                            }
+                            cacheClientLocked(freshClient, targetKey)
+                            session = try {
+                                freshClient.openSession()
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                disconnectCachedLocked()
+                                return@withTimeoutOrNull null to "SSH error: Failed to open remote session (${e.message})."
+                            }
                         }
-                    }
 
-                    if (session == null) {
-                        disconnectCachedLocked()
-                        return@withTimeoutOrNull "SSH error: Failed to open remote session."
-                    }
+                        if (session == null) {
+                            disconnectCachedLocked()
+                            return@withTimeoutOrNull null to "SSH error: Failed to open remote session."
+                        }
 
-                    try {
-                        val execAccepted = session.requestExec(command)
+                        val execAccepted = try {
+                            session.requestExec(execCommandLine)
+                        } catch (e: CancellationException) {
+                            withContext(NonCancellable) {
+                                try { session.close() } catch (_: Exception) {}
+                            }
+                            throw e
+                        } catch (e: Exception) {
+                            withContext(NonCancellable) {
+                                try { session.close() } catch (_: Exception) {}
+                            }
+                            disconnectCachedLocked()
+                            return@withTimeoutOrNull null to "SSH error (${e::class.simpleName}): ${e.message ?: "Unknown error"}"
+                        }
+
                         if (!execAccepted) {
-                            return@withTimeoutOrNull "SSH error: Server rejected exec request."
+                            withContext(NonCancellable) {
+                                try { session.close() } catch (_: Exception) {}
+                            }
+                            return@withTimeoutOrNull null to "SSH error: Server rejected exec request."
                         }
 
-                        val stdoutBytes = ByteArrayOutputStream()
-                        val stderrBytes = ByteArrayOutputStream()
-                        var stdoutTruncated = false
-                        var stderrTruncated = false
+                        session to null
+                    }
 
-                        coroutineScope {
+                if (openResult == null) {
+                    disconnectCachedLocked()
+                    return@withLock "SSH error: Command timed out after ${timeoutMs / 1000}s."
+                }
+
+                val [session, openError] = openResult
+                if (session == null) {
+                    if (disconnectAfter) disconnectCachedLocked()
+                    else cachedClient?.let { scheduleIdleDisconnectLocked(it) }
+                    return@withLock openError ?: "SSH connection failed."
+                }
+
+                // Phase 2: stream stdout/stderr with a pausable watchdog (paused while user types sudo password)
+                val waitingForSudo = AtomicBoolean(false)
+                try {
+                    val stdoutBytes = ByteArrayOutputStream()
+                    val stderrBytes = ByteArrayOutputStream()
+                    var stdoutTruncated = false
+                    var stderrTruncated = false
+
+                    fun writeCapped(target: ByteArrayOutputStream, data: ByteArray, offset: Int, length: Int): Boolean {
+                        if (length <= 0) return false
+                        return if (target.size() < MAX_OUTPUT_BYTES) {
+                            val remaining = MAX_OUTPUT_BYTES - target.size()
+                            val toWrite = minOf(length, remaining)
+                            target.write(data, offset, toWrite)
+                            length > remaining
+                        } else {
+                            true
+                        }
+                    }
+
+                    val promptBytes = sudoPromptToken?.toByteArray(Charsets.US_ASCII)
+
+                    coroutineScope {
+                        val watchdogJob = launch {
+                            var activeElapsedMs = 0L
+                            var lastTick = System.currentTimeMillis()
+                            while (activeElapsedMs < timeoutMs) {
+                                delay(250.milliseconds)
+                                val now = System.currentTimeMillis()
+                                val delta = (now - lastTick).coerceAtLeast(0L)
+                                lastTick = now
+                                if (!waitingForSudo.get()) {
+                                    activeElapsedMs += delta
+                                }
+                            }
+                            throw ExecTimeoutException()
+                        }
+
+                        try {
                             val errJob = launch {
-                                for (chunk in session.stderr) {
-                                    if (stderrBytes.size() < MAX_OUTPUT_BYTES) {
-                                        val remaining = MAX_OUTPUT_BYTES - stderrBytes.size()
-                                        val toWrite = minOf(chunk.size, remaining)
-                                        stderrBytes.write(chunk, 0, toWrite)
-                                        if (chunk.size > remaining) stderrTruncated = true
-                                    } else {
-                                        stderrTruncated = true
+                                if (promptBytes == null || sudoCallback == null) {
+                                    for (chunk in session.stderr) {
+                                        if (writeCapped(stderrBytes, chunk, 0, chunk.size)) {
+                                            stderrTruncated = true
+                                        }
+                                    }
+                                } else {
+                                    var pendingErr = ByteArray(0)
+                                    var sudoAttempts = 0
+                                    for (chunk in session.stderr) {
+                                        val combined = ByteArray(pendingErr.size + chunk.size)
+                                        pendingErr.copyInto(combined, 0)
+                                        chunk.copyInto(combined, pendingErr.size)
+                                        var buffer = combined
+
+                                        while (true) {
+                                            val matchIdx = indexOfBytes(buffer, promptBytes)
+                                            if (matchIdx < 0) break
+
+                                            if (writeCapped(stderrBytes, buffer, 0, matchIdx)) {
+                                                stderrTruncated = true
+                                            }
+                                            val isRetry = sudoAttempts > 0 &&
+                                                    String(buffer, 0, matchIdx, Charsets.UTF_8)
+                                                        .contains("try again", ignoreCase = true)
+                                            buffer = buffer.copyOfRange(matchIdx + promptBytes.size, buffer.size)
+
+                                            sudoAttempts++
+                                            if (sudoAttempts > MAX_SUDO_PROMPTS) {
+                                                withContext(NonCancellable) {
+                                                    runCatching { session.sendEof() }
+                                                }
+                                                throw SudoCancelledException()
+                                            }
+
+                                            waitingForSudo.set(true)
+                                            val password = try {
+                                                sudoCallback(profile.displayName(), command, sudoAttempts, isRetry)
+                                            } finally {
+                                                waitingForSudo.set(false)
+                                            }
+
+                                            if (password == null) {
+                                                withContext(NonCancellable) {
+                                                    runCatching { session.sendEof() }
+                                                }
+                                                throw SudoCancelledException()
+                                            }
+
+                                            val pwBytes = (password + "\n").toByteArray(Charsets.UTF_8)
+                                            try {
+                                                session.write(pwBytes)
+                                            } finally {
+                                                pwBytes.fill(0)
+                                            }
+                                        }
+
+                                        val keepLen = matchingPrefixTailLength(buffer, promptBytes)
+                                        val flushLen = buffer.size - keepLen
+                                        if (flushLen > 0) {
+                                            if (writeCapped(stderrBytes, buffer, 0, flushLen)) {
+                                                stderrTruncated = true
+                                            }
+                                        }
+                                        pendingErr = if (keepLen > 0) {
+                                            buffer.copyOfRange(flushLen, buffer.size)
+                                        } else {
+                                            ByteArray(0)
+                                        }
+                                    }
+
+                                    if (pendingErr.isNotEmpty()) {
+                                        if (writeCapped(stderrBytes, pendingErr, 0, pendingErr.size)) {
+                                            stderrTruncated = true
+                                        }
                                     }
                                 }
                             }
 
                             for (chunk in session.stdout) {
-                                if (stdoutBytes.size() < MAX_OUTPUT_BYTES) {
-                                    val remaining = MAX_OUTPUT_BYTES - stdoutBytes.size()
-                                    val toWrite = minOf(chunk.size, remaining)
-                                    stdoutBytes.write(chunk, 0, toWrite)
-                                    if (chunk.size > remaining) stdoutTruncated = true
-                                } else {
+                                if (writeCapped(stdoutBytes, chunk, 0, chunk.size)) {
                                     stdoutTruncated = true
                                 }
                             }
                             errJob.join()
+                        } finally {
+                            watchdogJob.cancel()
                         }
+                    }
 
-                        val rawStdout = stdoutBytes.toByteArray().toString(Charsets.UTF_8)
-                        val stdoutText = if (rawStdout.length > MAX_OUTPUT_CHARS) {
-                            stdoutTruncated = true
-                            rawStdout.take(MAX_OUTPUT_CHARS)
-                        } else {
-                            rawStdout
-                        }
+                    val rawStdout = stdoutBytes.toByteArray().toString(Charsets.UTF_8)
+                    val stdoutText = if (rawStdout.length > MAX_OUTPUT_CHARS) {
+                        stdoutTruncated = true
+                        rawStdout.take(MAX_OUTPUT_CHARS)
+                    } else {
+                        rawStdout
+                    }
 
-                        val rawStderr = stderrBytes.toByteArray().toString(Charsets.UTF_8)
-                        val stderrText = if (rawStderr.length > MAX_OUTPUT_CHARS) {
-                            stderrTruncated = true
-                            rawStderr.take(MAX_OUTPUT_CHARS)
-                        } else {
-                            rawStderr
-                        }
+                    val rawStderr = stderrBytes.toByteArray().toString(Charsets.UTF_8)
+                    val stderrText = if (rawStderr.length > MAX_OUTPUT_CHARS) {
+                        stderrTruncated = true
+                        rawStderr.take(MAX_OUTPUT_CHARS)
+                    } else {
+                        rawStderr
+                    }
 
-                        val exitInfo = session.exitInfo.await()
-                        buildString {
-                            append("host: ").append(profile.displayName()).append('\n')
-                            if (exitInfo != null) {
-                                append("exit: ").append(exitInfo).append('\n')
-                            }
-                            append("stdout:\n")
-                            append(if (stdoutText.isEmpty()) "(empty)" else stdoutText)
-                            if (stdoutTruncated) append("\n...[stdout truncated at $MAX_OUTPUT_CHARS chars]")
-                            if (stderrText.isNotEmpty()) {
-                                append("\nstderr:\n").append(stderrText)
-                                if (stderrTruncated) append("\n...[stderr truncated at $MAX_OUTPUT_CHARS chars]")
-                            }
+                    val exitInfo = withTimeoutOrNull(5_000.milliseconds) {
+                        session.exitInfo.await()
+                    }
+                    buildString {
+                        append("host: ").append(profile.displayName()).append('\n')
+                        if (exitInfo != null) {
+                            append("exit: ").append(exitInfo).append('\n')
                         }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        disconnectCachedLocked()
-                        "SSH error (${e::class.simpleName}): ${e.message ?: "Unknown error"}"
-                    } finally {
-                        withContext(NonCancellable) {
-                            try {
-                                session.close()
-                            } catch (_: Exception) {
-                                // Ignore channel close errors
-                            }
+                        append("stdout:\n")
+                        append(if (stdoutText.isEmpty()) "(empty)" else stdoutText)
+                        if (stdoutTruncated) append("\n...[stdout truncated at $MAX_OUTPUT_CHARS chars]")
+                        if (stderrText.isNotEmpty()) {
+                            append("\nstderr:\n").append(stderrText)
+                            if (stderrTruncated) append("\n...[stderr truncated at $MAX_OUTPUT_CHARS chars]")
+                        }
+                    }
+                } catch (_: SudoCancelledException) {
+                    "SSH command cancelled by user at sudo password prompt."
+                } catch (_: ExecTimeoutException) {
+                    disconnectCachedLocked()
+                    "SSH error: Command timed out after ${timeoutMs / 1000}s."
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    disconnectCachedLocked()
+                    "SSH error (${e::class.simpleName}): ${e.message ?: "Unknown error"}"
+                } finally {
+                    withContext(NonCancellable) {
+                        try {
+                            session.close()
+                        } catch (_: Exception) {
+                            // Ignore channel close errors
                         }
                     }
                 }
@@ -452,17 +876,13 @@ object SshTestHelper {
                 throw e
             }
 
-            if (result == null) {
-                disconnectCachedLocked()
-                "SSH error: Command timed out after ${timeoutMs / 1000}s."
-            } else if (disconnectAfter) {
+            if (disconnectAfter) {
                 disconnectCachedLocked()
                 result
             } else {
                 cachedClient?.let { scheduleIdleDisconnectLocked(it) }
                 result
             }
-
         }
     }
 

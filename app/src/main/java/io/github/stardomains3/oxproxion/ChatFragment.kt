@@ -180,6 +180,7 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
 
     private var originalRvPaddingTop = -1
     private var toolApprovalDialog: AlertDialog? = null
+    private var sudoPasswordDialog: AlertDialog? = null
     private var sawAwaitingResponse: Boolean = false
     private lateinit var wgTunnelUpButton: MaterialButton
     private lateinit var wgTunnelDownButton: MaterialButton
@@ -1062,6 +1063,95 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
                 }
             }
         }
+        viewModel.pendingSudoPrompt.observe(viewLifecycleOwner) { event ->
+            event.getContentIfNotHandled()?.let { prompt ->
+                sudoPasswordDialog?.dismiss()
+                sudoPasswordDialog = null
+
+                val dialogView = layoutInflater.inflate(R.layout.dialog_sudo_password, null)
+                val hostText = dialogView.findViewById<TextView>(R.id.sudoHostText)
+                val commandText = dialogView.findViewById<TextView>(R.id.sudoCommandText)
+                val retryText = dialogView.findViewById<TextView>(R.id.sudoRetryText)
+                val passwordInput =
+                    dialogView.findViewById<com.google.android.material.textfield.TextInputEditText>(
+                        R.id.sudoPasswordInput
+                    )
+                val cancelButton = dialogView.findViewById<MaterialButton>(R.id.sudoCancelButton)
+                val submitButton = dialogView.findViewById<MaterialButton>(R.id.sudoSubmitButton)
+
+                hostText.text = "Host: ${prompt.hostDisplayName}"
+                commandText.text = prompt.command
+                commandText.movementMethod = android.text.method.ScrollingMovementMethod()
+
+                when {
+                    prompt.isRetry -> {
+                        retryText.visibility = View.VISIBLE
+                        retryText.text = "Incorrect password — try again (attempt ${prompt.attempt}/3)"
+                    }
+                    prompt.attempt > 1 -> {
+                        retryText.visibility = View.VISIBLE
+                        retryText.text = "Another sudo command in this chain needs your password (prompt ${prompt.attempt}/3)"
+                    }
+                    else -> {
+                        retryText.visibility = View.GONE
+                    }
+                }
+
+                var handled = false
+                fun finishSubmit() {
+                    if (handled) return
+                    handled = true
+                    val password = passwordInput.text?.toString().orEmpty()
+                    passwordInput.text?.clear()
+                    sudoPasswordDialog?.dismiss()
+                    sudoPasswordDialog = null
+                    viewModel.submitSudoPassword(password)
+                }
+                fun finishCancel() {
+                    if (handled) return
+                    handled = true
+                    passwordInput.text?.clear()
+                    sudoPasswordDialog?.dismiss()
+                    sudoPasswordDialog = null
+                    viewModel.cancelSudoPassword()
+                }
+
+                val dialog = MaterialAlertDialogBuilder(requireContext())
+                    .setView(dialogView)
+                    .setOnCancelListener { finishCancel() }
+                    .create()
+                dialog.setCanceledOnTouchOutside(false)
+                dialog.setOnDismissListener {
+                    passwordInput.text?.clear()
+                    if (sudoPasswordDialog === dialog) {
+                        sudoPasswordDialog = null
+                    }
+                    if (!handled) {
+                        handled = true
+                        viewModel.cancelSudoPassword()
+                    }
+                }
+
+                cancelButton.setOnClickListener { finishCancel() }
+                submitButton.setOnClickListener { finishSubmit() }
+                passwordInput.setOnEditorActionListener { _, actionId, _ ->
+                    if (actionId == EditorInfo.IME_ACTION_DONE) {
+                        finishSubmit()
+                        true
+                    } else {
+                        false
+                    }
+                }
+
+                sudoPasswordDialog = dialog
+                dialog.show()
+                dialog.window?.apply {
+                    addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                    setDimAmount(0.8f)
+                    setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+                }
+            }
+        }
 
 
 
@@ -1318,6 +1408,10 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
             if (!isAwaiting && toolApprovalDialog != null) {
                 toolApprovalDialog?.dismiss()
                 toolApprovalDialog = null
+            }
+            if (!isAwaiting && sudoPasswordDialog != null) {
+                sudoPasswordDialog?.dismiss()
+                sudoPasswordDialog = null
             }
 
             if (!isAwaiting && sharedPreferencesHelper.getConversationModeEnabled()) {
@@ -2350,6 +2444,8 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
     override fun onDestroyView() {
         toolApprovalDialog?.dismiss()
         toolApprovalDialog = null
+        sudoPasswordDialog?.dismiss()
+        sudoPasswordDialog = null
         super.onDestroyView()
     }
 
@@ -2360,6 +2456,7 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
             textToSpeech.shutdown()
         }
         toolApprovalDialog = null
+        sudoPasswordDialog = null
 
         mediaRecorder?.release()
         mediaRecorder = null
