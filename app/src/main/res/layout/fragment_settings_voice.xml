@@ -28,15 +28,33 @@
             android:paddingBottom="16dp">
 
             <!-- SECTION 1: On-Device STT -->
-            <TextView
-                android:layout_width="wrap_content"
+            <LinearLayout
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="20dp"
+                android:layout_marginEnd="16dp"
                 android:layout_marginTop="16dp"
-                android:text="On-Device STT"
-                android:textColor="?android:attr/textColorSecondary"
-                android:textSize="13sp"
-                android:textStyle="bold" />
+                android:orientation="horizontal"
+                android:gravity="center_vertical">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="On-Device STT"
+                    android:textColor="?android:attr/textColorSecondary"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+
+                <ImageView
+                    android:id="@+id/onDeviceSttInfoButton"
+                    android:layout_width="24dp"
+                    android:layout_height="24dp"
+                    android:src="@drawable/ic_info"
+                    android:contentDescription="Info about On-Device STT"
+                    app:tint="?android:attr/textColorSecondary"
+                    android:background="?attr/selectableItemBackgroundBorderless" />
+            </LinearLayout>
 
             <com.google.android.material.card.MaterialCardView
                 android:layout_width="match_parent"
@@ -85,16 +103,34 @@
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
-            <!-- SECTION 2: Off-Device STT (existing) -->
-            <TextView
-                android:layout_width="wrap_content"
+            <!-- SECTION 2: Off-Device STT -->
+            <LinearLayout
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="20dp"
+                android:layout_marginEnd="16dp"
                 android:layout_marginTop="24dp"
-                android:text="Off-Device STT"
-                android:textColor="?android:attr/textColorSecondary"
-                android:textSize="13sp"
-                android:textStyle="bold" />
+                android:orientation="horizontal"
+                android:gravity="center_vertical">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Off-Device STT"
+                    android:textColor="?android:attr/textColorSecondary"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+
+                <ImageView
+                    android:id="@+id/offDeviceSttInfoButton"
+                    android:layout_width="24dp"
+                    android:layout_height="24dp"
+                    android:src="@drawable/ic_info"
+                    android:contentDescription="Info about Off-Device STT"
+                    app:tint="?android:attr/textColorSecondary"
+                    android:background="?attr/selectableItemBackgroundBorderless" />
+            </LinearLayout>
 
             <com.google.android.material.card.MaterialCardView
                 android:layout_width="match_parent"
@@ -213,6 +249,7 @@
                         android:background="#1A000000" />
 
                     <!-- Watermark Transcription -->
+                    <!-- Watermark Transcription -->
                     <LinearLayout
                         android:id="@+id/watermarkSttRow"
                         android:layout_width="match_parent"
@@ -220,14 +257,29 @@
                         android:orientation="horizontal"
                         android:gravity="center_vertical">
 
-                        <TextView
+                        <LinearLayout
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
-                            android:text="Watermark Transcription"
-                            android:textColor="?android:attr/textColorPrimary"
-                            android:textSize="16sp"
-                            android:textStyle="bold" />
+                            android:layout_marginEnd="12dp"
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="Watermark Transcription"
+                                android:textColor="?android:attr/textColorPrimary"
+                                android:textSize="16sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="4dp"
+                                android:text="Press and hold icon on blank chat screen to do an off-device transcription."
+                                android:textColor="?android:attr/textColorSecondary"
+                                android:textSize="13sp" />
+                        </LinearLayout>
 
                         <com.google.android.material.materialswitch.MaterialSwitch
                             android:id="@+id/watermarkSttSwitch"
@@ -235,6 +287,7 @@
                             android:layout_height="wrap_content"
                             android:checked="false" />
                     </LinearLayout>
+
 
                     <!-- Divider -->
                     <View
@@ -245,6 +298,7 @@
                         android:background="#1A000000" />
 
                     <!-- Push to Talk -->
+                    <!-- Push to Talk -->
                     <LinearLayout
                         android:id="@+id/pushToTalkRow"
                         android:layout_width="match_parent"
@@ -253,14 +307,29 @@
                         android:gravity="center_vertical"
                         android:visibility="gone">
 
-                        <TextView
+                        <LinearLayout
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
-                            android:text="Push to Talk (auto-send)"
-                            android:textColor="?android:attr/textColorPrimary"
-                            android:textSize="16sp"
-                            android:textStyle="bold" />
+                            android:layout_marginEnd="12dp"
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="Push to Talk (auto-send)"
+                                android:textColor="?android:attr/textColorPrimary"
+                                android:textSize="16sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="4dp"
+                                android:text="Chat input box replaced with a PTT button. Press/hold to talk, release to automatically send the transcribed text."
+                                android:textColor="?android:attr/textColorSecondary"
+                                android:textSize="13sp" />
+                        </LinearLayout>
 
                         <com.google.android.material.materialswitch.MaterialSwitch
                             android:id="@+id/pushToTalkSwitch"
@@ -268,6 +337,7 @@
                             android:layout_height="wrap_content"
                             android:checked="false" />
                     </LinearLayout>
+
 
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>

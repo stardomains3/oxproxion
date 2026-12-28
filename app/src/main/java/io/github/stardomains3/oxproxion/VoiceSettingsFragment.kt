@@ -1,6 +1,5 @@
 package io.github.stardomains3.oxproxion
 
-
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -27,7 +26,8 @@ class VoiceSettingsFragment : Fragment(R.layout.fragment_settings_voice) {
         toolbar.setNavigationOnClickListener { parentFragmentManager.popBackStack() }
 
         val prefs = SharedPreferencesHelper(requireContext())
-
+        val onDeviceSttInfoButton = view.findViewById<View>(R.id.onDeviceSttInfoButton)
+        val offDeviceSttInfoButton = view.findViewById<View>(R.id.offDeviceSttInfoButton)
         val voiceModelEdit = view.findViewById<TextInputEditText>(R.id.voiceInputModelEdit)
         val voiceProviderToggle =
             view.findViewById<MaterialButtonToggleGroup>(R.id.voiceInputProviderToggle)
@@ -134,6 +134,43 @@ class VoiceSettingsFragment : Fragment(R.layout.fragment_settings_voice) {
                 prefs.saveAssistantTranscriptionOnDevice(checkedId == R.id.assistantTransOnDeviceButton)
             }
         }
+
+
+        onDeviceSttInfoButton.setOnClickListener {
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle("On-Device STT")
+                .setMessage(
+                    "On the main chat screen, tap the microphone icon to transcribe using your device's " +
+                            "built-in speech recognition service.\n\n" +
+                            "This uses the Speech Recognizer app selected below."
+                )
+                .setPositiveButton("Got it", null)
+                .create()
+                .apply {
+                    window?.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg)
+                }
+                .show()
+        }
+
+        offDeviceSttInfoButton.setOnClickListener {
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle("Off-Device STT")
+                .setMessage(
+                    "On the main chat screen, long-press the microphone icon to transcribe using your " +
+                            "configured STT model (LAN or Cloud).\n\n" +
+                            "Requires a valid STT Model ID to be entered below.\n\n" +
+                            "• LAN: Sends audio to a model running on your local network.\n" +
+                            "• Cloud: Sends audio to a hosted cloud STT provider.\n" +
+                            "• Off: Disables off-device transcription; long-press will do nothing."
+                )
+                .setPositiveButton("Got it", null)
+                .create()
+                .apply {
+                    window?.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg)
+                }
+                .show()
+        }
+
 
         assistantTransInfoButton.setOnClickListener {
             MaterialAlertDialogBuilder(requireContext())

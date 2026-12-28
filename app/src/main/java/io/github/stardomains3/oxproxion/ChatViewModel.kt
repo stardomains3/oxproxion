@@ -10195,7 +10195,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     suspend fun runShareTextAction(
         input: String,
         systemPrompt: String,
-        maxTokens: Int = 2048
+        maxTokens: Int = 2048,
+        temperature: Double = 0.2
     ): String? {
         if (input.isBlank()) return null
 
@@ -10233,7 +10234,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             messages = messages,
             stream = false,
             max_tokens = maxTokens,
-            temperature = 0.2
+            temperature = temperature
         )
 
         val client = if (isLan) lanHttpClient else httpClient
@@ -10271,6 +10272,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             chatResponse.choices.firstOrNull()?.message?.content
         }
     }
+
 
     // --- Reader Mode snapshot (avoids Bundle size limits for large chats / base64 images) ---
     var readerSnapshotMessages: List<FlexibleMessage> = emptyList()

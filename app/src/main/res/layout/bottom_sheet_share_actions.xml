@@ -64,47 +64,242 @@
                 android:maxLines="12"
                 android:padding="12dp"
                 android:textColor="?android:attr/textColorSecondary"
-                android:textSize="15sp" />
+                android:textSize="16sp" />
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- Action buttons (vertically stacked, hidden once user picks an action) -->
-        <LinearLayout
-            android:id="@+id/actionsContainer"
+        <!-- Action buttons (vertically stacked inside a NestedScrollView so all tools fit on smaller screens) -->
+        <androidx.core.widget.NestedScrollView
+            android:id="@+id/actionsScrollView"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="vertical">
+            android:fadeScrollbars="true"
+            android:scrollbars="vertical">
 
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnSpellCheck"
+            <LinearLayout
+                android:id="@+id/actionsContainer"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                app:cornerRadius="16dp"
+                android:orientation="vertical">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnSpellCheck"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    app:cornerRadius="16dp"
+                    android:minHeight="60dp"
+                    app:icon="@drawable/ic_spell"
+                    app:iconSize="24dp"
+                    app:iconTint="#A8A8A8"
+                    app:iconTintMode="src_in"
+                    app:iconGravity="textStart"
+                    app:iconPadding="12dp"
+                    android:text="Spelling/Grammar Fix"
+                    android:textColor="?android:attr/textColorPrimary"
+                    app:backgroundTint="?attr/colorSurface"
+                    app:strokeColor="@color/chestnut"
+                    app:strokeWidth="1dp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnTranslate"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="Translate"
+                    android:minHeight="60dp"
+                    app:icon="@drawable/ic_translate"
+                    app:iconSize="24dp"
+                    app:iconTint="#A8A8A8"
+                    app:iconTintMode="src_in"
+                    app:iconGravity="textStart"
+                    app:iconPadding="12dp"
+                    app:cornerRadius="16dp"
+                    android:textColor="?android:attr/textColorPrimary"
+                    app:backgroundTint="?attr/colorSurface"
+                    app:strokeColor="@color/chestnut"
+                    app:strokeWidth="1dp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnDefine"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="Define"
+                    app:icon="@drawable/ic_dictionary"
+                    app:iconSize="24dp"
+                    app:iconTint="#A8A8A8"
+                    app:iconTintMode="src_in"
+                    app:iconGravity="textStart"
+                    app:iconPadding="12dp"
+                    android:minHeight="60dp"
+                    android:textColor="?android:attr/textColorPrimary"
+                    app:backgroundTint="?attr/colorSurface"
+                    app:strokeColor="@color/chestnut"
+                    app:cornerRadius="16dp"
+                    app:strokeWidth="1dp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnSummarize"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="Summarize"
+                    app:icon="@drawable/ic_summariz"
+                    app:iconSize="24dp"
+                    app:iconTint="#A8A8A8"
+                    app:iconTintMode="src_in"
+                    app:iconGravity="textStart"
+                    app:iconPadding="12dp"
+                    android:minHeight="60dp"
+                    app:cornerRadius="16dp"
+                    android:textColor="?android:attr/textColorPrimary"
+                    app:backgroundTint="?attr/colorSurface"
+                    app:strokeColor="@color/chestnut"
+                    app:strokeWidth="1dp" />
+
+                <!-- New AI Tools -->
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnExtractKeyPoints"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="Extract Key Points"
+                    app:icon="@drawable/ic_points"
+                    app:iconSize="24dp"
+                    app:iconTint="#A8A8A8"
+                    app:iconTintMode="src_in"
+                    app:iconGravity="textStart"
+                    app:iconPadding="12dp"
+                    android:minHeight="60dp"
+                    app:cornerRadius="16dp"
+                    android:textColor="?android:attr/textColorPrimary"
+                    app:backgroundTint="?attr/colorSurface"
+                    app:strokeColor="@color/chestnut"
+                    app:strokeWidth="1dp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnSimplify"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="Explain in Simple Terms"
+                    app:icon="@drawable/ic_light"
+                    app:iconSize="24dp"
+                    app:iconTint="#A8A8A8"
+                    app:iconTintMode="src_in"
+                    app:iconGravity="textStart"
+                    app:iconPadding="12dp"
+                    android:minHeight="60dp"
+                    app:cornerRadius="16dp"
+                    android:textColor="?android:attr/textColorPrimary"
+                    app:backgroundTint="?attr/colorSurface"
+                    app:strokeColor="@color/chestnut"
+                    app:strokeWidth="1dp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnGenerateTitle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="Generate Title / Headline"
+                    app:icon="@drawable/ic_title"
+                    app:iconSize="24dp"
+                    app:iconTint="#A8A8A8"
+                    app:iconTintMode="src_in"
+                    app:iconGravity="textStart"
+                    app:iconPadding="12dp"
+                    android:minHeight="60dp"
+                    app:cornerRadius="16dp"
+                    android:textColor="?android:attr/textColorPrimary"
+                    app:backgroundTint="?attr/colorSurface"
+                    app:strokeColor="@color/chestnut"
+                    app:strokeWidth="1dp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnGenerateQa"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="Generate Q&amp;A"
+                    app:icon="@drawable/ic_qa"
+                    app:iconSize="24dp"
+                    app:iconTint="#A8A8A8"
+                    app:iconTintMode="src_in"
+                    app:iconGravity="textStart"
+                    app:iconPadding="12dp"
+                    android:minHeight="60dp"
+                    app:cornerRadius="16dp"
+                    android:textColor="?android:attr/textColorPrimary"
+                    app:backgroundTint="?attr/colorSurface"
+                    app:strokeColor="@color/chestnut"
+                    app:strokeWidth="1dp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnSuggestReply"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="Suggest Reply"
+                    app:icon="@drawable/ic_reply"
+                    app:iconSize="24dp"
+                    app:iconTint="#A8A8A8"
+                    app:iconTintMode="src_in"
+                    app:iconGravity="textStart"
+                    app:iconPadding="12dp"
+                    android:minHeight="60dp"
+                    app:cornerRadius="16dp"
+                    android:textColor="?android:attr/textColorPrimary"
+                    app:backgroundTint="?attr/colorSurface"
+                    app:strokeColor="@color/chestnut"
+                    app:strokeWidth="1dp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnRewrite"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="Rewrite"
+                    app:icon="@drawable/ic_rephrase"
+                    app:iconSize="24dp"
+                    app:iconTint="#A8A8A8"
+                    app:iconTintMode="src_in"
+                    app:iconGravity="textStart"
+                    app:iconPadding="12dp"
+                    android:minHeight="60dp"
+                    app:cornerRadius="16dp"
+                    android:textColor="?android:attr/textColorPrimary"
+                    app:backgroundTint="?attr/colorSurface"
+                    app:strokeColor="@color/chestnut"
+                    app:strokeWidth="1dp" />
+            </LinearLayout>
+        </androidx.core.widget.NestedScrollView>
+
+        <!-- Rewrite tone submenu (shown when user taps Rewrite) -->
+        <LinearLayout
+            android:id="@+id/rewriteContainer"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnRewriteProfessional"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Professional"
                 android:minHeight="60dp"
-                app:icon="@drawable/ic_spell"
-                app:iconSize="24dp"
-                app:iconTint="#A8A8A8"
-                app:iconTintMode="src_in"
-                app:iconGravity="textStart"
-                app:iconPadding="12dp"
-                android:text="Spelling/Grammar Fix"
+                app:cornerRadius="16dp"
                 android:textColor="?android:attr/textColorPrimary"
                 app:backgroundTint="?attr/colorSurface"
                 app:strokeColor="@color/chestnut"
                 app:strokeWidth="1dp" />
 
             <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnTranslate"
+                android:id="@+id/btnRewriteCasual"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
-                android:text="Translate"
+                android:text="Casual"
                 android:minHeight="60dp"
-                app:icon="@drawable/ic_translate"
-                app:iconSize="24dp"
-                app:iconTint="#A8A8A8"
-                app:iconTintMode="src_in"
-                app:iconGravity="textStart"
-                app:iconPadding="12dp"
                 app:cornerRadius="16dp"
                 android:textColor="?android:attr/textColorPrimary"
                 app:backgroundTint="?attr/colorSurface"
@@ -112,40 +307,54 @@
                 app:strokeWidth="1dp" />
 
             <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnDefine"
+                android:id="@+id/btnRewriteSimpler"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
-                android:text="Define"
-                app:icon="@drawable/ic_dictionary"
-                app:iconSize="24dp"
-                app:iconTint="#A8A8A8"
-                app:iconTintMode="src_in"
-                app:iconGravity="textStart"
-                app:iconPadding="12dp"
+                android:text="Simpler"
                 android:minHeight="60dp"
+                app:cornerRadius="16dp"
                 android:textColor="?android:attr/textColorPrimary"
                 app:backgroundTint="?attr/colorSurface"
                 app:strokeColor="@color/chestnut"
-                app:cornerRadius="16dp"
                 app:strokeWidth="1dp" />
 
             <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnSummarize"
+                android:id="@+id/btnRewriteToThePoint"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
-                android:text="Summarize"
-                app:icon="@drawable/ic_summariz"
-                app:iconSize="24dp"
-                app:iconTint="#A8A8A8"
-                app:iconTintMode="src_in"
-                app:iconGravity="textStart"
-                app:iconPadding="12dp"
+                android:text="To the Point"
                 android:minHeight="60dp"
                 app:cornerRadius="16dp"
                 android:textColor="?android:attr/textColorPrimary"
                 app:backgroundTint="?attr/colorSurface"
+                app:strokeColor="@color/chestnut"
+                app:strokeWidth="1dp" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnRewritePersuasive"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="Persuasive"
+                android:minHeight="60dp"
+                app:cornerRadius="16dp"
+                android:textColor="?android:attr/textColorPrimary"
+                app:backgroundTint="?attr/colorSurface"
+                app:strokeColor="@color/chestnut"
+                app:strokeWidth="1dp" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnRewriteBack"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:text="Back"
+                android:minHeight="48dp"
+                app:cornerRadius="16dp"
+                android:textColor="?android:attr/textColorSecondary"
+                app:backgroundTint="?attr/colorSurfaceVariant"
                 app:strokeColor="@color/chestnut"
                 app:strokeWidth="1dp" />
         </LinearLayout>
@@ -214,7 +423,7 @@
                     android:paddingBottom="8dp"
                     android:textColor="?android:attr/textColorPrimary"
                     android:textIsSelectable="true"
-                    android:textSize="15sp" />
+                    android:textSize="16sp" />
             </androidx.core.widget.NestedScrollView>
 
             <LinearLayout
@@ -225,7 +434,7 @@
                 android:orientation="horizontal">
 
 
-            <com.google.android.material.button.MaterialButton
+                <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnCopy"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"

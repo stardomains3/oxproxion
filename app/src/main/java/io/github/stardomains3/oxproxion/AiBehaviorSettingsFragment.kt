@@ -99,7 +99,8 @@ class AiBehaviorSettingsFragment : Fragment(R.layout.fragment_settings_ai_behavi
                 .setMessage(
                     "Sets the OpenRouter model used for background helper tasks:\n\n" +
                             "• AI Fix (spelling/grammar correction)\n" +
-                            "• Suggested Chat Title\n\n" +
+                            "• Suggested Chat Title\n" +
+                            "• AI Tools\n\n" +
                             "Enter the model's API identifier (e.g. google/gemma-4-26b-a4b-it). " +
                             "Leave blank to use the default (google/gemma-4-26b-a4b-it).\n\n" +
                             "Only applies when your chat's current model is an OpenRouter model. " +

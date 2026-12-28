@@ -40,7 +40,36 @@ class ShareAiToolsActivity : AppCompatActivity() {
         SPELL_CHECK("Spelling/Grammar Fix", false),
         TRANSLATE("Translate", false),
         DEFINE("Define", true),
-        SUMMARIZE("Summarize", true)
+        SUMMARIZE("Summarize", true),
+        EXTRACT_KEY_POINTS("Extract Key Points", true),
+        SIMPLIFY("Explain in Simple Terms", true),
+        GENERATE_TITLE("Generate Title / Headline", true),
+        GENERATE_QA("Generate Q&A", true),
+        SUGGEST_REPLY("Suggest Reply", false),
+        REWRITE("Rewrite", false)
+    }
+
+    private enum class RewriteTone(val label: String, val instruction: String) {
+        PROFESSIONAL(
+            "Professional",
+            "more professional, polished, courteous, and business-appropriate"
+        ),
+        CASUAL(
+            "Casual",
+            "more casual, relaxed, friendly, and conversational"
+        ),
+        SIMPLER(
+            "Simpler",
+            "simpler and easier to read, using plain everyday words and shorter sentences"
+        ),
+        TO_THE_POINT(
+            "To the Point",
+            "concise, direct, and to the point, removing filler and unnecessary words while keeping every essential detail"
+        ),
+        PERSUASIVE(
+            "Persuasive",
+            "more persuasive, compelling, and confident to encourage agreement or action"
+        )
     }
 
     companion object {
@@ -52,6 +81,21 @@ class ShareAiToolsActivity : AppCompatActivity() {
 
         private const val DEFINE_SYSTEM_PROMPT =
             "You are a concise dictionary and reference tool. Define the word, phrase, or term provided by the user. Include the part of speech (if applicable), clear definition(s), and a brief example sentence if helpful. Markdown formatting is supported for clarity. Do not add conversational filler, greetings, or closing remarks."
+
+        private const val EXTRACT_KEY_POINTS_SYSTEM_PROMPT =
+            "Extract the key points, main claims, important facts, and actionable items from the provided text as a clean, well-organized Markdown bullet list. Do not condense the content into a narrative summary — restructure it clearly so each important point stands on its own. Do not add commentary, opinions, greetings, or closing remarks."
+
+        private const val SIMPLIFY_SYSTEM_PROMPT =
+            "Rewrite and explain the provided text in plain, simple language that anyone can easily understand (explain like I'm five, without being condescending). Break down jargon, legal/medical/technical terms, or dense sentences into clear everyday language while preserving the true meaning. Markdown formatting is supported for clarity. Do not add conversational filler, greetings, or closing remarks."
+
+        private const val TITLE_HEADLINE_SYSTEM_PROMPT =
+            "Suggest 6 to 8 strong, engaging title or headline options for the provided text. Offer a mix of styles (clear/informative, concise, and compelling). Present them as a clean Markdown bulleted list. Do not add commentary, explanations, greetings, or closing remarks."
+
+        private const val QA_SYSTEM_PROMPT =
+            "Generate helpful questions and clear, accurate answers based strictly on the provided text. Aim for 5 to 8 Q&A pairs covering the main ideas and important details. Format each pair clearly in Markdown with bold questions (e.g., **Q: ...** followed by **A: ...** on the next line). Do not invent facts not supported by the text. Do not add greetings or closing remarks."
+
+        private const val SUGGEST_REPLY_SYSTEM_PROMPT =
+            "Draft a thoughtful, clear, and appropriate reply or response to the message/text provided by the user. Match the context and a courteous, natural tone. Return ONLY the suggested reply text, ready to copy and send, with no explanation, notes, or conversational filler."
     }
 
     private lateinit var vm: ChatViewModel
@@ -60,12 +104,15 @@ class ShareAiToolsActivity : AppCompatActivity() {
     private var activeJob: Job? = null
     private var lastResultText: String? = null
     private var isDismissing = false
+    private var fontScale: Int = 100
 
     // Views inside the bottom sheet
     private lateinit var sheetTitleText: TextView
     private lateinit var previewCard: MaterialCardView
     private lateinit var sharedTextPreview: TextView
+    private lateinit var actionsScrollView: NestedScrollView
     private lateinit var actionsContainer: LinearLayout
+    private lateinit var rewriteContainer: LinearLayout
     private lateinit var loadingContainer: LinearLayout
     private lateinit var progressBar: ProgressBar
     private lateinit var statusText: TextView
@@ -95,6 +142,9 @@ class ShareAiToolsActivity : AppCompatActivity() {
         markwon = Markwon.create(this)
         customUserTextColor = prefs.getAiTextColor(this)
         val selectedFontName = prefs.getSelectedFont()
+
+        fontScale = prefs.getFontSizeCh()
+
         typeface = try {
             when (selectedFontName) {
                 "system_default" -> Typeface.DEFAULT
@@ -149,9 +199,7 @@ class ShareAiToolsActivity : AppCompatActivity() {
                 )
 
                 "lexend_regular" -> ResourcesCompat.getFont(this, R.font.lexend_regular)
-
-
-                "merriweather_24pt_regular" -> ResourcesCompat.getFont(
+               "merriweather_24pt_regular" -> ResourcesCompat.getFont(
                     this,
                     R.font.merriweather_24pt_regular
                 )
@@ -183,6 +231,7 @@ class ShareAiToolsActivity : AppCompatActivity() {
                     this,
                     R.font.readexpro_regular
                 )
+
 
                 "roboto_regular" -> ResourcesCompat.getFont(this, R.font.roboto_regular)
                 "robotoserif_regular" -> ResourcesCompat.getFont(
@@ -236,6 +285,10 @@ class ShareAiToolsActivity : AppCompatActivity() {
         return "Translate the provided text into $targetLanguage. Return ONLY the translated text with no explanation, notes, or commentary. Preserve the original tone and formatting where natural."
     }
 
+    private fun buildRewriteSystemPrompt(tone: RewriteTone): String {
+        return "Rewrite the provided text so that it is ${tone.instruction}. Preserve the original meaning and key details. Return ONLY the rewritten text, ready to copy and send, with no quotes, explanation, notes, or conversational filler."
+    }
+
     private fun showBottomSheet(sharedText: String) {
         // Inside showBottomSheet()
 
@@ -249,7 +302,9 @@ class ShareAiToolsActivity : AppCompatActivity() {
         sheetTitleText = view.findViewById(R.id.sheetTitleText)
         previewCard = view.findViewById(R.id.previewCard)
         sharedTextPreview = view.findViewById(R.id.sharedTextPreview)
+        actionsScrollView = view.findViewById(R.id.actionsScrollView)
         actionsContainer = view.findViewById(R.id.actionsContainer)
+        rewriteContainer = view.findViewById(R.id.rewriteContainer)
         loadingContainer = view.findViewById(R.id.loadingContainer)
         progressBar = view.findViewById(R.id.progressBar)
         statusText = view.findViewById(R.id.statusText)
@@ -263,6 +318,12 @@ class ShareAiToolsActivity : AppCompatActivity() {
         sharedTextPreview.text = sharedText.trim()
         sharedTextPreview.setTextColor(customUserTextColor ?: resolveTextColorPrimary(resultText.context))
         sharedTextPreview.typeface = typeface ?: Typeface.DEFAULT
+        sharedTextPreview.textSize = 16f * fontScale / 100f
+
+        sheetTitleText.typeface = typeface ?: Typeface.DEFAULT
+        sheetTitleText.textSize = 18f * fontScale / 100f
+        statusText.typeface = typeface ?: Typeface.DEFAULT
+        statusText.textSize = 14f * fontScale / 100f
 
         view.findViewById<MaterialButton>(R.id.btnSpellCheck).setOnClickListener {
             runAction(Action.SPELL_CHECK, sharedText)
@@ -275,6 +336,44 @@ class ShareAiToolsActivity : AppCompatActivity() {
         }
         view.findViewById<MaterialButton>(R.id.btnSummarize).setOnClickListener {
             runAction(Action.SUMMARIZE, sharedText)
+        }
+        view.findViewById<MaterialButton>(R.id.btnExtractKeyPoints).setOnClickListener {
+            runAction(Action.EXTRACT_KEY_POINTS, sharedText)
+        }
+        view.findViewById<MaterialButton>(R.id.btnSimplify).setOnClickListener {
+            runAction(Action.SIMPLIFY, sharedText)
+        }
+        view.findViewById<MaterialButton>(R.id.btnGenerateTitle).setOnClickListener {
+            runAction(Action.GENERATE_TITLE, sharedText)
+        }
+        view.findViewById<MaterialButton>(R.id.btnGenerateQa).setOnClickListener {
+            runAction(Action.GENERATE_QA, sharedText)
+        }
+        view.findViewById<MaterialButton>(R.id.btnSuggestReply).setOnClickListener {
+            runAction(Action.SUGGEST_REPLY, sharedText)
+        }
+        view.findViewById<MaterialButton>(R.id.btnRewrite).setOnClickListener {
+            showRewriteOptions()
+        }
+
+        // Rewrite submenu buttons
+        view.findViewById<MaterialButton>(R.id.btnRewriteProfessional).setOnClickListener {
+            runAction(Action.REWRITE, sharedText, RewriteTone.PROFESSIONAL)
+        }
+        view.findViewById<MaterialButton>(R.id.btnRewriteCasual).setOnClickListener {
+            runAction(Action.REWRITE, sharedText, RewriteTone.CASUAL)
+        }
+        view.findViewById<MaterialButton>(R.id.btnRewriteSimpler).setOnClickListener {
+            runAction(Action.REWRITE, sharedText, RewriteTone.SIMPLER)
+        }
+        view.findViewById<MaterialButton>(R.id.btnRewriteToThePoint).setOnClickListener {
+            runAction(Action.REWRITE, sharedText, RewriteTone.TO_THE_POINT)
+        }
+        view.findViewById<MaterialButton>(R.id.btnRewritePersuasive).setOnClickListener {
+            runAction(Action.REWRITE, sharedText, RewriteTone.PERSUASIVE)
+        }
+        view.findViewById<MaterialButton>(R.id.btnRewriteBack).setOnClickListener {
+            showMainActions()
         }
 
         view.findViewById<MaterialButton>(R.id.btnCancelLoading).setOnClickListener {
@@ -318,11 +417,34 @@ class ShareAiToolsActivity : AppCompatActivity() {
         dialog.show()
     }
 
-    private fun runAction(action: Action, sharedText: String) {
+    private fun showRewriteOptions() {
+        actionsScrollView.visibility = View.GONE
+        rewriteContainer.visibility = View.VISIBLE
+        sheetTitleText.text = Action.REWRITE.title
+        expandSheet()
+    }
+
+    private fun showMainActions() {
+        rewriteContainer.visibility = View.GONE
+        actionsScrollView.visibility = View.VISIBLE
+        sheetTitleText.setText(R.string.share_ai_tools)
+        expandSheet()
+    }
+
+    private fun runAction(
+        action: Action,
+        sharedText: String,
+        rewriteTone: RewriteTone? = null
+    ) {
         // Hide original text preview and action buttons to maximize space for status/result
         previewCard.visibility = View.GONE
-        actionsContainer.visibility = View.GONE
-        sheetTitleText.text = action.title
+        actionsScrollView.visibility = View.GONE
+        rewriteContainer.visibility = View.GONE
+        sheetTitleText.text = if (action == Action.REWRITE && rewriteTone != null) {
+            "Rewrite (${rewriteTone.label})"
+        } else {
+            action.title
+        }
 
         resultContainer.visibility = View.GONE
         loadingContainer.visibility = View.VISIBLE
@@ -332,6 +454,12 @@ class ShareAiToolsActivity : AppCompatActivity() {
             Action.TRANSLATE -> "Translating..."
             Action.DEFINE -> "Looking up definition..."
             Action.SUMMARIZE -> "Summarizing..."
+            Action.EXTRACT_KEY_POINTS -> "Extracting key points..."
+            Action.SIMPLIFY -> "Simplifying..."
+            Action.GENERATE_TITLE -> "Generating titles..."
+            Action.GENERATE_QA -> "Generating Q&A..."
+            Action.SUGGEST_REPLY -> "Drafting reply..."
+            Action.REWRITE -> "Rewriting (${rewriteTone?.label?.lowercase(Locale.getDefault()) ?: ""})..."
         }
 
         activeJob?.cancel()
@@ -339,9 +467,54 @@ class ShareAiToolsActivity : AppCompatActivity() {
             try {
                 val rawText = when (action) {
                     Action.SPELL_CHECK -> vm.getAIFixContent(sharedText)
-                    Action.TRANSLATE -> vm.runShareTextAction(sharedText, buildTranslateSystemPrompt())
-                    Action.DEFINE -> vm.runShareTextAction(sharedText, DEFINE_SYSTEM_PROMPT)
-                    Action.SUMMARIZE -> vm.runShareTextAction(sharedText, SUMMARIZE_SYSTEM_PROMPT)
+                    Action.TRANSLATE -> vm.runShareTextAction(
+                        input = sharedText,
+                        systemPrompt = buildTranslateSystemPrompt(),
+                        temperature = 0.2
+                    )
+                    Action.DEFINE -> vm.runShareTextAction(
+                        input = sharedText,
+                        systemPrompt = DEFINE_SYSTEM_PROMPT,
+                        temperature = 0.2
+                    )
+                    Action.SUMMARIZE -> vm.runShareTextAction(
+                        input = sharedText,
+                        systemPrompt = SUMMARIZE_SYSTEM_PROMPT,
+                        temperature = 0.2
+                    )
+                    Action.EXTRACT_KEY_POINTS -> vm.runShareTextAction(
+                        input = sharedText,
+                        systemPrompt = EXTRACT_KEY_POINTS_SYSTEM_PROMPT,
+                        temperature = 0.2
+                    )
+                    Action.SIMPLIFY -> vm.runShareTextAction(
+                        input = sharedText,
+                        systemPrompt = SIMPLIFY_SYSTEM_PROMPT,
+                        temperature = 0.3
+                    )
+                    Action.GENERATE_TITLE -> vm.runShareTextAction(
+                        input = sharedText,
+                        systemPrompt = TITLE_HEADLINE_SYSTEM_PROMPT,
+                        temperature = 0.7
+                    )
+                    Action.GENERATE_QA -> vm.runShareTextAction(
+                        input = sharedText,
+                        systemPrompt = QA_SYSTEM_PROMPT,
+                        temperature = 0.3
+                    )
+                    Action.SUGGEST_REPLY -> vm.runShareTextAction(
+                        input = sharedText,
+                        systemPrompt = SUGGEST_REPLY_SYSTEM_PROMPT,
+                        temperature = 0.5
+                    )
+                    Action.REWRITE -> {
+                        val tone = rewriteTone ?: RewriteTone.PROFESSIONAL
+                        vm.runShareTextAction(
+                            input = sharedText,
+                            systemPrompt = buildRewriteSystemPrompt(tone),
+                            temperature = 0.5
+                        )
+                    }
                 }
 
                 val cleaned = cleanAiOutput(rawText)
@@ -383,6 +556,7 @@ class ShareAiToolsActivity : AppCompatActivity() {
 
         resultText.setTextColor(customUserTextColor ?: resolveTextColorPrimary(resultText.context))
         resultText.typeface = typeface ?: Typeface.DEFAULT
+        resultText.textSize = 16f * fontScale / 100f
 
         if (useMarkdown) markwon.setMarkdown(resultText, text) else resultText.text = text
 
@@ -402,7 +576,6 @@ class ShareAiToolsActivity : AppCompatActivity() {
 
         expandSheet()
     }
-
 
 
     private fun expandSheet() {
