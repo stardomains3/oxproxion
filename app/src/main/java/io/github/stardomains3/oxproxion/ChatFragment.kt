@@ -48,12 +48,10 @@ import android.speech.tts.UtteranceProgressListener
 import android.text.Spanned
 import android.text.TextPaint
 import android.text.method.LinkMovementMethod
-import android.text.style.BackgroundColorSpan
 import android.text.style.ClickableSpan
 import android.text.style.RelativeSizeSpan
 import android.text.util.Linkify
 import android.util.Base64
-import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.LayoutInflater
@@ -119,7 +117,6 @@ import io.noties.markwon.html.HtmlPlugin
 import io.noties.markwon.image.coil.CoilImagesPlugin
 import io.noties.markwon.linkify.LinkifyPlugin
 import io.noties.markwon.movement.MovementMethodPlugin
-import io.noties.markwon.simple.ext.SimpleExtPlugin
 import io.noties.markwon.syntax.Prism4jThemeDarkula
 import io.noties.markwon.syntax.SyntaxHighlightPlugin
 import io.noties.prism4j.Prism4j
@@ -150,11 +147,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
-import kotlin.compareTo
 import kotlin.math.abs
-import kotlin.text.clear
 import kotlin.time.Duration.Companion.milliseconds
-import kotlin.toString
 
 interface OnKeyboardShortcutListener {
     fun handleKeyDown(keyCode: Int, event: KeyEvent?): Boolean
@@ -7664,15 +7658,6 @@ $cleanContent
                 }
             })
             .usePlugin(SoftBreakAddsNewLinePlugin.create())
-            .usePlugin(SimpleExtPlugin.create { plugin ->
-                plugin.addExtension(2, '=') { _, _ ->
-                    val typedValue = TypedValue()
-                    requireContext().theme.resolveAttribute(
-                        android.R.attr.textColorHighlight, typedValue, true
-                    )
-                    BackgroundColorSpan(typedValue.data)
-                }
-            })
             .build()
     }
 

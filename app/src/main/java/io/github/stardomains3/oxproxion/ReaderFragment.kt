@@ -7,9 +7,7 @@ import android.graphics.Color.luminance
 import android.graphics.Typeface
 import android.os.Bundle
 import android.text.method.LinkMovementMethod
-import android.text.style.BackgroundColorSpan
 import android.text.util.Linkify
-import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -45,7 +43,6 @@ import io.noties.markwon.html.HtmlPlugin
 import io.noties.markwon.image.coil.CoilImagesPlugin
 import io.noties.markwon.linkify.LinkifyPlugin
 import io.noties.markwon.movement.MovementMethodPlugin
-import io.noties.markwon.simple.ext.SimpleExtPlugin
 import io.noties.markwon.syntax.Prism4jThemeDarkula
 import io.noties.markwon.syntax.SyntaxHighlightPlugin
 import io.noties.prism4j.Prism4j
@@ -77,6 +74,7 @@ class ReaderFragment : Fragment(R.layout.fragment_reader), OnKeyboardShortcutLis
         super.onViewCreated(view, savedInstanceState)
 
         prefs = SharedPreferencesHelper(requireContext())
+
         useImmersive = prefs.getReaderImmersiveEnabled()
         doVolScroll = viewModel.isVolumeScrollEnabled.value ?: false
         viewModel.isVolumeScrollEnabled.observe(viewLifecycleOwner) { enabled ->
@@ -105,15 +103,17 @@ class ReaderFragment : Fragment(R.layout.fragment_reader), OnKeyboardShortcutLis
         if (useImmersive) {
             applyImmersiveSystemBars(enabled = true)
         } else {
+            applyImmersiveSystemBars(enabled = false)
             ViewCompat.setOnApplyWindowInsetsListener(rootView) { v, insets ->
                 val safe = insets.getInsets(
-                    WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+                    WindowInsetsCompat.Type.navigationBars() or WindowInsetsCompat.Type.displayCutout()
                 )
                 v.setPadding(safe.left, safe.top, safe.right, safe.bottom)
                 insets
             }
             ViewCompat.requestApplyInsets(rootView)
         }
+
 
         // Center vertically when in singular mode (short messages centered, tall messages scroll)
         if (isSingular) {
@@ -173,18 +173,25 @@ class ReaderFragment : Fragment(R.layout.fragment_reader), OnKeyboardShortcutLis
 
     override fun onResume() {
         super.onResume()
-        if (useImmersive) {
-            applyImmersiveSystemBars(enabled = true)
-        }
+        applyImmersiveSystemBars(enabled = useImmersive)
+
     }
 
     override fun onDestroyView() {
-        if (useImmersive) {
-            applyImmersiveSystemBars(enabled = false)
+        val window = activity?.window
+        if (window != null) {
+            val controller = WindowCompat.getInsetsController(window, window.decorView)
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+            }
+            controller.show(WindowInsetsCompat.Type.systemBars())
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
         }
         readerAdapter.clearCache()
         super.onDestroyView()
     }
+
 
     override fun handleKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         if (!doVolScroll || snapshotMessages.isEmpty()) return false
@@ -349,7 +356,7 @@ class ReaderFragment : Fragment(R.layout.fragment_reader), OnKeyboardShortcutLis
 
         readerFloatingButton.visibility = View.VISIBLE
 
-        val (savedX, savedY) = prefs.getFloatingTranscribePos()
+        val [savedX, savedY] = prefs.getFloatingTranscribePos()
         if (savedX >= 0 && savedY >= 0) {
             readerFloatingButton.post {
                 val lp = readerFloatingButton.layoutParams as FrameLayout.LayoutParams
@@ -397,8 +404,14 @@ class ReaderFragment : Fragment(R.layout.fragment_reader), OnKeyboardShortcutLis
                     }
 
                     if (isDragging) {
-                        lp.leftMargin = initialX + dx.toInt()
-                        lp.topMargin = initialY + dy.toInt()
+                        val parent = v.parent as View
+                        val maxLeft = (parent.width - parent.paddingLeft - parent.paddingRight - v.width)
+                            .coerceAtLeast(0)
+                        val maxTop = (parent.height - parent.paddingTop - parent.paddingBottom - v.height)
+                            .coerceAtLeast(0)
+
+                        lp.leftMargin = (initialX + dx.toInt()).coerceIn(0, maxLeft)
+                        lp.topMargin = (initialY + dy.toInt()).coerceIn(0, maxTop)
                         v.layoutParams = lp
                     }
                     true
@@ -426,18 +439,21 @@ class ReaderFragment : Fragment(R.layout.fragment_reader), OnKeyboardShortcutLis
                 layoutInDisplayCutoutMode =
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
-            controller.systemBarsBehavior =
-                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
             controller.hide(WindowInsetsCompat.Type.systemBars())
         } else {
             window.attributes = window.attributes.apply {
                 layoutInDisplayCutoutMode =
-                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
-            controller.show(WindowInsetsCompat.Type.systemBars())
-            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
+            controller.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
+            // Hide only the status bar, keep the navigation bar visible
+            controller.hide(WindowInsetsCompat.Type.statusBars())
+            controller.show(WindowInsetsCompat.Type.navigationBars())
         }
     }
+
 
     private fun buildReadOnlyMarkwon(): Markwon {
         val prism4j = Prism4j(ExampleGrammarLocator())
@@ -446,10 +462,11 @@ class ReaderFragment : Fragment(R.layout.fragment_reader), OnKeyboardShortcutLis
         val aiBubble = prefs.getAiBubbleColor(requireContext())
             ?: if (prefs.isNightMode(requireContext())) 0xFF2C2C2C.toInt()
             else 0xFFFFFFFF.toInt()
-        val darkBubble = luminance(aiBubble) < 128
+        val darkBubble = luminance(aiBubble) < 0.5f
 
         val codeBg = if (darkBubble) 0xFF22272E.toInt() else Color.argb(128, 0, 0, 0)
         val quoteColor = if (darkBubble) 0xFF22272E.toInt() else Color.BLACK
+
 
         val customTableTheme = TableTheme.buildWithDefaults(requireContext())
             .tableBorderColor(Color.LTGRAY)
@@ -489,15 +506,7 @@ class ReaderFragment : Fragment(R.layout.fragment_reader), OnKeyboardShortcutLis
                 }
             })
             .usePlugin(SoftBreakAddsNewLinePlugin.create())
-            .usePlugin(SimpleExtPlugin.create { plugin ->
-                plugin.addExtension(2, '=') { _, _ ->
-                    val typedValue = TypedValue()
-                    requireContext().theme.resolveAttribute(
-                        android.R.attr.textColorHighlight, typedValue, true
-                    )
-                    BackgroundColorSpan(typedValue.data)
-                }
-            })
+
             .build()
     }
 

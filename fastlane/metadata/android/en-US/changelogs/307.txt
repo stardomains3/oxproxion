@@ -1,0 +1,2 @@
+- In immersive reader mode a single backswipe now takes you back to the chat.
+- Status bar hides regardless what mode in reader mode.
