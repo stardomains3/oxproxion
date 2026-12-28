@@ -403,17 +403,7 @@ class ShareAiToolsActivity : AppCompatActivity() {
         expandSheet()
     }
 
-    private fun constrainResultHeight() {
-        val maxHeight = (resources.displayMetrics.heightPixels * MAX_RESULT_HEIGHT_FRACTION).toInt()
-        resultScrollView.post {
-            if (resultScrollView.height > maxHeight) {
-                resultScrollView.layoutParams = resultScrollView.layoutParams.apply {
-                    height = maxHeight
-                }
-                resultScrollView.requestLayout()
-            }
-        }
-    }
+
 
     private fun expandSheet() {
         val bottomSheet =
@@ -481,24 +471,19 @@ class ShareAiToolsActivity : AppCompatActivity() {
     private fun computeMaxScrollHeight(): Int {
         val maxSheetHeight = (maxSheetAvailableHeight() * MAX_RESULT_HEIGHT_FRACTION).toInt()
 
-        // Measure the button row unconstrained so we get its true height even if currently clipped
-        val availableWidth = resultContainer.width.takeIf { it > 0 }
-            ?: resources.displayMetrics.widthPixels
-        resultButtonsRow.measure(
-            View.MeasureSpec.makeMeasureSpec(availableWidth, View.MeasureSpec.AT_MOST),
-            View.MeasureSpec.UNSPECIFIED
-        )
         val buttonsLp = resultButtonsRow.layoutParams as? ViewGroup.MarginLayoutParams
-        val buttonsHeight = resultButtonsRow.measuredHeight +
+        val minButtonHeight = maxOf(
+            btnClose.minimumHeight,
+            (56 * resources.displayMetrics.density).toInt()
+        )
+        val buttonsHeight = maxOf(resultButtonsRow.height, minButtonHeight) +
                 (buttonsLp?.topMargin ?: 0) +
                 (buttonsLp?.bottomMargin ?: 0)
 
         val sheetContent = resultContainer.parent as View
         val cardLp = shareSheetCard.layoutParams as? ViewGroup.MarginLayoutParams
 
-        // Everything above resultScrollView (top padding, drag handle, title + margins)
         val topChrome = resultContainer.top + resultScrollView.top
-        // Everything below resultScrollView (buttons + bottom padding + card vertical margins)
         val bottomChrome = buttonsHeight +
                 sheetContent.paddingBottom +
                 (cardLp?.topMargin ?: 0) +
@@ -507,6 +492,7 @@ class ShareAiToolsActivity : AppCompatActivity() {
         val minScrollHeight = (100 * resources.displayMetrics.density).toInt()
         return (maxSheetHeight - topChrome - bottomChrome).coerceAtLeast(minScrollHeight)
     }
+
 
     private fun maxSheetAvailableHeight(): Int {
         val wm = windowManager ?: return resources.displayMetrics.heightPixels
