@@ -1,4 +1,6 @@
 package io.github.stardomains3.oxproxion
+
+
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -11,8 +13,10 @@ import androidx.core.widget.doAfterTextChanged
 import androidx.fragment.app.Fragment
 import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.button.MaterialButtonToggleGroup
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
+import com.google.android.material.textfield.TextInputEditText
 
 class VoiceSettingsFragment : Fragment(R.layout.fragment_settings_voice) {
 
@@ -24,21 +28,26 @@ class VoiceSettingsFragment : Fragment(R.layout.fragment_settings_voice) {
 
         val prefs = SharedPreferencesHelper(requireContext())
 
-        val voiceModelEdit =
-            view.findViewById<com.google.android.material.textfield.TextInputEditText>(R.id.voiceInputModelEdit)
+        val voiceModelEdit = view.findViewById<TextInputEditText>(R.id.voiceInputModelEdit)
         val voiceProviderToggle =
-            view.findViewById<com.google.android.material.button.MaterialButtonToggleGroup>(R.id.voiceInputProviderToggle)
+            view.findViewById<MaterialButtonToggleGroup>(R.id.voiceInputProviderToggle)
         val watermarkSttSwitch = view.findViewById<MaterialSwitch>(R.id.watermarkSttSwitch)
         val watermarkSttRow = view.findViewById<View>(R.id.watermarkSttRow)
         val pushToTalkRow = view.findViewById<View>(R.id.pushToTalkRow)
         val pushToTalkSwitch = view.findViewById<MaterialSwitch>(R.id.pushToTalkSwitch)
+        val selectedSttText = view.findViewById<TextView>(R.id.selectedOnDeviceSttText)
+        val setOnDeviceSttButton = view.findViewById<MaterialButton>(R.id.setOnDeviceSttButton)
+
+        val assistantTransModeToggle =
+            view.findViewById<MaterialButtonToggleGroup>(R.id.assistantTransModeToggle)
+        val assistantTransOffDeviceButton =
+            view.findViewById<MaterialButton>(R.id.assistantTransOffDeviceButton)
+        val assistantTransInfoButton = view.findViewById<View>(R.id.assistantTransInfoButton)
 
         // ---- Load current state ----
         voiceModelEdit.setText(prefs.getVoiceInputModel())
         watermarkSttSwitch.isChecked = prefs.getWatermarkSttEnabled()
         pushToTalkSwitch.isChecked = prefs.getPushToTalkEnabled()
-        val selectedSttText = view.findViewById<TextView>(R.id.selectedOnDeviceSttText)
-        val setOnDeviceSttButton = view.findViewById<MaterialButton>(R.id.setOnDeviceSttButton)
 
         fun updateOnDeviceSttLabel() {
             val savedLabel = prefs.getOnDeviceSttLabel()
@@ -60,12 +69,17 @@ class VoiceSettingsFragment : Fragment(R.layout.fragment_settings_voice) {
             else    -> voiceProviderToggle.check(R.id.providerLanButton)
         }
 
-        // ---- Visibility logic (unchanged from your original) ----
+        if (prefs.getAssistantTranscriptionOnDevice()) {
+            assistantTransModeToggle.check(R.id.assistantTransOnDeviceButton)
+        } else {
+            assistantTransModeToggle.check(R.id.assistantTransOffDeviceButton)
+        }
+
+        // ---- Visibility & Off-Device Availability logic ----
         fun updateVoiceSettingsVisibility() {
             val hasTranscription = when (prefs.getVoiceInputProvider()) {
-                "cloud" -> true
-                "lan"   -> prefs.getVoiceInputModel().isNotBlank()
-                else    -> false
+                "cloud", "lan" -> prefs.getVoiceInputModel().isNotBlank()
+                else           -> false
             }
 
             pushToTalkRow.visibility = if (hasTranscription) View.VISIBLE else View.GONE
@@ -79,10 +93,17 @@ class VoiceSettingsFragment : Fragment(R.layout.fragment_settings_voice) {
                 watermarkSttSwitch.isChecked = false
                 prefs.saveWatermarkSttEnabled(false)
             }
+
+            assistantTransOffDeviceButton.isEnabled = hasTranscription
+            assistantTransOffDeviceButton.alpha = if (hasTranscription) 1.0f else 0.5f
+            if (!hasTranscription && !prefs.getAssistantTranscriptionOnDevice()) {
+                assistantTransModeToggle.check(R.id.assistantTransOnDeviceButton)
+                prefs.saveAssistantTranscriptionOnDevice(true)
+            }
         }
         updateVoiceSettingsVisibility()
 
-        // ---- Listeners (unchanged logic, just relocated) ----
+        // ---- Listeners ----
         voiceModelEdit.doAfterTextChanged { text ->
             prefs.setVoiceInputModel(text?.toString() ?: "")
             updateVoiceSettingsVisibility()
@@ -106,22 +127,6 @@ class VoiceSettingsFragment : Fragment(R.layout.fragment_settings_voice) {
 
         pushToTalkSwitch.setOnCheckedChangeListener { _, isChecked ->
             prefs.savePushToTalkEnabled(isChecked)
-        }
-
-        // ---- Style switches (your exact style) ----
-        listOf(R.id.watermarkSttSwitch, R.id.pushToTalkSwitch).forEach { id ->
-            view.findViewById<MaterialSwitch>(id)?.styleSwitch()
-        }
-
-        // ---- Digital Assistant Transcription Mode ----
-        val assistantTransModeToggle =
-            view.findViewById<com.google.android.material.button.MaterialButtonToggleGroup>(R.id.assistantTransModeToggle)
-        val assistantTransInfoButton = view.findViewById<View>(R.id.assistantTransInfoButton)
-
-        if (prefs.getAssistantTranscriptionOnDevice()) {
-            assistantTransModeToggle.check(R.id.assistantTransOnDeviceButton)
-        } else {
-            assistantTransModeToggle.check(R.id.assistantTransOffDeviceButton)
         }
 
         assistantTransModeToggle.addOnButtonCheckedListener { _, checkedId, isChecked ->
@@ -149,7 +154,13 @@ class VoiceSettingsFragment : Fragment(R.layout.fragment_settings_voice) {
                 }
                 .show()
         }
+
+        // ---- Style switches ----
+        listOf(R.id.watermarkSttSwitch, R.id.pushToTalkSwitch).forEach { id ->
+            view.findViewById<MaterialSwitch>(id)?.styleSwitch()
+        }
     }
+
     private fun showSttPickerDialog(
         prefs: SharedPreferencesHelper,
         onSelectionChanged: () -> Unit
@@ -192,7 +203,7 @@ class VoiceSettingsFragment : Fragment(R.layout.fragment_settings_voice) {
         val checkedIndex = options.indexOfFirst { it.first == currentPkg }.coerceAtLeast(0)
         val labels = options.map { it.second }.toTypedArray()
 
-        val dialog =  MaterialAlertDialogBuilder(requireContext())
+        val dialog = MaterialAlertDialogBuilder(requireContext())
             .setTitle("Select On-Device STT")
             .setSingleChoiceItems(labels, checkedIndex) { dialog, which ->
                 val [pkg, label] = options[which]
@@ -204,7 +215,6 @@ class VoiceSettingsFragment : Fragment(R.layout.fragment_settings_voice) {
             .create()
             .apply {
                 window?.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg)
-
             }
         dialog.show()
     }

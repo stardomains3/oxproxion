@@ -10188,6 +10188,90 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         _toastUiEvent.postValue(Event("Stopping WireGuard tunnel: $tunnelName"))
     }
 
+    /**
+     * One-shot text action for the "AI Tools" share bottom sheet.
+     * Uses the currently active chat model with streaming disabled and no tools.
+     */
+    suspend fun runShareTextAction(
+        input: String,
+        systemPrompt: String,
+        maxTokens: Int = 2048
+    ): String? {
+        if (input.isBlank()) return null
+
+        val isLan = activeModelIsLan()
+        val modelToUse = resolveUtilityModel().takeIf { it.isNotBlank() }
+            ?: throw IllegalStateException("No active chat model selected.")
+
+        val targetUrl = if (isLan) {
+            if (activeChatUrl.isNotBlank() && !activeChatUrl.contains("openrouter.ai", ignoreCase = true)) {
+                activeChatUrl
+            } else {
+                val lanEndpoint = sharedPreferencesHelper.getLanEndpoint()?.trimEnd('/')
+                    ?: throw IllegalStateException("LAN endpoint not configured.")
+                "$lanEndpoint/v1/chat/completions"
+            }
+        } else {
+            activeChatUrl.ifBlank { "https://openrouter.ai/api/v1/chat/completions" }
+        }
+
+        val apiKeyToUse = if (isLan) {
+            sharedPreferencesHelper.getLanApiKey()
+        } else {
+            activeChatApiKey.also {
+                if (it.isBlank()) throw IllegalStateException("API key is not configured.")
+            }
+        }
+
+        val messages = listOf(
+            FlexibleMessage(role = "system", content = JsonPrimitive(systemPrompt)),
+            FlexibleMessage(role = "user", content = JsonPrimitive(input))
+        )
+
+        val chatRequest = ChatRequest(
+            model = modelToUse,
+            messages = messages,
+            stream = false,
+            max_tokens = maxTokens,
+            temperature = 0.2
+        )
+
+        val client = if (isLan) lanHttpClient else httpClient
+
+        return withContext(Dispatchers.IO) {
+            suspend fun doPost(markConnected: () -> Unit) =
+                withTimeout(60_000L.milliseconds) {
+                    client.post(targetUrl) {
+                        applyOptionalBearer(apiKeyToUse)
+                        contentType(ContentType.Application.Json)
+                        setBody(chatRequest)
+                    }.also { markConnected() }
+                }
+
+            val response = if (isLan) {
+                executeWithLanFallback { markConnected -> doPost(markConnected) }
+            } else {
+                doPost {}
+            }
+
+            if (!response.status.isSuccess()) {
+                val errorBody = try {
+                    response.bodyAsText()
+                } catch (_: Exception) {
+                    "No details"
+                }
+                Log.e(
+                    "ShareAiTools",
+                    "runShareTextAction failed (isLan=$isLan, url=$targetUrl, model=$modelToUse): ${response.status} - $errorBody"
+                )
+                throw Exception("API Error: ${response.status.value} - $errorBody")
+            }
+
+            val chatResponse = response.body<ChatResponse>()
+            chatResponse.choices.firstOrNull()?.message?.content
+        }
+    }
+
     // --- Reader Mode snapshot (avoids Bundle size limits for large chats / base64 images) ---
     var readerSnapshotMessages: List<FlexibleMessage> = emptyList()
     var readerSnapshotIsSingular: Boolean = false

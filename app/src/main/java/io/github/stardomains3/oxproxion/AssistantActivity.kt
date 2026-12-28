@@ -1,4 +1,5 @@
 package io.github.stardomains3.oxproxion
+
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.viewModels
@@ -68,16 +69,25 @@ class AssistantActivity : AppCompatActivity() {
      */
     private fun launchTranscriptionActivity() {
         val prefs = SharedPreferencesHelper(this)
-        val target = if (prefs.getAssistantTranscriptionOnDevice()) {
+        val hasOffDeviceModel = when (prefs.getVoiceInputProvider()) {
+            "cloud" -> prefs.getVoiceInputModel().isNotBlank()
+            "lan"   -> prefs.getVoiceInputModel().isNotBlank()
+            else    -> false
+        }
+
+        val useOnDevice = prefs.getAssistantTranscriptionOnDevice() || !hasOffDeviceModel
+        val target = if (useOnDevice) {
             OnDeviceTransactivity::class.java
         } else {
             Transactivity::class.java
         }
+
         val intent = Intent(this, target)
         // We use startActivity and finish so the user doesn't "go back" into the assistant
         startActivity(intent)
         finish()
     }
+
 
     private fun loadChatFragment() {
         if (supportFragmentManager.findFragmentById(R.id.fragment_container) == null) {

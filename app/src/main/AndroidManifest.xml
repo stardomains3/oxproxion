@@ -154,6 +154,21 @@
             </intent-filter>
         </activity>
         <activity
+            android:name=".ShareAiToolsActivity"
+            android:label="@string/share_ai_tools"
+            android:theme="@style/Theme.Oxproxion.ShareSheet"
+            android:taskAffinity=":share"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:exported="true"
+            android:windowSoftInputMode="stateHidden|adjustResize">
+            <intent-filter android:label="@string/share_ai_tools">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+        <activity
             android:name=".OAuthRedirectActivity"
             android:exported="true"
             android:theme="@android:style/Theme.NoDisplay">
