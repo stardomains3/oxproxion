@@ -235,6 +235,21 @@
                 <data android:mimeType="image/*" />
             </intent-filter>
         </activity>
+        <activity
+            android:name=".ImageQueryActivity"
+            android:label="Image Query"
+            android:theme="@style/Theme.Oxproxion.ShareSheet"
+            android:taskAffinity=":share"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:exported="true"
+            android:windowSoftInputMode="stateVisible|adjustResize">
+            <intent-filter android:label="Image Query">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+        </activity>
     </application>
 
 </manifest>

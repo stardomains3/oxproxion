@@ -33,6 +33,7 @@ commonmark = "0.33.0"
 documentfile = "1.1.0"
 soniccolorpicker = "1.2.4"
 browser = "1.10.0"
+exifinterface = "1.4.2"
 
 [libraries]
 cbssh = { module = "org.connectbot.sshlib:sshlib", version.ref = "cbssh" }
@@ -91,6 +92,7 @@ commonmark-gfm-strikethrough = { group = "org.commonmark", name = "commonmark-ex
 androidx-documentfile = { group = "androidx.documentfile", name = "documentfile", version.ref = "documentfile" }
 soniccolorpicker = { group = "com.github.orbitalsonic", name = "SonicColorPicker", version.ref = "soniccolorpicker" }
 androidx-browser = { group = "androidx.browser", name = "browser", version.ref = "browser" }
+androidx-exifinterface = { group = "androidx.exifinterface", name = "exifinterface", version.ref = "exifinterface" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

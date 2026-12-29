@@ -10248,6 +10248,117 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * One-shot image query action for the "Image Query" share bottom sheet.
+     * Routes according to the configured AI Tools utility provider (LAN vs Cloud)
+     * with streaming disabled and no tools.
+     */
+    suspend fun runImageQueryAction(
+        prompt: String,
+        imageDataUrl: String,
+        maxTokens: Int = 2048,
+        temperature: Double = 0.2
+    ): String? {
+        if (prompt.isBlank() || imageDataUrl.isBlank()) return null
+
+        val provider = sharedPreferencesHelper.getUtilityProviderAiTools()
+        val isLan = provider == SharedPreferencesHelper.UTILITY_PROVIDER_LAN
+
+        val target = resolveUtilityTarget(provider) ?: run {
+            if (isLan) {
+                if (sharedPreferencesHelper.getLanEndpoint().isNullOrBlank()) {
+                    throw IllegalStateException("LAN endpoint not configured. Configure it in Settings → LAN Settings.")
+                } else {
+                    throw IllegalStateException("No LAN utility model configured. Set one in Settings → AI Behavior.")
+                }
+            } else {
+                throw IllegalStateException("API key is not configured.")
+            }
+        }
+
+        val modelToUse = target.modelId
+        val targetUrl = target.url
+        val apiKeyToUse = target.apiKey
+
+        val contentArray = buildJsonArray {
+            add(buildJsonObject {
+                put("type", "text")
+                put("text", prompt)
+            })
+            add(buildJsonObject {
+                put("type", "image_url")
+                putJsonObject("image_url") {
+                    put("url", imageDataUrl)
+                }
+            })
+        }
+
+        val messages = listOf(
+            FlexibleMessage(role = "user", content = contentArray)
+        )
+        val isReasoning = isReasoningModel(modelToUse)
+        val reasoningOn = sharedPreferencesHelper.getUtilityReasoningAiTools()
+        val lanReasoning = buildLanReasoningParams(
+            modelId = modelToUse,
+            isLan = isLan,
+            forceOff = !reasoningOn,
+            utilityReasoningEnabled = reasoningOn
+        )
+        val cloudReasoning = when {
+            isLan -> null
+            reasoningOn -> Reasoning(enabled = true, exclude = true)
+            isReasoning -> Reasoning(enabled = false, exclude = true)
+            else -> null
+        }
+
+        val chatRequest = ChatRequest(
+            model = modelToUse,
+            messages = messages,
+            stream = false,
+            max_tokens = if (reasoningOn) maxOf(maxTokens, 4096) else maxTokens,
+            temperature = temperature,
+            reasoning = cloudReasoning,
+            reasoningEffort = lanReasoning.reasoningEffort,
+            enableThinking = lanReasoning.enableThinking,
+            chatTemplateKwargs = lanReasoning.chatTemplateKwargs
+        )
+
+        val client = if (isLan) lanHttpClient else httpClient
+
+        return withContext(Dispatchers.IO) {
+            suspend fun doPost(markConnected: () -> Unit) =
+                withTimeout(90_000L.milliseconds) {
+                    client.post(targetUrl) {
+                        applyOptionalBearer(apiKeyToUse)
+                        contentType(ContentType.Application.Json)
+                        setBody(chatRequest)
+                    }.also { markConnected() }
+                }
+
+            val response = if (isLan) {
+                executeWithLanFallback { markConnected -> doPost(markConnected) }
+            } else {
+                doPost {}
+            }
+
+            if (!response.status.isSuccess()) {
+                val errorBody = try {
+                    response.bodyAsText()
+                } catch (_: Exception) {
+                    "No details"
+                }
+                Log.e(
+                    "ImageQuery",
+                    "runImageQueryAction failed (isLan=$isLan, url=$targetUrl, model=$modelToUse): ${response.status} - $errorBody"
+                )
+                throw Exception("API Error: ${response.status.value} - $errorBody")
+            }
+
+            val chatResponse = response.body<ChatResponse>()
+            chatResponse.choices.firstOrNull()?.message?.content
+        }
+    }
+
 
     // --- Reader Mode snapshot (avoids Bundle size limits for large chats / base64 images) ---
     var readerSnapshotMessages: List<FlexibleMessage> = emptyList()

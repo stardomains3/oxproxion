@@ -200,7 +200,7 @@ class AiBehaviorSettingsFragment : Fragment(R.layout.fragment_settings_ai_behavi
                     "Configure dedicated helper models independently of your active main chat model:\n\n" +
                             "• Title Suggestion — generates a title when saving a chat\n" +
                             "• Spell/Grammar Checks — process-text intent & prompt box correction\n" +
-                            "• AI Tools — share-target actions\n\n" +
+                            "• AI Tools/Image Query — share-target actions\n\n" +
                             "Reasoning Toggles:\n" +
                             "Optionally enable reasoning per feature to give the model more effort. " +
                             "When enabled, reasoning is sent with the model's default effort level. " +
@@ -220,7 +220,7 @@ class AiBehaviorSettingsFragment : Fragment(R.layout.fragment_settings_ai_behavi
                             "• Cloud model: $cloudLabel\n" +
                             "• Title Suggestion: ${fmt(prefs.getUtilityProviderTitle())} (Reasoning: ${fmtReasoning(prefs.getUtilityReasoningTitle())})\n" +
                             "• Spell/Grammar Checks: ${fmt(prefs.getUtilityProviderSpell())} (Reasoning: ${fmtReasoning(prefs.getUtilityReasoningSpell())})\n" +
-                            "• AI Tools: ${fmt(prefs.getUtilityProviderAiTools())} (Reasoning: ${fmtReasoning(prefs.getUtilityReasoningAiTools())})"
+                            "• AI Tools/Image Query: ${fmt(prefs.getUtilityProviderAiTools())} (Reasoning: ${fmtReasoning(prefs.getUtilityReasoningAiTools())})"
                 )
                 .setPositiveButton("Got it", null)
                 .create()

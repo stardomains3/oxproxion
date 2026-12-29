@@ -27,8 +27,8 @@ android {
         applicationId = "io.github.stardomains3.oxproxion"
         minSdk = 31
         targetSdk = 37
-        versionCode = 312
-        versionName = "2.3.51"
+        versionCode = 313
+        versionName = "2.3.52"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
             useSupportLibrary = false
@@ -78,6 +78,7 @@ android {
 
 dependencies {
     implementation(libs.androidx.browser)
+    implementation(libs.androidx.exifinterface)
     implementation(libs.markwon.simple)
     implementation(libs.markwon.core)
     implementation(libs.markwon.html)

@@ -1,0 +1,1 @@
+New share target: "Image Query." Share any image to the app — a prompt appears asking what you'd like to know about it (e.g., OCR, describe, ask a question). The response is displayed on screen with a copy option.
