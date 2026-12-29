@@ -187,7 +187,7 @@ data class ToolItem(
             ToolItem(
                 name = "sftp_transfer",
                 displayName = "SFTP File Transfer",
-                description = "Upload or download files (max 500 MB, no overwrites) between your Android oxproxion workspace and your selected verified SSH host (Tool Approval recommended)",
+                description = "Upload or download files (max 100 MB, no overwrites) between your Android oxproxion workspace and your selected verified SSH host (Tool Approval recommended)",
                 isEnabled = "sftp_transfer" in enabledSet
             )
 

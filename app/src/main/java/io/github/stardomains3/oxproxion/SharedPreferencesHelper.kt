@@ -195,6 +195,12 @@ class SharedPreferencesHelper(context: Context) {
         private const val KEY_UTILITY_MODEL =
             "utility_model"  // OpenRouter helper model for AI Fix / Correct / Title
         const val DEFAULT_UTILITY_MODEL = "google/gemma-4-26b-a4b-it"
+        private const val KEY_UTILITY_MODEL_LAN = "utility_model_lan"  // LAN (Local) helper model
+        const val UTILITY_PROVIDER_LAN = "lan"
+        const val UTILITY_PROVIDER_CLOUD = "cloud"
+        private const val KEY_UTILITY_PROVIDER_TITLE = "utility_provider_title"
+        private const val KEY_UTILITY_PROVIDER_SPELL = "utility_provider_spell"
+        private const val KEY_UTILITY_PROVIDER_AI_TOOLS = "utility_provider_ai_tools"
         private const val KEY_REASONING_ENABLED = "reasoning_enabled"
         private const val KEY_INFO_BAR_DISMISSED = "info_bar_dismissed"
         private const val KEY_SORT_ORDER = "sort_order"
@@ -304,11 +310,78 @@ class SharedPreferencesHelper(context: Context) {
         mainPrefs.edit { putString(KEY_UTILITY_MODEL, modelId.trim()) }
     }
 
-    /** Resolved model: user's choice, or the gemma default if blank. */
+    /** Resolved Cloud (OpenRouter) utility model: user's choice, or the gemma default if blank. */
     fun getUtilityModelOrDefault(): String {
         val stored = getUtilityModel()
         return stored.ifBlank { DEFAULT_UTILITY_MODEL }
     }
+
+    /** Saved LAN (Local) utility model ID (blank = fall back to active chat model only if it is LAN). */
+    fun getUtilityModelLan(): String =
+        mainPrefs.getString(KEY_UTILITY_MODEL_LAN, "")?.trim() ?: ""
+
+    fun saveUtilityModelLan(modelId: String) {
+        mainPrefs.edit { putString(KEY_UTILITY_MODEL_LAN, modelId.trim()) }
+    }
+
+    /**
+     * Determines the one-time initial default provider for upgrading users and new installs.
+     * - Existing Cloud users / new installs -> CLOUD (preserves old OpenRouter utility model behavior).
+     * - Existing LAN users (saved chat model is a LAN model) -> LAN (avoids silently sending text to OpenRouter).
+     */
+    private fun inferDefaultUtilityProvider(): String {
+        val currentModelId = mainPrefs.getString(KEY_MODEL_NEW_CHAT, null)?.trim()
+        if (!currentModelId.isNullOrBlank()) {
+            val isCurrentLan = try {
+                getCustomModels().any {
+                    it.isLANModel && it.apiIdentifier.equals(currentModelId, ignoreCase = true)
+                }
+            } catch (_: Exception) {
+                false
+            }
+            if (isCurrentLan) return UTILITY_PROVIDER_LAN
+        }
+        return UTILITY_PROVIDER_CLOUD
+    }
+
+    /**
+     * Seeds the three per-function utility provider prefs once on first run after update,
+     * keeping behavior identical to before without tying future calls to the active chat model.
+     */
+    fun migrateUtilityProvidersIfNeeded() {
+        val needTitle = !mainPrefs.contains(KEY_UTILITY_PROVIDER_TITLE)
+        val needSpell = !mainPrefs.contains(KEY_UTILITY_PROVIDER_SPELL)
+        val needAiTools = !mainPrefs.contains(KEY_UTILITY_PROVIDER_AI_TOOLS)
+        if (!needTitle && !needSpell && !needAiTools) return
+
+        val inferred = inferDefaultUtilityProvider()
+        mainPrefs.edit {
+            if (needTitle) putString(KEY_UTILITY_PROVIDER_TITLE, inferred)
+            if (needSpell) putString(KEY_UTILITY_PROVIDER_SPELL, inferred)
+            if (needAiTools) putString(KEY_UTILITY_PROVIDER_AI_TOOLS, inferred)
+        }
+    }
+
+    private fun readUtilityProvider(key: String): String {
+        migrateUtilityProvidersIfNeeded()
+        return mainPrefs.getString(key, UTILITY_PROVIDER_CLOUD)
+            ?.takeIf { it == UTILITY_PROVIDER_LAN || it == UTILITY_PROVIDER_CLOUD }
+            ?: UTILITY_PROVIDER_CLOUD
+    }
+
+    private fun writeUtilityProvider(key: String, provider: String) {
+        val normalized = if (provider == UTILITY_PROVIDER_LAN) UTILITY_PROVIDER_LAN else UTILITY_PROVIDER_CLOUD
+        mainPrefs.edit { putString(key, normalized) }
+    }
+
+    fun getUtilityProviderTitle(): String = readUtilityProvider(KEY_UTILITY_PROVIDER_TITLE)
+    fun saveUtilityProviderTitle(provider: String) = writeUtilityProvider(KEY_UTILITY_PROVIDER_TITLE, provider)
+
+    fun getUtilityProviderSpell(): String = readUtilityProvider(KEY_UTILITY_PROVIDER_SPELL)
+    fun saveUtilityProviderSpell(provider: String) = writeUtilityProvider(KEY_UTILITY_PROVIDER_SPELL, provider)
+
+    fun getUtilityProviderAiTools(): String = readUtilityProvider(KEY_UTILITY_PROVIDER_AI_TOOLS)
+    fun saveUtilityProviderAiTools(provider: String) = writeUtilityProvider(KEY_UTILITY_PROVIDER_AI_TOOLS, provider)
 
     fun getMinimalItemButtons(): Boolean {
         return mainPrefs.getBoolean(KEY_MINIMAL_ITEM_BUTTONS, false)

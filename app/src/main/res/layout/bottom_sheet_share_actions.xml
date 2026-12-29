@@ -31,17 +31,34 @@
             android:layout_marginBottom="12dp"
             android:background="?attr/colorOutline" />
 
-        <!-- Title (shows "AI Tools" initially, or the chosen action name while processing/showing result) -->
-        <TextView
-            android:id="@+id/sheetTitleText"
+        <!-- Title row (centered title + top-right LAN/Cloud utility mode indicator) -->
+        <FrameLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginBottom="12dp"
-            android:gravity="center"
-            android:text="@string/share_ai_tools"
-            android:textColor="?android:attr/textColorPrimary"
-            android:textSize="18sp"
-            android:textStyle="bold" />
+            android:layout_marginBottom="12dp">
+
+            <TextView
+                android:id="@+id/sheetTitleText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center"
+                android:paddingStart="32dp"
+                android:paddingEnd="32dp"
+                android:gravity="center"
+                android:text="@string/share_ai_tools"
+                android:textColor="?android:attr/textColorPrimary"
+                android:textSize="18sp"
+                android:textStyle="bold" />
+
+            <ImageView
+                android:id="@+id/providerModeIcon"
+                android:layout_width="20dp"
+                android:layout_height="20dp"
+                android:layout_gravity="end|center_vertical"
+                android:layout_marginEnd="4dp"
+                android:contentDescription="Utility model mode"
+                app:tint="?attr/colorOnSurfaceVariant" />
+        </FrameLayout>
 
         <!-- Shared text preview (truncated, hidden once user picks an action) -->
         <com.google.android.material.card.MaterialCardView

@@ -194,6 +194,12 @@ enum class SortOrder {
     BY_DATE
 }
 
+data class LanReasoningParams(
+    val reasoningEffort: String? = null,
+    val enableThinking: Boolean? = null,
+    val chatTemplateKwargs: Map<String, JsonElement>? = null
+)
+
 
 class ChatViewModel(application: Application) : AndroidViewModel(application) {
     // --- Tool approval ---
@@ -680,6 +686,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         _isScrollProgressEnabled.value = sharedPreferencesHelper.getScrollProgressEnabled()
         llmService = LlmService(httpClient, activeChatUrl)
         activeChatApiKey = sharedPreferencesHelper.getApiKeyFromPrefs("openrouter_api_key")
+        sharedPreferencesHelper.migrateUtilityProvidersIfNeeded()
         _sortOrder.value = sharedPreferencesHelper.getSortOrder()
         // One-time catalogue refresh after a schema bump (e.g. the isPureImageModel
         // field). Runs on every app launch, but the version check means the actual
@@ -4807,94 +4814,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 }
             } else null
 
-            val isReasoningModel = isReasoningModel(_activeChatModel.value)
-            val lanProvider = sharedPreferencesHelper.getLanProvider()
-
-            // --- Canonical reasoning state (shared by all providers) ---
-            val reasoningOn = _isReasoningEnabled.value == true
-            val advancedOn = sharedPreferencesHelper.getAdvancedReasoningEnabled()
-            val storedEffort = sharedPreferencesHelper.getReasoningEffort()
-            val effort = if (advancedOn) storedEffort else "default"
-            // "none" effort = explicit off, same as the reasoning toggle being off
-            val thinkingOff = !reasoningOn || effort == "none"
-
-            // Canonical -> server vocabulary (servers accept low/medium/high)
-            fun mapEffort(e: String): String = when (e) {
-                "minimal" -> "low"
-                "max", "xhigh" -> "high"
-                else -> e
-            }
-
-            // For oMLX: send the exact level if the model advertises it (so xhigh/max work on Inkling-2-Mini).
-// Fall back to mapEffort() only for older saved models with no cached reasoningEfforts.
-            val omlxEffort: String? = if (lanProvider == LAN_PROVIDER_OMLX && !thinkingOff && effort != "default") {
-                val supported = getActiveLlmModel()
-                    ?.takeIf { it.apiIdentifier == modelForRequest }
-                    ?.reasoningEfforts
-                    .orEmpty()
-                when {
-                    supported.isEmpty() -> mapEffort(effort)
-                    effort in supported -> effort
-                    effort == "minimal" && "low" in supported -> "low"
-                    else -> null // Unsupported for this model → let server use its default (matches UI)
-                }
-            } else null
-
-            // --- llama.cpp family: template kwargs ---
-            // oMLX/Inkling: the template reads reasoning_effort directly from
-            // chat_template_kwargs; "none" is the native zero-effort value. We send it
-            // explicitly so it works even if the server-side enable_thinking mapping
-            // (PR #5506) is absent or stale. Top-level "off" is NOT sent for oMLX —
-            // it raises in the template and gets retried as "low".
-            val llamaCppKwargs = if (isReasoningModel && (
-                        lanProvider == LAN_PROVIDER_LLAMA_CPP ||
-                                lanProvider == LAN_PROVIDER_OMLX ||
-                                lanProvider == LAN_PROVIDER_MLX_LM
-                        )
-            ) {
-                buildMap<String, JsonElement> {
-                    put("enable_thinking", JsonPrimitive(!thinkingOff))
-                    if (lanProvider == LAN_PROVIDER_OMLX) {
-                        when {
-                            thinkingOff -> put("reasoning_effort", JsonPrimitive("none"))
-                            omlxEffort != null -> put("reasoning_effort", JsonPrimitive(omlxEffort))
-                        }
-                    }
-                }
-            } else null
-
-            // --- Top-level reasoning_effort, per provider ---
-            val reasoningEffortParam: String? = when (lanProvider) {
-                LAN_PROVIDER_OLLAMA ->
-                    if (thinkingOff) "none"
-                    else if (effort == "default") "medium"
-                    else mapEffort(effort)
-                LAN_PROVIDER_SPLASH -> {
-                    val mapped = when {
-                        thinkingOff -> "none"
-                        effort == "default" -> null
-                        effort == "xhigh" -> "xhigh"
-                        else -> mapEffort(effort)
-                    }
-                    resolveLanReasoningEffort(modelForRequest, mapped)
-                }
-                // oMLX: effort travels in chat_template_kwargs (above). Never send "off"
-                // top-level — oMLX merges it into the template where it raises → "low".
-                LAN_PROVIDER_OMLX -> omlxEffort
-                // llama.cpp / mlx_lm: only send when user picked a concrete level
-                LAN_PROVIDER_LLAMA_CPP, LAN_PROVIDER_MLX_LM ->
-                    if (!thinkingOff && effort != "default") mapEffort(effort) else null
-
-                else -> null
-            }
-
-            // --- Nativ + oMLX: top-level boolean (harmless where unread) ---
-            val nativThinking = if (isReasoningModel && (
-                        lanProvider == LAN_PROVIDER_NATIV || lanProvider == LAN_PROVIDER_OMLX
-                        )
-            ) {
-                !thinkingOff
-            } else null
+            val lanReasoning = buildLanReasoningParams(modelId = modelForRequest)
 
 
             val chatRequest = ChatRequest(
@@ -4903,9 +4823,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 stream = true,
                 max_tokens = maxTokens,
                 think = null, // NOT supported on /v1/chat/completions (Responses API only)
-                enableThinking = nativThinking,
-                reasoningEffort = reasoningEffortParam,
-                chatTemplateKwargs = llamaCppKwargs,
+                enableThinking = lanReasoning.enableThinking,
+                reasoningEffort = lanReasoning.reasoningEffort,
+                chatTemplateKwargs = lanReasoning.chatTemplateKwargs,
                 tools = if (_isToolsEnabled.value == true) buildTools() else null,
                 toolChoice = if (_isToolsEnabled.value == true) "auto" else null,
                 // === INFERENCE PARAMETERS ===
@@ -5621,88 +5541,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 } else null
 
-                val isReasoningModel = isReasoningModel(_activeChatModel.value)
-                val lanProvider = sharedPreferencesHelper.getLanProvider()
-
-                // --- Canonical reasoning state (shared by all providers) ---
-                val reasoningOn = _isReasoningEnabled.value == true
-                val advancedOn = sharedPreferencesHelper.getAdvancedReasoningEnabled()
-                val storedEffort = sharedPreferencesHelper.getReasoningEffort()
-                val effort = if (advancedOn) storedEffort else "default"
-// "none" effort = explicit off, same as the reasoning toggle being off
-                val thinkingOff = !reasoningOn || effort == "none"
-
-                // Canonical -> server vocabulary (servers accept low/medium/high)
-                fun mapEffort(e: String): String = when (e) {
-                    "minimal" -> "low"
-                    "max", "xhigh" -> "high"
-                    else -> e
-                }
-
-// For oMLX: send the exact level if the model advertises it (so xhigh/max work on Inkling-2-Mini).
-// Fall back to mapEffort() only for older saved models with no cached reasoningEfforts.
-                val omlxEffort: String? = if (lanProvider == LAN_PROVIDER_OMLX && !thinkingOff && effort != "default") {
-                    val supported = getActiveLlmModel()
-                        ?.takeIf { it.apiIdentifier == modelForRequest }
-                        ?.reasoningEfforts
-                        .orEmpty()
-                    when {
-                        supported.isEmpty() -> mapEffort(effort)
-                        effort in supported -> effort
-                        effort == "minimal" && "low" in supported -> "low"
-                        else -> null // Unsupported for this model → let server use its default (matches UI)
-                    }
-                } else null
-
-                val llamaCppKwargs = if (isReasoningModel && (
-                            lanProvider == LAN_PROVIDER_LLAMA_CPP ||
-                                    lanProvider == LAN_PROVIDER_OMLX ||
-                                    lanProvider == LAN_PROVIDER_MLX_LM
-                            )
-                ) {
-                    buildMap<String, JsonElement> {
-                        put("enable_thinking", JsonPrimitive(!thinkingOff))
-                        if (lanProvider == LAN_PROVIDER_OMLX) {
-                            when {
-                                thinkingOff -> put("reasoning_effort", JsonPrimitive("none"))
-                                omlxEffort != null -> put("reasoning_effort", JsonPrimitive(omlxEffort))
-                            }
-                        }
-                    }
-                } else null
-
-// --- Top-level reasoning_effort, per provider ---
-                val reasoningEffortParam: String? = when (lanProvider) {
-                    LAN_PROVIDER_OLLAMA ->
-                        if (thinkingOff) "none"
-                        else if (effort == "default") "medium"
-                        else mapEffort(effort)
-                    LAN_PROVIDER_SPLASH -> {
-                        val mapped = when {
-                            thinkingOff -> "none"
-                            effort == "default" -> null
-                            effort == "xhigh" -> "xhigh"
-                            else -> mapEffort(effort)
-                        }
-                        resolveLanReasoningEffort(modelForRequest, mapped)
-                    }
-                    // oMLX: effort travels in chat_template_kwargs (above). Never send "off"
-                    // top-level — oMLX merges it into the template where it raises → "low".
-                    LAN_PROVIDER_OMLX -> omlxEffort
-                    // llama.cpp / mlx_lm: only send when user picked a concrete level
-                    LAN_PROVIDER_LLAMA_CPP, LAN_PROVIDER_MLX_LM ->
-                        if (!thinkingOff && effort != "default") mapEffort(effort) else null
-
-                    else -> null
-                }
-
-// --- Nativ + oMLX: top-level boolean (harmless where unread) ---
-                val nativThinking = if (isReasoningModel && (
-                            lanProvider == LAN_PROVIDER_NATIV || lanProvider == LAN_PROVIDER_OMLX
-                            )
-                ) {
-                    !thinkingOff
-                } else null
+                val lanReasoning = buildLanReasoningParams(modelId = modelForRequest)
 
 
                 val chatRequest = ChatRequest(
@@ -5711,9 +5550,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     think = null, // NOT supported on /v1/chat/completions (Responses API only)
                     // Ollama OpenAI-compatible endpoint: reasoning_effort is the only
                     // thinking control on /v1/chat/completions.
-                    reasoningEffort = reasoningEffortParam,
-                    enableThinking = nativThinking,
-                    chatTemplateKwargs = llamaCppKwargs,
+                    reasoningEffort = lanReasoning.reasoningEffort,
+                    enableThinking = lanReasoning.enableThinking,
+                    chatTemplateKwargs = lanReasoning.chatTemplateKwargs,
                     max_tokens = maxTokens,
                     tools = if (_isToolsEnabled.value == true) buildTools() else null,
                     toolChoice = if (_isToolsEnabled.value == true) "auto" else null,
@@ -6569,53 +6408,25 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         // Nothing usable to title from (empty chat, or all turns were filtered out)
         if (chatContent.isBlank()) return null
 
-        // 1. Get the current provider (important for llama.cpp logic)
-        val lanProvider = sharedPreferencesHelper.getLanProvider()
-        val isLanModel = activeModelIsLan()
+        val target = resolveUtilityTarget(sharedPreferencesHelper.getUtilityProviderTitle())
+            ?: return null
+        val lanReasoning = buildLanReasoningParams(
+            modelId = target.modelId,
+            isLan = target.isLan,
+            forceOff = true
+        )
 
-        // 2. Determine model, endpoint, and API Key
-        val [modelId, endpoint, apiKey] = if (isLanModel) {
-            val activeModel = getActiveLlmModel()
-            val lanEndpoint = sharedPreferencesHelper.getLanEndpoint()
-
-            if (activeModel?.apiIdentifier == null || lanEndpoint.isNullOrBlank()) {
-                return null
-            }
-
-            Triple(
-                activeModel.apiIdentifier,
-                "$lanEndpoint/v1/chat/completions",
-                sharedPreferencesHelper.getLanApiKey()
-            )
-        } else {
-            Triple(
-                sharedPreferencesHelper.getUtilityModelOrDefault(),   // was "google/gemma-4-26b-a4b-it"
-                "https://openrouter.ai/api/v1/chat/completions",
-                activeChatApiKey
-            )
-        }
-
-
-        // 3. Determine if the current model is a reasoning model
-        // We need this to decide if we should pass kwargs
-        val isReasoning = isReasoningModel(_activeChatModel.value)
-
-        // 4. Call the service function with all the necessary context
         return llmService.getSuggestedChatTitle(
             chatContent = chatContent,
-            apiKey = apiKey,
-            modelId = modelId,
-            endpoint = endpoint,
-            isLanModel = isLanModel,
-            lanProvider = lanProvider,
-            isReasoningModel = isReasoning,
-            isThinkingEnabled = false,
-            client = if (isLanModel) lanHttpClient else null,
-            executeLanRequest = if (isLanModel) ({ block ->
+            apiKey = target.apiKey,
+            modelId = target.modelId,
+            endpoint = target.url,
+            lanReasoning = lanReasoning,
+            client = if (target.isLan) lanHttpClient else null,
+            executeLanRequest = if (target.isLan) ({ block ->
                 executeWithLanFallback(null, block)
             }) else null
         )
-
     }
 
 
@@ -6973,52 +6784,26 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    suspend fun getAIFixContent(input: String): String? {
+    suspend fun getAIFixContent(
+        input: String,
+        providerOverride: String? = null
+    ): String? {
         if (input.isBlank()) return null
 
-        val isLanModel = activeModelIsLan()
-        val lanProvider = sharedPreferencesHelper.getLanProvider()
-        val isReasoningModel = isReasoningModel(_activeChatModel.value)
-
-        val requestUrl: String
-        val requestKey: String
-        val modelToUse: String
-
-        if (isLanModel) {
-            val lanEndpoint = sharedPreferencesHelper.getLanEndpoint()
-            if (lanEndpoint.isNullOrBlank()) return null
-
-            requestUrl = "$lanEndpoint/v1/chat/completions"
-            requestKey = sharedPreferencesHelper.getLanApiKey()
-            modelToUse = _activeChatModel.value ?: return null
-        } else {
-            if (activeChatApiKey.isBlank()) return null
-
-            requestUrl = "https://openrouter.ai/api/v1/chat/completions"
-            requestKey = sharedPreferencesHelper.getApiKeyFromPrefs("openrouter_api_key")
-            modelToUse =
-                sharedPreferencesHelper.getUtilityModelOrDefault()   // was _activeChatModel.value
-        }
-
+        val provider = providerOverride ?: sharedPreferencesHelper.getUtilityProviderSpell()
+        val target = resolveUtilityTarget(provider)
+            ?: return null
+        val isLanModel = target.isLan
+        val modelToUse = target.modelId
+        val requestUrl = target.url
+        val requestKey = target.apiKey
+        val isReasoningModel = isReasoningModel(modelToUse)
 
         val client = if (isLanModel) lanHttpClient else httpClient
 
         return try {
             withContext(Dispatchers.IO) {
-                val reasoningEffortParam = if (
-                    (lanProvider == LAN_PROVIDER_OLLAMA || lanProvider == LAN_PROVIDER_SPLASH) &&
-                    isReasoningModel
-                ) {
-                    "none"
-                } else {
-                    null
-                }
-                val nativThinkingParam =
-                    if (isLanModel && lanProvider == LAN_PROVIDER_NATIV && isReasoningModel) {
-                        false
-                    } else {
-                        null
-                    }
+                val lanReasoning = buildLanReasoningParams(modelId = modelToUse, isLan = isLanModel, forceOff = true)
 
                 val requestBody = buildJsonObject {
                     put("model", JsonPrimitive(modelToUse))
@@ -7054,22 +6839,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     put("stream", JsonPrimitive(false))
                     //  put("max_tokens", JsonPrimitive(4000))
 
-                    if (reasoningEffortParam != null) {
-                        put("reasoning_effort", JsonPrimitive(reasoningEffortParam))
-                    }
-                    if (nativThinkingParam != null) {
-                        put("enable_thinking", JsonPrimitive(nativThinkingParam))
-                    }
-                    if (isLanModel && isReasoningModel && (
-                                lanProvider == LAN_PROVIDER_LLAMA_CPP ||
-                                        lanProvider == LAN_PROVIDER_OMLX ||
-                                        lanProvider == LAN_PROVIDER_MLX_LM
-                                )
-                    ) {
-                        put("chat_template_kwargs", buildJsonObject {
-                            put("enable_thinking", JsonPrimitive(false))
+                    if (!isLanModel && isReasoningModel) {
+                        put("reasoning", buildJsonObject {
+                            put("enabled", JsonPrimitive(false))
+                            put("exclude", JsonPrimitive(true))
                         })
                     }
+                    putLanReasoning(lanReasoning)
                 }
 
                 // Each HTTP attempt gets its own 23s budget; WireGuard bring-up runs outside it.
@@ -7119,36 +6895,20 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     suspend fun correctText(input: String): String? {
         if (input.isBlank()) return null
 
-        val isLanModel = activeModelIsLan()
-        val lanProvider = sharedPreferencesHelper.getLanProvider()
-        val isReasoningModel = isReasoningModel(_activeChatModel.value)
-
-        // 1. Determine URL and Key locally (NO GLOBAL MUTATION)
-        val requestUrl: String
-        val requestKey: String
-        val modelToUse: String
-
-        if (isLanModel) {
-            val lanEndpoint = sharedPreferencesHelper.getLanEndpoint()
-            if (lanEndpoint.isNullOrBlank()) return null
-
-            requestUrl = "$lanEndpoint/v1/chat/completions"
-            requestKey = sharedPreferencesHelper.getLanApiKey()
-            modelToUse = _activeChatModel.value ?: return null
-        } else {
-            if (activeChatApiKey.isBlank()) return null
-
-            requestUrl = "https://openrouter.ai/api/v1/chat/completions"
-            requestKey = sharedPreferencesHelper.getApiKeyFromPrefs("openrouter_api_key")
-            modelToUse = sharedPreferencesHelper.getUtilityModelOrDefault()   // was hardcoded gemma
-        }
-
+        val target = resolveUtilityTarget(sharedPreferencesHelper.getUtilityProviderSpell())
+            ?: return null
+        val isLanModel = target.isLan
+        val modelToUse = target.modelId
+        val requestUrl = target.url
+        val requestKey = target.apiKey
+        val isReasoningModel = isReasoningModel(modelToUse)
 
         // 2. Use the SHARED singleton client — no per-call construction
         val client = if (isLanModel) lanHttpClient else httpClient
 
         return try {
             withContext(Dispatchers.IO) {
+                val lanReasoning = buildLanReasoningParams(modelId = modelToUse, isLan = isLanModel, forceOff = true)
                 val requestBody = buildJsonObject {
                     put("model", JsonPrimitive(modelToUse))
                     putJsonArray("messages") {
@@ -7167,30 +6927,15 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     put("stream", JsonPrimitive(false))
                     put("max_tokens", JsonPrimitive(10000))
 
-                    // Ollama: "think" is not supported on /v1/chat/completions;
-                    // reasoning_effort "none" is the correct way to disable thinking.
-                    if (isLanModel &&
-                        (lanProvider == LAN_PROVIDER_OLLAMA || lanProvider == LAN_PROVIDER_SPLASH) &&
-                        isReasoningModel
-                    ) {
-                        put("reasoning_effort", JsonPrimitive("none"))
-                    }
-
-                    // llama.cpp + oMLX + mlx_lm
-                    if (isLanModel && isReasoningModel && (
-                                lanProvider == LAN_PROVIDER_LLAMA_CPP ||
-                                        lanProvider == LAN_PROVIDER_OMLX ||
-                                        lanProvider == LAN_PROVIDER_MLX_LM
-                                )
-                    ) {
-                        put("chat_template_kwargs", buildJsonObject {
-                            put("enable_thinking", JsonPrimitive(false))
+                    // OpenRouter (cloud): explicitly disable reasoning
+                    if (!isLanModel && isReasoningModel) {
+                        put("reasoning", buildJsonObject {
+                            put("enabled", JsonPrimitive(false))
+                            put("exclude", JsonPrimitive(true))
                         })
                     }
-                    // Nativ
-                    if (isLanModel && lanProvider == LAN_PROVIDER_NATIV && isReasoningModel) {
-                        put("enable_thinking", JsonPrimitive(false))
-                    }
+
+                    putLanReasoning(lanReasoning)
                 }
 
                 // Each HTTP attempt gets its own 15s budget; WireGuard bring-up runs outside it.
@@ -8315,6 +8060,125 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             .orEmpty()
         if (supported.isEmpty()) return mappedEffort
         return if (mappedEffort in supported) mappedEffort else null
+    }
+
+    /**
+     * Single source of truth for LAN provider reasoning parameters.
+     * - Chat calls: pass [forceOff] = false (reads UI toggle + effort settings).
+     * - Utility calls (spell-check, AI Fix, Share Tools): pass [forceOff] = true.
+     */
+    private fun buildLanReasoningParams(
+        modelId: String,
+        isLan: Boolean = true,
+        forceOff: Boolean = false
+    ): LanReasoningParams {
+        if (!isLan) return LanReasoningParams()
+
+        val isReasoningModel = isReasoningModel(modelId)
+        val lanProvider = sharedPreferencesHelper.getLanProvider()
+
+        val reasoningOn = !forceOff && _isReasoningEnabled.value == true
+        val advancedOn = !forceOff && sharedPreferencesHelper.getAdvancedReasoningEnabled()
+        val storedEffort = sharedPreferencesHelper.getReasoningEffort()
+        val effort = if (advancedOn) storedEffort else "default"
+        // "none" effort = explicit off, same as the reasoning toggle being off
+        val thinkingOff = forceOff || !reasoningOn || effort == "none"
+
+        // Canonical -> server vocabulary (servers accept low/medium/high)
+        fun mapEffort(e: String): String = when (e) {
+            "minimal" -> "low"
+            "max", "xhigh" -> "high"
+            else -> e
+        }
+
+        // For oMLX: send the exact level if the model advertises it (so xhigh/max work on Inkling-2-Mini).
+        // Fall back to mapEffort() only for older saved models with no cached reasoningEfforts.
+        val omlxEffort: String? = if (lanProvider == LAN_PROVIDER_OMLX && !thinkingOff && effort != "default") {
+            val supported = getActiveLlmModel()
+                ?.takeIf { it.apiIdentifier == modelId }
+                ?.reasoningEfforts
+                .orEmpty()
+            when {
+                supported.isEmpty() -> mapEffort(effort)
+                effort in supported -> effort
+                effort == "minimal" && "low" in supported -> "low"
+                else -> null // Unsupported for this model -> let server use its default (matches UI)
+            }
+        } else null
+
+        // --- llama.cpp family: template kwargs ---
+        // oMLX/Inkling: the template reads reasoning_effort directly from
+        // chat_template_kwargs; "none" is the native zero-effort value. We send it
+        // explicitly so it works even if the server-side enable_thinking mapping
+        // (PR #5506) is absent or stale. Top-level "off" is NOT sent for oMLX —
+        // it raises in the template and gets retried as "low".
+        val chatTemplateKwargs = if (isReasoningModel && (
+                    lanProvider == LAN_PROVIDER_LLAMA_CPP ||
+                            lanProvider == LAN_PROVIDER_OMLX ||
+                            lanProvider == LAN_PROVIDER_MLX_LM
+                    )
+        ) {
+            buildMap<String, JsonElement> {
+                put("enable_thinking", JsonPrimitive(!thinkingOff))
+                if (lanProvider == LAN_PROVIDER_OMLX) {
+                    when {
+                        thinkingOff -> put("reasoning_effort", JsonPrimitive("none"))
+                        omlxEffort != null -> put("reasoning_effort", JsonPrimitive(omlxEffort))
+                    }
+                }
+            }
+        } else null
+
+        // --- Top-level reasoning_effort, per provider ---
+        val reasoningEffort: String? = when (lanProvider) {
+            LAN_PROVIDER_OLLAMA -> when {
+                forceOff && !isReasoningModel -> null
+                thinkingOff -> "none"
+                effort == "default" -> "medium"
+                else -> mapEffort(effort)
+            }
+            LAN_PROVIDER_SPLASH -> {
+                if (forceOff && !isReasoningModel) {
+                    null
+                } else {
+                    val mapped = when {
+                        thinkingOff -> "none"
+                        effort == "default" -> null
+                        effort == "xhigh" -> "xhigh"
+                        else -> mapEffort(effort)
+                    }
+                    if (forceOff) mapped else resolveLanReasoningEffort(modelId, mapped)
+                }
+            }
+            // oMLX: effort travels in chat_template_kwargs (above). Never send "off"
+            // top-level — oMLX merges it into the template where it raises -> "low".
+            LAN_PROVIDER_OMLX -> omlxEffort
+            // llama.cpp / mlx_lm: only send when user picked a concrete level
+            LAN_PROVIDER_LLAMA_CPP, LAN_PROVIDER_MLX_LM ->
+                if (!thinkingOff && effort != "default") mapEffort(effort) else null
+
+            else -> null
+        }
+
+        // --- Nativ + oMLX: top-level boolean (harmless where unread) ---
+        val enableThinking = if (isReasoningModel && (
+                    lanProvider == LAN_PROVIDER_NATIV || lanProvider == LAN_PROVIDER_OMLX
+                    )
+        ) {
+            !thinkingOff
+        } else null
+
+        return LanReasoningParams(
+            reasoningEffort = reasoningEffort,
+            enableThinking = enableThinking,
+            chatTemplateKwargs = chatTemplateKwargs
+        )
+    }
+
+    private fun kotlinx.serialization.json.JsonObjectBuilder.putLanReasoning(params: LanReasoningParams) {
+        params.reasoningEffort?.let { put("reasoning_effort", JsonPrimitive(it)) }
+        params.enableThinking?.let { put("enable_thinking", JsonPrimitive(it)) }
+        params.chatTemplateKwargs?.let { put("chat_template_kwargs", JsonObject(it)) }
     }
 
     /** Applies the user's proxy to a PUBLIC OkHttp client. Never call this on LAN clients. */
@@ -10046,16 +9910,77 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private data class UtilityTarget(
+        val isLan: Boolean,
+        val modelId: String,
+        val url: String,
+        val apiKey: String
+    )
+
     /**
-     * Model used for background utility calls (AI Fix, Correct Text, Suggested Title).
-     * LAN chats always use the active LAN model; OpenRouter chats use the
-     * user-configured utility model (Settings → AI Behavior), defaulting to gemma.
+     * Resolves the model, endpoint, and API key for a utility task strictly from
+     * its configured provider (LAN vs Cloud) — independent of the active chat model.
+     *
+     * For LAN: uses the saved LAN utility model ID. If blank, falls back to the
+     * active chat model only when that chat model is itself a LAN model (preserving
+     * behavior for existing LAN users who haven't entered a dedicated LAN utility model yet).
+     *
+     * For Cloud: always uses OpenRouter endpoint + OpenRouter API key from prefs
+     * (never activeChatUrl / activeChatApiKey, which may point to LAN).
      */
-    private fun resolveUtilityModel(): String {
-        return if (activeModelIsLan()) {
-            _activeChatModel.value ?: SharedPreferencesHelper.DEFAULT_UTILITY_MODEL
+    private fun resolveUtilityTarget(provider: String): UtilityTarget? {
+        val isLan = provider == SharedPreferencesHelper.UTILITY_PROVIDER_LAN
+        return if (isLan) {
+            val lanEndpoint = sharedPreferencesHelper.getLanEndpoint()?.trimEnd('/')
+                ?.takeIf { it.isNotBlank() } ?: return null
+            val savedLanModel = sharedPreferencesHelper.getUtilityModelLan()
+            val modelId = savedLanModel.ifBlank {
+                if (activeModelIsLan()) _activeChatModel.value.orEmpty().trim() else ""
+            }
+            if (modelId.isBlank()) return null
+            UtilityTarget(
+                isLan = true,
+                modelId = modelId,
+                url = "$lanEndpoint/v1/chat/completions",
+                apiKey = sharedPreferencesHelper.getLanApiKey()
+            )
         } else {
-            sharedPreferencesHelper.getUtilityModelOrDefault()
+            val openRouterKey = sharedPreferencesHelper.getApiKeyFromPrefs(
+                SharedPreferencesHelper.ALIAS_OPENROUTER
+            )
+            if (openRouterKey.isBlank()) return null
+            UtilityTarget(
+                isLan = false,
+                modelId = sharedPreferencesHelper.getUtilityModelOrDefault(),
+                url = "https://openrouter.ai/api/v1/chat/completions",
+                apiKey = openRouterKey
+            )
+        }
+    }
+
+    fun isSpellCheckUtilityLan(): Boolean =
+        sharedPreferencesHelper.getUtilityProviderSpell() == SharedPreferencesHelper.UTILITY_PROVIDER_LAN
+
+    fun hasOpenRouterApiKey(): Boolean =
+        sharedPreferencesHelper.getApiKeyFromPrefs(SharedPreferencesHelper.ALIAS_OPENROUTER).isNotBlank()
+
+    fun getUtilityModelLabelForProvider(provider: String): String {
+        return if (provider == SharedPreferencesHelper.UTILITY_PROVIDER_LAN) {
+            val saved = sharedPreferencesHelper.getUtilityModelLan()
+            when {
+                saved.isNotBlank() -> "LAN: $saved"
+                activeModelIsLan() -> {
+                    val activeModel = getActiveLlmModel()
+                    val label = activeModel?.displayName
+                        ?: activeModel?.apiIdentifier
+                        ?: _activeChatModel.value
+                        ?: "Not configured"
+                    "LAN: $label (active chat fallback)"
+                }
+                else -> "LAN: Not configured (set in Settings → AI Behavior)"
+            }
+        } else {
+            "OpenRouter: ${sharedPreferencesHelper.getUtilityModelOrDefault()}"
         }
     }
 
@@ -10190,7 +10115,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     /**
      * One-shot text action for the "AI Tools" share bottom sheet.
-     * Uses the currently active chat model with streaming disabled and no tools.
+     * Routes according to the configured AI Tools utility provider (LAN vs Cloud)
+     * with streaming disabled and no tools.
      */
     suspend fun runShareTextAction(
         input: String,
@@ -10200,41 +10126,42 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     ): String? {
         if (input.isBlank()) return null
 
-        val isLan = activeModelIsLan()
-        val modelToUse = resolveUtilityModel().takeIf { it.isNotBlank() }
-            ?: throw IllegalStateException("No active chat model selected.")
+        val provider = sharedPreferencesHelper.getUtilityProviderAiTools()
+        val isLan = provider == SharedPreferencesHelper.UTILITY_PROVIDER_LAN
 
-        val targetUrl = if (isLan) {
-            if (activeChatUrl.isNotBlank() && !activeChatUrl.contains("openrouter.ai", ignoreCase = true)) {
-                activeChatUrl
+        val target = resolveUtilityTarget(provider) ?: run {
+            if (isLan) {
+                if (sharedPreferencesHelper.getLanEndpoint().isNullOrBlank()) {
+                    throw IllegalStateException("LAN endpoint not configured. Configure it in Settings → LAN Settings.")
+                } else {
+                    throw IllegalStateException("No LAN utility model configured. Set one in Settings → AI Behavior.")
+                }
             } else {
-                val lanEndpoint = sharedPreferencesHelper.getLanEndpoint()?.trimEnd('/')
-                    ?: throw IllegalStateException("LAN endpoint not configured.")
-                "$lanEndpoint/v1/chat/completions"
+                throw IllegalStateException("API key is not configured.")
             }
-        } else {
-            activeChatUrl.ifBlank { "https://openrouter.ai/api/v1/chat/completions" }
         }
 
-        val apiKeyToUse = if (isLan) {
-            sharedPreferencesHelper.getLanApiKey()
-        } else {
-            activeChatApiKey.also {
-                if (it.isBlank()) throw IllegalStateException("API key is not configured.")
-            }
-        }
+        val modelToUse = target.modelId
+        val targetUrl = target.url
+        val apiKeyToUse = target.apiKey
 
         val messages = listOf(
             FlexibleMessage(role = "system", content = JsonPrimitive(systemPrompt)),
             FlexibleMessage(role = "user", content = JsonPrimitive(input))
         )
+        val isReasoning = isReasoningModel(modelToUse)
+        val lanReasoning = buildLanReasoningParams(modelId = modelToUse, isLan = isLan, forceOff = true)
 
         val chatRequest = ChatRequest(
             model = modelToUse,
             messages = messages,
             stream = false,
             max_tokens = maxTokens,
-            temperature = temperature
+            temperature = temperature,
+            reasoning = if (!isLan && isReasoning) Reasoning(enabled = false, exclude = true) else null,
+            reasoningEffort = lanReasoning.reasoningEffort,
+            enableThinking = lanReasoning.enableThinking,
+            chatTemplateKwargs = lanReasoning.chatTemplateKwargs
         )
 
         val client = if (isLan) lanHttpClient else httpClient

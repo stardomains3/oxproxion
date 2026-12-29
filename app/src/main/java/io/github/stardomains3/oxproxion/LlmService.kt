@@ -1,12 +1,6 @@
 package io.github.stardomains3.oxproxion
 
 import android.util.Log
-import io.github.stardomains3.oxproxion.SharedPreferencesHelper.Companion.LAN_PROVIDER_LLAMA_CPP
-import io.github.stardomains3.oxproxion.SharedPreferencesHelper.Companion.LAN_PROVIDER_MLX_LM
-import io.github.stardomains3.oxproxion.SharedPreferencesHelper.Companion.LAN_PROVIDER_NATIV
-import io.github.stardomains3.oxproxion.SharedPreferencesHelper.Companion.LAN_PROVIDER_OLLAMA
-import io.github.stardomains3.oxproxion.SharedPreferencesHelper.Companion.LAN_PROVIDER_OMLX
-import io.github.stardomains3.oxproxion.SharedPreferencesHelper.Companion.LAN_PROVIDER_SPLASH
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.plugins.ClientRequestException
@@ -50,10 +44,7 @@ class LlmService(
         apiKey: String,
         modelId: String,
         endpoint: String,
-        isLanModel: Boolean = false,
-        lanProvider: String? = null,
-        isReasoningModel: Boolean = false,
-        isThinkingEnabled: Boolean = false,
+        lanReasoning: LanReasoningParams = LanReasoningParams(),
         client: HttpClient? = null,
         executeLanRequest: (suspend (suspend (markConnected: () -> Unit) -> HttpResponse) -> HttpResponse)? = null
     ): String? {
@@ -71,35 +62,15 @@ class LlmService(
             FlexibleMessage(role = "user", content = JsonPrimitive(prompt))
         )
 
-        val reasoningEffortParam = if (
-            (lanProvider == LAN_PROVIDER_OLLAMA || lanProvider == LAN_PROVIDER_SPLASH) &&
-            isReasoningModel
-        ) {
-            "none"
-        } else {
-            null
-        }
-        val llamaCppKwargs = if (isReasoningModel && (
-                    lanProvider == LAN_PROVIDER_LLAMA_CPP ||
-                            lanProvider == LAN_PROVIDER_OMLX ||
-                            lanProvider == LAN_PROVIDER_MLX_LM
-                    )) {
-            mapOf("enable_thinking" to JsonPrimitive(false))
-        } else null
-        val nativThinkingParam = if (lanProvider == LAN_PROVIDER_NATIV && isReasoningModel) {
-            false
-        } else null
-
-
         val chatRequest = ChatRequest(
             model = modelId,
             messages = messages,
             max_tokens = 40,
             temperature = 0.1,
             stream = false,
-            reasoningEffort = reasoningEffortParam,
-            enableThinking = nativThinkingParam,
-            chatTemplateKwargs = llamaCppKwargs
+            reasoningEffort = lanReasoning.reasoningEffort,
+            enableThinking = lanReasoning.enableThinking,
+            chatTemplateKwargs = lanReasoning.chatTemplateKwargs
         )
         val activeClient = client ?: httpClient
 
@@ -169,7 +140,7 @@ class LlmService(
 
     suspend fun getRemainingCredits(apiKey: String): Double? {
         if (apiKey.isBlank()) {
-           // Log.e(TAG, "API key is blank. Cannot fetch credits.")
+            // Log.e(TAG, "API key is blank. Cannot fetch credits.")
             return null
         }
         try {
@@ -179,14 +150,14 @@ class LlmService(
 
             if (!response.status.isSuccess()) {
                 val errorBody = try { response.bodyAsText() } catch (ex: Exception) { "No details" }
-              //  Log.e(TAG, "API Error getting credits: ${response.status} - $errorBody")
+                //  Log.e(TAG, "API Error getting credits: ${response.status} - $errorBody")
                 return null
             }
 
             val creditsResponse = response.body<CreditsResponse>()
             return creditsResponse.data.totalCredits - creditsResponse.data.totalUsage
         } catch (e: Exception) {
-           // Log.e(TAG, "Failed to fetch credits", e)
+            // Log.e(TAG, "Failed to fetch credits", e)
             return null
         }
     }

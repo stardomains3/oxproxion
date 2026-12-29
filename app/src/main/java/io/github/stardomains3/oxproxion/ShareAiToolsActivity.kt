@@ -13,6 +13,7 @@ import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.WindowInsets
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
@@ -99,6 +100,7 @@ class ShareAiToolsActivity : AppCompatActivity() {
     }
 
     private lateinit var vm: ChatViewModel
+    private lateinit var prefs: SharedPreferencesHelper
     private lateinit var markwon: Markwon
     private var sheetDialog: BottomSheetDialog? = null
     private var activeJob: Job? = null
@@ -108,6 +110,7 @@ class ShareAiToolsActivity : AppCompatActivity() {
 
     // Views inside the bottom sheet
     private lateinit var sheetTitleText: TextView
+    private lateinit var providerModeIcon: ImageView
     private lateinit var previewCard: MaterialCardView
     private lateinit var sharedTextPreview: TextView
     private lateinit var actionsScrollView: NestedScrollView
@@ -137,7 +140,7 @@ class ShareAiToolsActivity : AppCompatActivity() {
             finish()
             return
         }
-        val prefs = SharedPreferencesHelper(this)
+        prefs = SharedPreferencesHelper(this)
         vm = ViewModelProvider(this)[ChatViewModel::class.java]
         markwon = Markwon.create(this)
         customUserTextColor = prefs.getAiTextColor(this)
@@ -199,7 +202,7 @@ class ShareAiToolsActivity : AppCompatActivity() {
                 )
 
                 "lexend_regular" -> ResourcesCompat.getFont(this, R.font.lexend_regular)
-               "merriweather_24pt_regular" -> ResourcesCompat.getFont(
+                "merriweather_24pt_regular" -> ResourcesCompat.getFont(
                     this,
                     R.font.merriweather_24pt_regular
                 )
@@ -300,6 +303,8 @@ class ShareAiToolsActivity : AppCompatActivity() {
         resultButtonsRow = view.findViewById(R.id.resultButtonsRow)
 
         sheetTitleText = view.findViewById(R.id.sheetTitleText)
+        providerModeIcon = view.findViewById(R.id.providerModeIcon)
+        updateProviderModeIcon(prefs.getUtilityProviderAiTools())
         previewCard = view.findViewById(R.id.previewCard)
         sharedTextPreview = view.findViewById(R.id.sharedTextPreview)
         actionsScrollView = view.findViewById(R.id.actionsScrollView)
@@ -431,11 +436,25 @@ class ShareAiToolsActivity : AppCompatActivity() {
         expandSheet()
     }
 
+    private fun updateProviderModeIcon(provider: String) {
+        val isLan = provider == SharedPreferencesHelper.UTILITY_PROVIDER_LAN
+        val iconRes = if (isLan) R.drawable.ic_lan2 else R.drawable.ic_cloudnew2
+        providerModeIcon.setImageResource(iconRes)
+        providerModeIcon.contentDescription = if (isLan) {
+            "Using LAN (local) utility model"
+        } else {
+            "Using Cloud (OpenRouter) utility model"
+        }
+    }
+
     private fun runAction(
         action: Action,
         sharedText: String,
         rewriteTone: RewriteTone? = null
     ) {
+        val aiToolsProvider = prefs.getUtilityProviderAiTools()
+        updateProviderModeIcon(aiToolsProvider)
+
         // Hide original text preview and action buttons to maximize space for status/result
         previewCard.visibility = View.GONE
         actionsScrollView.visibility = View.GONE
@@ -466,7 +485,7 @@ class ShareAiToolsActivity : AppCompatActivity() {
         activeJob = lifecycleScope.launch {
             try {
                 val rawText = when (action) {
-                    Action.SPELL_CHECK -> vm.getAIFixContent(sharedText)
+                    Action.SPELL_CHECK -> vm.getAIFixContent(sharedText, providerOverride = aiToolsProvider)
                     Action.TRANSLATE -> vm.runShareTextAction(
                         input = sharedText,
                         systemPrompt = buildTranslateSystemPrompt(),
@@ -589,6 +608,10 @@ class ShareAiToolsActivity : AppCompatActivity() {
     private fun mapErrorMessage(e: Exception): String {
         val msg = e.message.orEmpty()
         return when {
+            msg.contains("LAN endpoint not configured", ignoreCase = true) ->
+                "LAN endpoint is not configured. Open the app and configure it in Settings → LAN Settings."
+            msg.contains("No LAN utility model configured", ignoreCase = true) ->
+                "No LAN utility model configured. Open the app and set one in Settings → AI Behavior."
             msg.contains("No active chat model", ignoreCase = true) ->
                 "No active chat model selected. Open the app and select a model first."
             msg.contains("API key is not configured", ignoreCase = true) ->

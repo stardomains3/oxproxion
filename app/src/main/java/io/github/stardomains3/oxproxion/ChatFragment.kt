@@ -4664,8 +4664,8 @@ $cleanContent
         val inputText = chatEditText.text.toString().trim()
         when {
             inputText.isBlank() -> return
-            viewModel.activeChatApiKey.isBlank() ->
-                Toast.makeText(requireContext(), "API Key is not set.", Toast.LENGTH_SHORT).show()
+            !viewModel.isSpellCheckUtilityLan() && !viewModel.hasOpenRouterApiKey() ->
+                Toast.makeText(requireContext(), "OpenRouter API Key is not set.", Toast.LENGTH_SHORT).show()
 
             else -> {
                 magicCorrectButton.isSelected = true

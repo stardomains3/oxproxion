@@ -24,7 +24,7 @@ class SaveChatDialogFragment : DialogFragment() {
     private lateinit var chatViewModel: ChatViewModel
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-       // setStyle(STYLE_NORMAL, R.style.RoundedCornersDialog)
+        // setStyle(STYLE_NORMAL, R.style.RoundedCornersDialog)
         chatViewModel = ViewModelProvider(requireActivity())[ChatViewModel::class.java]
     }
 
@@ -82,17 +82,10 @@ class SaveChatDialogFragment : DialogFragment() {
             }
         }
         buttonSuggestTitleInfo.setOnClickListener {
-            val targetDescription = if (chatViewModel.activeModelIsLan()) {
-                val activeModel = chatViewModel.getActiveLlmModel()
-                val modelLabel = activeModel?.displayName
-                    ?: activeModel?.apiIdentifier
-                    ?: chatViewModel.activeChatModel.value
-                    ?: "Not configured"
-                "LAN: $modelLabel"
-            } else {
-                val prefs = SharedPreferencesHelper(requireContext())
-                "OpenRouter: ${prefs.getUtilityModelOrDefault()}"
-            }
+            val prefs = SharedPreferencesHelper(requireContext())
+            val targetDescription = chatViewModel.getUtilityModelLabelForProvider(
+                prefs.getUtilityProviderTitle()
+            )
 
             val dialog = MaterialAlertDialogBuilder(requireContext())
                 .setTitle("Title Suggestion Model")

@@ -7,6 +7,7 @@ import androidx.fragment.app.Fragment
 import androidx.fragment.app.activityViewModels
 import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.button.MaterialButtonToggleGroup
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.textfield.TextInputEditText
@@ -16,6 +17,18 @@ import android.widget.FrameLayout
 
 class AiBehaviorSettingsFragment : Fragment(R.layout.fragment_settings_ai_behavior) {
     private val viewModel: ChatViewModel by activityViewModels()
+    private var utilityModelInputRef: TextInputEditText? = null
+    private var utilityModelLanInputRef: TextInputEditText? = null
+    private var prefsRef: SharedPreferencesHelper? = null
+
+    override fun onPause() {
+        super.onPause()
+        prefsRef?.let { prefs ->
+            utilityModelInputRef?.let { prefs.saveUtilityModel(it.text?.toString() ?: "") }
+            utilityModelLanInputRef?.let { prefs.saveUtilityModelLan(it.text?.toString() ?: "") }
+        }
+    }
+
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
 
@@ -23,8 +36,18 @@ class AiBehaviorSettingsFragment : Fragment(R.layout.fragment_settings_ai_behavi
         toolbar.setNavigationOnClickListener { parentFragmentManager.popBackStack() }
 
         val prefs = SharedPreferencesHelper(requireContext())
+        prefsRef = prefs
         val utilityModelInput = view.findViewById<TextInputEditText>(R.id.utilityModelInput)
+        val utilityModelLanInput = view.findViewById<TextInputEditText>(R.id.utilityModelLanInput)
+        utilityModelInputRef = utilityModelInput
+        utilityModelLanInputRef = utilityModelLanInput
         val utilityModelInfoButton = view.findViewById<ImageButton>(R.id.utilityModelInfoButton)
+        val utilityTitleProviderToggle =
+            view.findViewById<MaterialButtonToggleGroup>(R.id.utilityTitleProviderToggle)
+        val utilitySpellProviderToggle =
+            view.findViewById<MaterialButtonToggleGroup>(R.id.utilitySpellProviderToggle)
+        val utilityAiToolsProviderToggle =
+            view.findViewById<MaterialButtonToggleGroup>(R.id.utilityAiToolsProviderToggle)
         val inferenceParamsButton = view.findViewById<MaterialButton>(R.id.inferenceParamsButton)
         val systemMessageButton = view.findViewById<MaterialButton>(R.id.systemMessageButton)
         val presetsButton = view.findViewById<MaterialButton>(R.id.presetsButton)
@@ -54,18 +77,62 @@ class AiBehaviorSettingsFragment : Fragment(R.layout.fragment_settings_ai_behavi
                 .addToBackStack(null)
                 .commit()
         }
-// Load current value (blank shows the hint = default gemma)
+        // Load current utility model values (blank shows hints)
         utilityModelInput.setText(prefs.getUtilityModel())
+        utilityModelLanInput.setText(prefs.getUtilityModelLan())
 
-// Save on focus loss (no save button needed)
+        // Save on focus loss (no save button needed; onPause() also saves on back/leave)
         utilityModelInput.setOnFocusChangeListener { _, hasFocus ->
             if (!hasFocus) {
                 prefs.saveUtilityModel(utilityModelInput.text?.toString() ?: "")
             }
         }
-        // Also save when leaving the screen
-        view.findViewById<View>(R.id.toolbar).setOnFocusChangeListener { _, _ ->
+        utilityModelLanInput.setOnFocusChangeListener { _, hasFocus ->
+            if (!hasFocus) {
+                prefs.saveUtilityModelLan(utilityModelLanInput.text?.toString() ?: "")
+            }
+        }
+        // Also save when leaving the screen via toolbar
+        toolbar.setOnFocusChangeListener { _, _ ->
             prefs.saveUtilityModel(utilityModelInput.text?.toString() ?: "")
+            prefs.saveUtilityModelLan(utilityModelLanInput.text?.toString() ?: "")
+        }
+
+        // Load & wire per-function provider toggles (LAN vs Cloud)
+        utilityTitleProviderToggle.check(
+            if (prefs.getUtilityProviderTitle() == SharedPreferencesHelper.UTILITY_PROVIDER_LAN)
+                R.id.utilityTitleLanButton else R.id.utilityTitleCloudButton
+        )
+        utilityTitleProviderToggle.addOnButtonCheckedListener { _, checkedId, isChecked ->
+            if (isChecked) {
+                val provider = if (checkedId == R.id.utilityTitleLanButton)
+                    SharedPreferencesHelper.UTILITY_PROVIDER_LAN else SharedPreferencesHelper.UTILITY_PROVIDER_CLOUD
+                prefs.saveUtilityProviderTitle(provider)
+            }
+        }
+
+        utilitySpellProviderToggle.check(
+            if (prefs.getUtilityProviderSpell() == SharedPreferencesHelper.UTILITY_PROVIDER_LAN)
+                R.id.utilitySpellLanButton else R.id.utilitySpellCloudButton
+        )
+        utilitySpellProviderToggle.addOnButtonCheckedListener { _, checkedId, isChecked ->
+            if (isChecked) {
+                val provider = if (checkedId == R.id.utilitySpellLanButton)
+                    SharedPreferencesHelper.UTILITY_PROVIDER_LAN else SharedPreferencesHelper.UTILITY_PROVIDER_CLOUD
+                prefs.saveUtilityProviderSpell(provider)
+            }
+        }
+
+        utilityAiToolsProviderToggle.check(
+            if (prefs.getUtilityProviderAiTools() == SharedPreferencesHelper.UTILITY_PROVIDER_LAN)
+                R.id.utilityAiToolsLanButton else R.id.utilityAiToolsCloudButton
+        )
+        utilityAiToolsProviderToggle.addOnButtonCheckedListener { _, checkedId, isChecked ->
+            if (isChecked) {
+                val provider = if (checkedId == R.id.utilityAiToolsLanButton)
+                    SharedPreferencesHelper.UTILITY_PROVIDER_LAN else SharedPreferencesHelper.UTILITY_PROVIDER_CLOUD
+                prefs.saveUtilityProviderAiTools(provider)
+            }
         }
         // ---- Load current state ----
         val memoryCount = prefs.getChatMemoryCount()
@@ -93,20 +160,41 @@ class AiBehaviorSettingsFragment : Fragment(R.layout.fragment_settings_ai_behavi
             dialog.show(childFragmentManager, "ChatMemoryDialogFragment")
         }
         utilityModelInfoButton.setOnClickListener {
-            val current = prefs.getUtilityModelOrDefault()
+            // Persist any in-progress edits before showing the summary
+            val liveCloudInput = utilityModelInput.text?.toString()?.trim().orEmpty()
+            val liveLanInput = utilityModelLanInput.text?.toString()?.trim().orEmpty()
+            prefs.saveUtilityModel(liveCloudInput)
+            prefs.saveUtilityModelLan(liveLanInput)
+
+            val cloudLabel = prefs.getUtilityModelOrDefault()
+            val lanLabel = liveLanInput.ifBlank { "Active LAN chat model (if LAN)" }
+            fun fmt(p: String) =
+                if (p == SharedPreferencesHelper.UTILITY_PROVIDER_LAN) "LAN" else "Cloud"
+
             MaterialAlertDialogBuilder(requireContext())
-                .setTitle("Utility Model")
+                .setTitle("Utility Models")
                 .setMessage(
-                    "Sets the OpenRouter model used for background helper tasks:\n\n" +
-                            "• AI Fix (spelling/grammar correction)\n" +
-                            "• Suggested Chat Title\n" +
-                            "• AI Tools\n\n" +
-                            "Enter the model's API identifier (e.g. google/gemma-4-26b-a4b-it). " +
-                            "Leave blank to use the default (google/gemma-4-26b-a4b-it).\n\n" +
-                            "Only applies when your chat's current model is an OpenRouter model. " +
-                            "Only use a model that can have its reasoning off. " +
-                            "LAN chats always use the current LAN model instead.\n\n" +
-                            "Currently using: $current"
+                    "Configure dedicated helper models independently of your active main chat model:\n\n" +
+                            "• Title Suggestion — generates a title when saving a chat\n" +
+                            "• Spell/Grammar Checks — process-text intent & prompt box correction\n" +
+                            "• AI Tools — share-target actions\n\n" +
+                            "LAN (Local):\n" +
+                            "Enter the model ID served by your LAN endpoint. If left blank, it falls back " +
+                            "to your main chat model only when that chat is using a LAN model.\n\n" +
+                            "Cloud (OpenRouter):\n" +
+                            "Enter an OpenRouter model ID (e.g. ${SharedPreferencesHelper.DEFAULT_UTILITY_MODEL}). " +
+                            "Leave blank to use the default (${SharedPreferencesHelper.DEFAULT_UTILITY_MODEL}). " +
+                            "Prefer a model that can run with reasoning turned off.\n\n" +
+                            "Privacy Note:\n" +
+                            "When a helper task is set to Cloud, potentially sensitive text you select, " +
+                            "share, or have in your chat is sent to an external model/provider that you do " +
+                            "not control—unlike a local LAN server.\n\n" +
+                            "Current setup:\n" +
+                            "• LAN model: $lanLabel\n" +
+                            "• Cloud model: $cloudLabel\n" +
+                            "• Title Suggestion: ${fmt(prefs.getUtilityProviderTitle())}\n" +
+                            "• Spell/Grammar Checks: ${fmt(prefs.getUtilityProviderSpell())}\n" +
+                            "• AI Tools: ${fmt(prefs.getUtilityProviderAiTools())}"
                 )
                 .setPositiveButton("Got it", null)
                 .create()
