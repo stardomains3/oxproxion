@@ -48,6 +48,12 @@ class AiBehaviorSettingsFragment : Fragment(R.layout.fragment_settings_ai_behavi
             view.findViewById<MaterialButtonToggleGroup>(R.id.utilitySpellProviderToggle)
         val utilityAiToolsProviderToggle =
             view.findViewById<MaterialButtonToggleGroup>(R.id.utilityAiToolsProviderToggle)
+        val utilityTitleReasoningSwitch =
+            view.findViewById<MaterialSwitch>(R.id.utilityTitleReasoningSwitch)
+        val utilitySpellReasoningSwitch =
+            view.findViewById<MaterialSwitch>(R.id.utilitySpellReasoningSwitch)
+        val utilityAiToolsReasoningSwitch =
+            view.findViewById<MaterialSwitch>(R.id.utilityAiToolsReasoningSwitch)
         val inferenceParamsButton = view.findViewById<MaterialButton>(R.id.inferenceParamsButton)
         val systemMessageButton = view.findViewById<MaterialButton>(R.id.systemMessageButton)
         val presetsButton = view.findViewById<MaterialButton>(R.id.presetsButton)
@@ -134,6 +140,22 @@ class AiBehaviorSettingsFragment : Fragment(R.layout.fragment_settings_ai_behavi
                 prefs.saveUtilityProviderAiTools(provider)
             }
         }
+
+        // Load & wire per-function reasoning toggles (default OFF)
+        utilityTitleReasoningSwitch.isChecked = prefs.getUtilityReasoningTitle()
+        utilityTitleReasoningSwitch.setOnCheckedChangeListener { _, isChecked ->
+            prefs.saveUtilityReasoningTitle(isChecked)
+        }
+
+        utilitySpellReasoningSwitch.isChecked = prefs.getUtilityReasoningSpell()
+        utilitySpellReasoningSwitch.setOnCheckedChangeListener { _, isChecked ->
+            prefs.saveUtilityReasoningSpell(isChecked)
+        }
+
+        utilityAiToolsReasoningSwitch.isChecked = prefs.getUtilityReasoningAiTools()
+        utilityAiToolsReasoningSwitch.setOnCheckedChangeListener { _, isChecked ->
+            prefs.saveUtilityReasoningAiTools(isChecked)
+        }
         // ---- Load current state ----
         val memoryCount = prefs.getChatMemoryCount()
         chatMemoryButton.text = if (memoryCount == Int.MAX_VALUE) "All messages" else "$memoryCount messages"
@@ -170,6 +192,7 @@ class AiBehaviorSettingsFragment : Fragment(R.layout.fragment_settings_ai_behavi
             val lanLabel = liveLanInput.ifBlank { "Active LAN chat model (if LAN)" }
             fun fmt(p: String) =
                 if (p == SharedPreferencesHelper.UTILITY_PROVIDER_LAN) "LAN" else "Cloud"
+            fun fmtReasoning(on: Boolean) = if (on) "On" else "Off"
 
             MaterialAlertDialogBuilder(requireContext())
                 .setTitle("Utility Models")
@@ -178,13 +201,16 @@ class AiBehaviorSettingsFragment : Fragment(R.layout.fragment_settings_ai_behavi
                             "• Title Suggestion — generates a title when saving a chat\n" +
                             "• Spell/Grammar Checks — process-text intent & prompt box correction\n" +
                             "• AI Tools — share-target actions\n\n" +
+                            "Reasoning Toggles:\n" +
+                            "Optionally enable reasoning per feature to give the model more effort. " +
+                            "When enabled, reasoning is sent with the model's default effort level. " +
+                            "Leave off for faster responses.\n\n" +
                             "LAN (Local):\n" +
                             "Enter the model ID served by your LAN endpoint. If left blank, it falls back " +
                             "to your main chat model only when that chat is using a LAN model.\n\n" +
                             "Cloud (OpenRouter):\n" +
                             "Enter an OpenRouter model ID (e.g. ${SharedPreferencesHelper.DEFAULT_UTILITY_MODEL}). " +
-                            "Leave blank to use the default (${SharedPreferencesHelper.DEFAULT_UTILITY_MODEL}). " +
-                            "Prefer a model that can run with reasoning turned off.\n\n" +
+                            "Leave blank to use the default (${SharedPreferencesHelper.DEFAULT_UTILITY_MODEL}).\n\n" +
                             "Privacy Note:\n" +
                             "When a helper task is set to Cloud, potentially sensitive text you select, " +
                             "share, or have in your chat is sent to an external model/provider that you do " +
@@ -192,9 +218,9 @@ class AiBehaviorSettingsFragment : Fragment(R.layout.fragment_settings_ai_behavi
                             "Current setup:\n" +
                             "• LAN model: $lanLabel\n" +
                             "• Cloud model: $cloudLabel\n" +
-                            "• Title Suggestion: ${fmt(prefs.getUtilityProviderTitle())}\n" +
-                            "• Spell/Grammar Checks: ${fmt(prefs.getUtilityProviderSpell())}\n" +
-                            "• AI Tools: ${fmt(prefs.getUtilityProviderAiTools())}"
+                            "• Title Suggestion: ${fmt(prefs.getUtilityProviderTitle())} (Reasoning: ${fmtReasoning(prefs.getUtilityReasoningTitle())})\n" +
+                            "• Spell/Grammar Checks: ${fmt(prefs.getUtilityProviderSpell())} (Reasoning: ${fmtReasoning(prefs.getUtilityReasoningSpell())})\n" +
+                            "• AI Tools: ${fmt(prefs.getUtilityProviderAiTools())} (Reasoning: ${fmtReasoning(prefs.getUtilityReasoningAiTools())})"
                 )
                 .setPositiveButton("Got it", null)
                 .create()
@@ -341,7 +367,10 @@ class AiBehaviorSettingsFragment : Fragment(R.layout.fragment_settings_ai_behavi
             view,
             R.id.openRouterTransformsSwitch,
             R.id.autoDisableWebSearchSwitch,
-            R.id.toolApprovalSwitch
+            R.id.toolApprovalSwitch,
+            R.id.utilityTitleReasoningSwitch,
+            R.id.utilitySpellReasoningSwitch,
+            R.id.utilityAiToolsReasoningSwitch
         )
     }
 }

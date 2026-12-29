@@ -201,6 +201,9 @@ class SharedPreferencesHelper(context: Context) {
         private const val KEY_UTILITY_PROVIDER_TITLE = "utility_provider_title"
         private const val KEY_UTILITY_PROVIDER_SPELL = "utility_provider_spell"
         private const val KEY_UTILITY_PROVIDER_AI_TOOLS = "utility_provider_ai_tools"
+        private const val KEY_UTILITY_REASONING_TITLE = "utility_reasoning_title"
+        private const val KEY_UTILITY_REASONING_SPELL = "utility_reasoning_spell"
+        private const val KEY_UTILITY_REASONING_AI_TOOLS = "utility_reasoning_ai_tools"
         private const val KEY_REASONING_ENABLED = "reasoning_enabled"
         private const val KEY_INFO_BAR_DISMISSED = "info_bar_dismissed"
         private const val KEY_SORT_ORDER = "sort_order"
@@ -382,6 +385,21 @@ class SharedPreferencesHelper(context: Context) {
 
     fun getUtilityProviderAiTools(): String = readUtilityProvider(KEY_UTILITY_PROVIDER_AI_TOOLS)
     fun saveUtilityProviderAiTools(provider: String) = writeUtilityProvider(KEY_UTILITY_PROVIDER_AI_TOOLS, provider)
+
+    fun getUtilityReasoningTitle(): Boolean = mainPrefs.getBoolean(KEY_UTILITY_REASONING_TITLE, false)
+    fun saveUtilityReasoningTitle(enabled: Boolean) {
+        mainPrefs.edit { putBoolean(KEY_UTILITY_REASONING_TITLE, enabled) }
+    }
+
+    fun getUtilityReasoningSpell(): Boolean = mainPrefs.getBoolean(KEY_UTILITY_REASONING_SPELL, false)
+    fun saveUtilityReasoningSpell(enabled: Boolean) {
+        mainPrefs.edit { putBoolean(KEY_UTILITY_REASONING_SPELL, enabled) }
+    }
+
+    fun getUtilityReasoningAiTools(): Boolean = mainPrefs.getBoolean(KEY_UTILITY_REASONING_AI_TOOLS, false)
+    fun saveUtilityReasoningAiTools(enabled: Boolean) {
+        mainPrefs.edit { putBoolean(KEY_UTILITY_REASONING_AI_TOOLS, enabled) }
+    }
 
     fun getMinimalItemButtons(): Boolean {
         return mainPrefs.getBoolean(KEY_MINIMAL_ITEM_BUTTONS, false)

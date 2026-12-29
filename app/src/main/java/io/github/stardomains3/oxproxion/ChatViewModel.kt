@@ -6410,11 +6410,20 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
         val target = resolveUtilityTarget(sharedPreferencesHelper.getUtilityProviderTitle())
             ?: return null
+        val reasoningOn = sharedPreferencesHelper.getUtilityReasoningTitle()
+        val isReasoning = isReasoningModel(target.modelId)
         val lanReasoning = buildLanReasoningParams(
             modelId = target.modelId,
             isLan = target.isLan,
-            forceOff = true
+            forceOff = !reasoningOn,
+            utilityReasoningEnabled = reasoningOn
         )
+        val cloudReasoning = when {
+            target.isLan -> null
+            reasoningOn -> Reasoning(enabled = true, exclude = true)
+            isReasoning -> Reasoning(enabled = false, exclude = true)
+            else -> null
+        }
 
         return llmService.getSuggestedChatTitle(
             chatContent = chatContent,
@@ -6422,6 +6431,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             modelId = target.modelId,
             endpoint = target.url,
             lanReasoning = lanReasoning,
+            reasoning = cloudReasoning,
+            maxTokens = if (reasoningOn) 1024 else 40,
+            timeoutMs = if (reasoningOn) 60_000L else 15_000L,
             client = if (target.isLan) lanHttpClient else null,
             executeLanRequest = if (target.isLan) ({ block ->
                 executeWithLanFallback(null, block)
@@ -6786,7 +6798,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     suspend fun getAIFixContent(
         input: String,
-        providerOverride: String? = null
+        providerOverride: String? = null,
+        reasoningOverride: Boolean? = null
     ): String? {
         if (input.isBlank()) return null
 
@@ -6798,12 +6811,18 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val requestUrl = target.url
         val requestKey = target.apiKey
         val isReasoningModel = isReasoningModel(modelToUse)
+        val reasoningOn = reasoningOverride ?: sharedPreferencesHelper.getUtilityReasoningSpell()
 
         val client = if (isLanModel) lanHttpClient else httpClient
 
         return try {
             withContext(Dispatchers.IO) {
-                val lanReasoning = buildLanReasoningParams(modelId = modelToUse, isLan = isLanModel, forceOff = true)
+                val lanReasoning = buildLanReasoningParams(
+                    modelId = modelToUse,
+                    isLan = isLanModel,
+                    forceOff = !reasoningOn,
+                    utilityReasoningEnabled = reasoningOn
+                )
 
                 val requestBody = buildJsonObject {
                     put("model", JsonPrimitive(modelToUse))
@@ -6839,18 +6858,19 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     put("stream", JsonPrimitive(false))
                     //  put("max_tokens", JsonPrimitive(4000))
 
-                    if (!isLanModel && isReasoningModel) {
+                    if (!isLanModel && (reasoningOn || isReasoningModel)) {
                         put("reasoning", buildJsonObject {
-                            put("enabled", JsonPrimitive(false))
+                            put("enabled", JsonPrimitive(reasoningOn))
                             put("exclude", JsonPrimitive(true))
                         })
                     }
                     putLanReasoning(lanReasoning)
                 }
 
-                // Each HTTP attempt gets its own 23s budget; WireGuard bring-up runs outside it.
+                // Each HTTP attempt gets its own budget; WireGuard bring-up runs outside it.
+                val timeoutMs = if (reasoningOn) 60_000L else 23_000L
                 suspend fun doPost(markConnected: () -> Unit) =
-                    withTimeout(23_000L.milliseconds) {
+                    withTimeout(timeoutMs.milliseconds) {
                         client.post(requestUrl) {
                             applyOptionalBearer(requestKey)
                             contentType(ContentType.Application.Json)
@@ -6902,13 +6922,19 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val requestUrl = target.url
         val requestKey = target.apiKey
         val isReasoningModel = isReasoningModel(modelToUse)
+        val reasoningOn = sharedPreferencesHelper.getUtilityReasoningSpell()
 
         // 2. Use the SHARED singleton client — no per-call construction
         val client = if (isLanModel) lanHttpClient else httpClient
 
         return try {
             withContext(Dispatchers.IO) {
-                val lanReasoning = buildLanReasoningParams(modelId = modelToUse, isLan = isLanModel, forceOff = true)
+                val lanReasoning = buildLanReasoningParams(
+                    modelId = modelToUse,
+                    isLan = isLanModel,
+                    forceOff = !reasoningOn,
+                    utilityReasoningEnabled = reasoningOn
+                )
                 val requestBody = buildJsonObject {
                     put("model", JsonPrimitive(modelToUse))
                     putJsonArray("messages") {
@@ -6927,10 +6953,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     put("stream", JsonPrimitive(false))
                     put("max_tokens", JsonPrimitive(10000))
 
-                    // OpenRouter (cloud): explicitly disable reasoning
-                    if (!isLanModel && isReasoningModel) {
+                    // OpenRouter (cloud): explicitly enable or disable reasoning
+                    if (!isLanModel && (reasoningOn || isReasoningModel)) {
                         put("reasoning", buildJsonObject {
-                            put("enabled", JsonPrimitive(false))
+                            put("enabled", JsonPrimitive(reasoningOn))
                             put("exclude", JsonPrimitive(true))
                         })
                     }
@@ -6938,9 +6964,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     putLanReasoning(lanReasoning)
                 }
 
-                // Each HTTP attempt gets its own 15s budget; WireGuard bring-up runs outside it.
+                // Each HTTP attempt gets its own budget; WireGuard bring-up runs outside it.
+                val timeoutMs = if (reasoningOn) 60_000L else 15_000L
                 suspend fun doPost(markConnected: () -> Unit) =
-                    withTimeout(15_000L.milliseconds) {
+                    withTimeout(timeoutMs.milliseconds) {
                         client.post(requestUrl) {
                             applyOptionalBearer(requestKey)
                             contentType(ContentType.Application.Json)
@@ -8064,25 +8091,34 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     /**
      * Single source of truth for LAN provider reasoning parameters.
-     * - Chat calls: pass [forceOff] = false (reads UI toggle + effort settings).
-     * - Utility calls (spell-check, AI Fix, Share Tools): pass [forceOff] = true.
+     * - Chat calls: leave [utilityReasoningEnabled] = null (reads UI toggle + effort settings).
+     * - Utility calls: pass [utilityReasoningEnabled] = true (on, default effort) or false (explicit off).
      */
     private fun buildLanReasoningParams(
         modelId: String,
         isLan: Boolean = true,
-        forceOff: Boolean = false
+        forceOff: Boolean = false,
+        utilityReasoningEnabled: Boolean? = null
     ): LanReasoningParams {
         if (!isLan) return LanReasoningParams()
 
         val isReasoningModel = isReasoningModel(modelId)
         val lanProvider = sharedPreferencesHelper.getLanProvider()
 
-        val reasoningOn = !forceOff && _isReasoningEnabled.value == true
-        val advancedOn = !forceOff && sharedPreferencesHelper.getAdvancedReasoningEnabled()
+        val isUtilityCall = utilityReasoningEnabled != null
+        val effectiveForceOff = if (isUtilityCall) !utilityReasoningEnabled else forceOff
+        val forceUtilityOn = utilityReasoningEnabled == true
+        val treatAsReasoning = isReasoningModel || forceUtilityOn
+
+        val reasoningOn = when {
+            isUtilityCall -> utilityReasoningEnabled
+            else -> !effectiveForceOff && _isReasoningEnabled.value == true
+        }
+        val advancedOn = !isUtilityCall && !effectiveForceOff && sharedPreferencesHelper.getAdvancedReasoningEnabled()
         val storedEffort = sharedPreferencesHelper.getReasoningEffort()
         val effort = if (advancedOn) storedEffort else "default"
         // "none" effort = explicit off, same as the reasoning toggle being off
-        val thinkingOff = forceOff || !reasoningOn || effort == "none"
+        val thinkingOff = effectiveForceOff || !reasoningOn || effort == "none"
 
         // Canonical -> server vocabulary (servers accept low/medium/high)
         fun mapEffort(e: String): String = when (e) {
@@ -8112,7 +8148,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         // explicitly so it works even if the server-side enable_thinking mapping
         // (PR #5506) is absent or stale. Top-level "off" is NOT sent for oMLX —
         // it raises in the template and gets retried as "low".
-        val chatTemplateKwargs = if (isReasoningModel && (
+        val chatTemplateKwargs = if (treatAsReasoning && (
                     lanProvider == LAN_PROVIDER_LLAMA_CPP ||
                             lanProvider == LAN_PROVIDER_OMLX ||
                             lanProvider == LAN_PROVIDER_MLX_LM
@@ -8132,13 +8168,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         // --- Top-level reasoning_effort, per provider ---
         val reasoningEffort: String? = when (lanProvider) {
             LAN_PROVIDER_OLLAMA -> when {
-                forceOff && !isReasoningModel -> null
+                effectiveForceOff && !isReasoningModel -> null
                 thinkingOff -> "none"
                 effort == "default" -> "medium"
                 else -> mapEffort(effort)
             }
             LAN_PROVIDER_SPLASH -> {
-                if (forceOff && !isReasoningModel) {
+                if (effectiveForceOff && !isReasoningModel) {
                     null
                 } else {
                     val mapped = when {
@@ -8147,7 +8183,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         effort == "xhigh" -> "xhigh"
                         else -> mapEffort(effort)
                     }
-                    if (forceOff) mapped else resolveLanReasoningEffort(modelId, mapped)
+                    if (isUtilityCall) mapped else resolveLanReasoningEffort(modelId, mapped)
                 }
             }
             // oMLX: effort travels in chat_template_kwargs (above). Never send "off"
@@ -8161,7 +8197,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         // --- Nativ + oMLX: top-level boolean (harmless where unread) ---
-        val enableThinking = if (isReasoningModel && (
+        val enableThinking = if (treatAsReasoning && (
                     lanProvider == LAN_PROVIDER_NATIV || lanProvider == LAN_PROVIDER_OMLX
                     )
         ) {
@@ -10150,15 +10186,27 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             FlexibleMessage(role = "user", content = JsonPrimitive(input))
         )
         val isReasoning = isReasoningModel(modelToUse)
-        val lanReasoning = buildLanReasoningParams(modelId = modelToUse, isLan = isLan, forceOff = true)
+        val reasoningOn = sharedPreferencesHelper.getUtilityReasoningAiTools()
+        val lanReasoning = buildLanReasoningParams(
+            modelId = modelToUse,
+            isLan = isLan,
+            forceOff = !reasoningOn,
+            utilityReasoningEnabled = reasoningOn
+        )
+        val cloudReasoning = when {
+            isLan -> null
+            reasoningOn -> Reasoning(enabled = true, exclude = true)
+            isReasoning -> Reasoning(enabled = false, exclude = true)
+            else -> null
+        }
 
         val chatRequest = ChatRequest(
             model = modelToUse,
             messages = messages,
             stream = false,
-            max_tokens = maxTokens,
+            max_tokens = if (reasoningOn) maxOf(maxTokens, 4096) else maxTokens,
             temperature = temperature,
-            reasoning = if (!isLan && isReasoning) Reasoning(enabled = false, exclude = true) else null,
+            reasoning = cloudReasoning,
             reasoningEffort = lanReasoning.reasoningEffort,
             enableThinking = lanReasoning.enableThinking,
             chatTemplateKwargs = lanReasoning.chatTemplateKwargs

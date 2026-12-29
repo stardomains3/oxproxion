@@ -485,7 +485,11 @@ class ShareAiToolsActivity : AppCompatActivity() {
         activeJob = lifecycleScope.launch {
             try {
                 val rawText = when (action) {
-                    Action.SPELL_CHECK -> vm.getAIFixContent(sharedText, providerOverride = aiToolsProvider)
+                    Action.SPELL_CHECK -> vm.getAIFixContent(
+                        sharedText,
+                        providerOverride = aiToolsProvider,
+                        reasoningOverride = prefs.getUtilityReasoningAiTools()
+                    )
                     Action.TRANSLATE -> vm.runShareTextAction(
                         input = sharedText,
                         systemPrompt = buildTranslateSystemPrompt(),

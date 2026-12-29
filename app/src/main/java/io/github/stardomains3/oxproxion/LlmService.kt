@@ -45,6 +45,9 @@ class LlmService(
         modelId: String,
         endpoint: String,
         lanReasoning: LanReasoningParams = LanReasoningParams(),
+        reasoning: Reasoning? = null,
+        maxTokens: Int = 40,
+        timeoutMs: Long = SUGGESTION_TIMEOUT_MS,
         client: HttpClient? = null,
         executeLanRequest: (suspend (suspend (markConnected: () -> Unit) -> HttpResponse) -> HttpResponse)? = null
     ): String? {
@@ -65,18 +68,19 @@ class LlmService(
         val chatRequest = ChatRequest(
             model = modelId,
             messages = messages,
-            max_tokens = 40,
+            max_tokens = maxTokens,
             temperature = 0.1,
             stream = false,
+            reasoning = reasoning,
             reasoningEffort = lanReasoning.reasoningEffort,
             enableThinking = lanReasoning.enableThinking,
             chatTemplateKwargs = lanReasoning.chatTemplateKwargs
         )
         val activeClient = client ?: httpClient
 
-        // Each HTTP attempt gets its own 15s budget so WireGuard bring-up doesn't eat into it.
+        // Each HTTP attempt gets its own timeout budget so WireGuard bring-up doesn't eat into it.
         suspend fun doPost(markConnected: () -> Unit): HttpResponse =
-            withTimeout(SUGGESTION_TIMEOUT_MS.milliseconds) {
+            withTimeout(timeoutMs.milliseconds) {
                 activeClient.post(endpoint) {
                     applyOptionalBearer(apiKey)
                     contentType(ContentType.Application.Json)

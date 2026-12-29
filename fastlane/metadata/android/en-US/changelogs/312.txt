@@ -1,0 +1,1 @@
+- Added ability to reason or not for utility models(set in Settings->AI Behavior)
