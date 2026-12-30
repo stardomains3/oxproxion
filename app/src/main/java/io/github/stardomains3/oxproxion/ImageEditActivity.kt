@@ -49,6 +49,7 @@ import io.noties.markwon.Markwon
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
@@ -461,7 +462,7 @@ class ImageEditActivity : AppCompatActivity() {
                 val rawPlan = vm.runShareTextAction(
                     input = aiInput,
                     systemPrompt = ImageEditEngine.SYSTEM_PROMPT,
-                    maxTokens = 1024,
+                    maxTokens = 8192,
                     temperature = 0.0,
                     imageDataUri = visionDataUri
                 )
@@ -491,8 +492,12 @@ class ImageEditActivity : AppCompatActivity() {
                 lastResult = result
                 showDone(result)
             } catch (e: CancellationException) {
-                Log.d(TAG, "User cancelled image edit")
-                throw e
+                // Check if it's a timeout, not a real cancellation:
+                if (e is TimeoutCancellationException) {
+                    showError("Request timed out. The AI model took too long. Try again.", allowRetry = true)
+                } else {
+                    throw e
+                }
             } catch (e: Exception) {
                 Log.e(TAG, "Image edit failed", e)
                 showError(mapErrorMessage(e))

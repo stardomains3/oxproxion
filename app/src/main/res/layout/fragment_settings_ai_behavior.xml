@@ -473,7 +473,7 @@
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:layout_marginEnd="6dp"
-                                android:text="Reasoning"
+                                android:text="Reason"
                                 android:textColor="?android:attr/textColorSecondary"
                                 android:textSize="12sp" />
 
@@ -534,7 +534,7 @@
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:layout_marginEnd="6dp"
-                                android:text="Reasoning"
+                                android:text="Reason"
                                 android:textColor="?android:attr/textColorSecondary"
                                 android:textSize="12sp" />
 
@@ -595,7 +595,7 @@
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:layout_marginEnd="6dp"
-                                android:text="Reasoning"
+                                android:text="Reason"
                                 android:textColor="?android:attr/textColorSecondary"
                                 android:textSize="12sp" />
 

@@ -10230,8 +10230,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             model = modelToUse,
             messages = messages,
             stream = false,
-            max_tokens = if (reasoningOn) maxOf(maxTokens, 4096) else maxTokens,
-            temperature = temperature,
+            max_tokens = if (reasoningOn) maxOf(maxTokens, 8192) else maxTokens,
+            temperature = if (isReasoning) null else temperature,
             reasoning = cloudReasoning,
             reasoningEffort = lanReasoning.reasoningEffort,
             enableThinking = lanReasoning.enableThinking,
@@ -10271,7 +10271,19 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             val chatResponse = response.body<ChatResponse>()
-            chatResponse.choices.firstOrNull()?.message?.content
+            val choice = chatResponse.choices.firstOrNull()
+            val content = choice?.message?.content
+
+// If content is null but finish_reason is "length",
+// it's likely a reasoning model that ran out of tokens
+            if (content.isNullOrBlank() && choice?.finish_reason == "length") {
+                Log.w("ShareAiTools", "Model hit token limit during reasoning. " +
+                        "finish_reason=length, tokens_used=${choice.message.reasoningContent?.length}")
+                throw Exception("AI model used all tokens on reasoning without producing a result. " +
+                        "Try: 1) Turning off reasoning, 2) Increasing max tokens, 3) Simplifying the instruction")
+            }
+
+            return@withContext content
         }
     }
 
@@ -10342,8 +10354,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             model = modelToUse,
             messages = messages,
             stream = false,
-            max_tokens = if (reasoningOn) maxOf(maxTokens, 4096) else maxTokens,
-            temperature = temperature,
+            max_tokens = if (reasoningOn) maxOf(maxTokens, 8192) else maxTokens,
+            temperature = if (isReasoning) null else temperature,
             reasoning = cloudReasoning,
             reasoningEffort = lanReasoning.reasoningEffort,
             enableThinking = lanReasoning.enableThinking,

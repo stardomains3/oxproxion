@@ -408,7 +408,7 @@ class ShareAiToolsActivity : AppCompatActivity() {
                 sheet.setBackgroundColor(Color.TRANSPARENT)
                 BottomSheetBehavior.from(sheet).apply {
                     isHideable = false
-                    isDraggable = false
+                    isDraggable = true
                     skipCollapsed = true
                     state = BottomSheetBehavior.STATE_EXPANDED
                 }

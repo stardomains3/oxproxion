@@ -310,6 +310,8 @@ Rules:
 - If the user only wants to convert format, compress, or strip EXIF, return "steps": [].
 - Clamp quality to 1..100.
 - Use "webp_lossless" only when user asks for lossless webp.
+- IMPORTANT: Be concise. Analyze the image once and output your JSON plan directly. Do NOT engage in lengthy deliberation. Output ONLY the JSON plan, no explanation.
+
 """
 
     fun extractMetadata(

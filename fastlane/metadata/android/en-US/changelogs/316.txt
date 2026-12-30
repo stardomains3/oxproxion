@@ -1,0 +1,2 @@
+- Don't send temperature, and upped max_tokens if model being used by one of the new share related activities is a reasoning model.
+- Updated org.connectbot.sshlib:sshlib dependency to 0.7.0
