@@ -25,6 +25,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.AlarmClock
 import android.provider.CalendarContract
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.security.KeyChain
 import android.util.Log
@@ -608,6 +609,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     // var runningCost: Double = 0.0 // Updated on successful responses
 
     companion object {
+        private const val MAX_PATCH_FILE_BYTES = 5 * 1024 * 1024 // 5 MB safety cap
         const val USER_INTERRUPTED_TEXT = "User interrupted."
         //  private const val TIMEOUT_MS = 300_000L
         val THINKING_MESSAGE = FlexibleMessage(
@@ -1690,7 +1692,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 type = "function",
                 function = FunctionTool(
                     name = "make_file",
-                    description = "Creates a text file (e.g., .txt, .md, .html, .json) and saves it to the Download/oxproxion workspace. Content should be plain text or structured text. **Important:** Use RAW, UNESCAPED content in the 'content' parameter - it gets written directly to disk as-is via OutputStream. No HTML entities, no escaping needed. Only use when the user specifically asks for a file to be made.",
+                    description = "Creates a new text or code file (e.g., .txt, .md, .kt, .html, .json) in the Download/oxproxion workspace. Use 'patch_file' instead to modify existing files. **Important:** Pass RAW, UNESCAPED content in 'content' - it is written directly to disk as UTF-8.",
                     parameters = buildJsonObject {
                         put("type", "object")
                         putJsonObject("properties") {
@@ -1698,35 +1700,27 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                 put("type", "string")
                                 put(
                                     "description",
-                                    "The name of the text file to create, including extension (e.g., summary.txt, data.json)."
+                                    "The name of the file to create, including extension (e.g., Example.kt, summary.txt, data.json)."
                                 )
                             }
                             putJsonObject("content") {
                                 put("type", "string")
                                 put(
                                     "description",
-                                    "The plain text content for the file (e.g., summary or JSON data)."
-                                )
-                            }
-                            putJsonObject("mimetype") {
-                                put("type", "string")
-                                put(
-                                    "description",
-                                    "MIME type for the text file, e.g., text/plain, application/json, text/markdown."
+                                    "The raw UTF-8 text content for the file."
                                 )
                             }
                             putJsonObject("subfolder") {
                                 put("type", "string")
                                 put(
                                     "description",
-                                    "Optional subfolder inside the oxproxion workspace to save the file into (e.g., 'Skills', 'Notes'). Leave empty to save in the root oxproxion folder."
+                                    "Optional subfolder inside the oxproxion workspace (e.g., 'Skills', 'Notes'). Leave empty to save in the root oxproxion folder."
                                 )
                             }
                         }
                         putJsonArray("required") {
                             add(JsonPrimitive("filename"))
                             add(JsonPrimitive("content"))
-                            add(JsonPrimitive("mimetype"))
                         }
                     }
                 )
@@ -2954,29 +2948,53 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     "patch_file" -> {
                         try {
                             val arguments = json.decodeFromString<JsonObject>(toolCall.function.arguments)
-                            val filepath = arguments["filepath"]?.jsonPrimitive?.contentOrNull
-                            val editsArray = arguments["edits"]?.jsonArray
+                            val filepath = (arguments["filepath"] as? JsonPrimitive)
+                                ?.takeIf { it.isString }
+                                ?.content
+
+                            // Accept a real JSON array or a double-encoded JSON string array
+                            val editsArray = when (val rawEdits = arguments["edits"]) {
+                                is JsonArray -> rawEdits
+                                is JsonPrimitive -> if (rawEdits.isString) {
+                                    runCatching { json.decodeFromString<JsonArray>(rawEdits.content) }.getOrNull()
+                                } else {
+                                    null
+                                }
+                                else -> null
+                            }
 
                             if (filepath.isNullOrBlank() || editsArray.isNullOrEmpty()) {
-                                "Error: filepath and a non-empty edits array are required."
+                                "Error: 'filepath' (string) and a non-empty 'edits' array are required."
                             } else {
-                                val edits = editsArray.mapNotNull { item ->
-                                    val obj = item as? JsonObject ?: return@mapNotNull null
-                                    val oldText = obj["old_text"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                                    val newText = obj["new_text"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                                    oldText to newText
+                                val edits = ArrayList<Pair<String, String>>(editsArray.size)
+                                var invalidEditError: String? = null
+
+                                for ((index, item) in editsArray.withIndex()) {
+                                    val obj = item as? JsonObject
+                                    val oldText = (obj?.get("old_text") as? JsonPrimitive)
+                                        ?.takeIf { it.isString }
+                                        ?.content
+                                    val newText = (obj?.get("new_text") as? JsonPrimitive)
+                                        ?.takeIf { it.isString }
+                                        ?.content
+
+                                    if (oldText == null || newText == null) {
+                                        invalidEditError = "Error: Edit #${index + 1} must be an object with string fields 'old_text' and 'new_text'."
+                                        break
+                                    }
+                                    edits.add(oldText to newText)
                                 }
-                                if (edits.size != editsArray.size) {
-                                    "Error: Each edit item must contain string fields 'old_text' and 'new_text'."
-                                } else {
-                                    patchFileViaSaf(filepath, edits)
-                                }
+
+                                invalidEditError ?: patchFileViaSaf(filepath, edits)
                             }
+                        } catch (e: CancellationException) {
+                            throw e
                         } catch (e: Exception) {
                             Log.e("ToolCall", "Error executing patch_file", e)
                             "Error patching file: ${e.message}"
                         }
                     }
+
 
                     "search_list_apps" -> {
                         try {
@@ -3383,27 +3401,39 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     "make_file" -> {
                         try {
                             val args = json.decodeFromString<JsonObject>(toolCall.function.arguments)
-                            val filename = args["filename"]?.jsonPrimitive?.content ?: ""
-                            val content = args["content"]?.jsonPrimitive?.content ?: ""
-                            val mimeType = args["mimetype"]?.jsonPrimitive?.content ?: "text/plain"
-                            val subfolder = args["subfolder"]?.jsonPrimitive?.contentOrNull ?: "" // NEW
+                            val filename = (args["filename"] as? JsonPrimitive)
+                                ?.takeIf { it.isString }
+                                ?.content
+                                .orEmpty()
+                                .trim()
+                            val content = (args["content"] as? JsonPrimitive)
+                                ?.takeIf { it.isString }
+                                ?.content
+                            val subfolder = (args["subfolder"] as? JsonPrimitive)
+                                ?.takeIf { it.isString }
+                                ?.content
+                                .orEmpty()
 
-                            if (filename.isBlank() || content.isBlank()) {
-                                "Error: filename or content empty."
+                            if (filename.isBlank() || content == null) {
+                                "Error: 'filename' (non-empty string) and 'content' (string) are required."
                             } else {
-                                // Use the new function instead of saveFileToDownloads
-                                saveFileToOpenChatWorkspace(filename, content, mimeType, subfolder)
+                                val saved = saveFileToOpenChatWorkspace(
+                                    filename = filename,
+                                    content = content,
+                                    subfolder = subfolder
+                                )
 
-                                val displayPath =
-                                    if (subfolder.isNotBlank()) "oxproxion/$subfolder/$filename" else "oxproxion/$filename"
-                                _toolUiEvent.postValue(Event("File saved to Downloads: $displayPath"))
-                                "File “$filename” successfully created in Downloads/$displayPath."
+                                _toolUiEvent.postValue(Event("File saved to Downloads: oxproxion/${saved.workspaceRelativePath}"))
+                                "File '${saved.actualFilename}' successfully created at '${saved.workspaceRelativePath}' (Downloads/oxproxion/${saved.workspaceRelativePath})."
                             }
+                        } catch (e: CancellationException) {
+                            throw e
                         } catch (e: Exception) {
-                            //  Log.e("ToolCall", "make_file failed", e)
+                            Log.e("ToolCall", "make_file failed", e)
                             "Error creating file: ${e.message}"
                         }
                     }
+
 
                     "delete_files" -> {
                         try {
@@ -4014,13 +4044,65 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             .replace(Regex("\\s+"), " ")   // collapse whitespace — page dumps have tons of it
             .trim()
 
+    private data class SafChild(
+        val documentId: String,
+        val isDirectory: Boolean,
+        val sizeBytes: Long
+    )
+
+    private fun findSafChild(
+        resolver: ContentResolver,
+        treeUri: Uri,
+        parentDocId: String,
+        targetName: String
+    ): SafChild? {
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE,
+            DocumentsContract.Document.COLUMN_SIZE
+        )
+
+        resolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+            val idCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+            val nameCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+            val mimeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+            val sizeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
+            if (idCol < 0 || nameCol < 0) return null
+
+            while (cursor.moveToNext()) {
+                if (cursor.getString(nameCol) == targetName) {
+                    val docId = cursor.getString(idCol) ?: return null
+                    val mime = if (mimeCol >= 0) cursor.getString(mimeCol) else null
+                    val size = if (sizeCol >= 0 && !cursor.isNull(sizeCol)) cursor.getLong(sizeCol) else -1L
+                    return SafChild(
+                        documentId = docId,
+                        isDirectory = mime == DocumentsContract.Document.MIME_TYPE_DIR,
+                        sizeBytes = size
+                    )
+                }
+            }
+        }
+        return null
+    }
 
     private suspend fun patchFileViaSaf(
         filepath: String,
         edits: List<Pair<String, String>>
     ): String = withContext(Dispatchers.IO) {
-        if (filepath.contains("\\") || filepath.contains("..")) {
-            return@withContext "Error: Invalid filepath. Backslashes and parent directories (..) are not allowed."
+        if (edits.isEmpty()) {
+            return@withContext "Error: No edits provided."
+        }
+
+        val trimmedPath = filepath.trim()
+        if (trimmedPath.isEmpty() || trimmedPath.contains("\\") || trimmedPath.endsWith("/")) {
+            return@withContext "Error: Invalid filepath. Backslashes and trailing slashes are not allowed."
+        }
+
+        val segments = trimmedPath.split("/").filter { it.isNotEmpty() }
+        if (segments.isEmpty() || segments.any { it == "." || it == ".." }) {
+            return@withContext "Error: Invalid filepath. Relative segments ('.' or '..') are not allowed."
         }
 
         val uriString = sharedPreferencesHelper.getSafFolderUri()
@@ -4028,41 +4110,64 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
         try {
             val context = getApplication<Application>().applicationContext
-            val rootDocumentFile = DocumentFile.fromTreeUri(context, uriString.toUri())
-                ?: return@withContext "Error: Could not access workspace."
+            val resolver = context.contentResolver
+            val treeUri = uriString.toUri()
 
-            val pathParts = filepath.split("/")
-            val filename = pathParts.last()
-            var currentDir = rootDocumentFile
+            var currentDocId = if (DocumentsContract.isDocumentUri(context, treeUri)) {
+                DocumentsContract.getDocumentId(treeUri)
+            } else {
+                DocumentsContract.getTreeDocumentId(treeUri)
+            }
 
-            for (i in 0 until pathParts.size - 1) {
-                val dirName = pathParts[i]
-                if (dirName.isBlank()) continue
-                val nextDir = currentDir.findFile(dirName)
+            for (i in 0 until segments.size - 1) {
+                val dirName = segments[i]
+                val nextDir = findSafChild(resolver, treeUri, currentDocId, dirName)
                 if (nextDir == null || !nextDir.isDirectory) {
                     return@withContext "Error: Directory '$dirName' not found in path."
                 }
-                currentDir = nextDir
+                currentDocId = nextDir.documentId
             }
 
-            val targetFile = currentDir.findFile(filename)
-            if (targetFile == null || !targetFile.isFile) {
+            val filename = segments.last()
+            val target = findSafChild(resolver, treeUri, currentDocId, filename)
+            if (target == null || target.isDirectory) {
                 return@withContext "Error: File '$filepath' does not exist. Use 'make_file' to create new files."
             }
 
-            val rawContent = context.contentResolver.openInputStream(targetFile.uri)?.use { input ->
-                input.bufferedReader().readText()
+            if (target.sizeBytes > MAX_PATCH_FILE_BYTES) {
+                return@withContext "Error: File '$filepath' exceeds the ${MAX_PATCH_FILE_BYTES / (1024 * 1024)} MB patch size limit."
+            }
+
+            val targetUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, target.documentId)
+
+            val rawBytes = resolver.openInputStream(targetUri)?.use { input ->
+                val buffer = ByteArrayOutputStream(
+                    if (target.sizeBytes in 1..MAX_PATCH_FILE_BYTES) target.sizeBytes.toInt() else 8192
+                )
+                val chunk = ByteArray(8192)
+                var total = 0
+                while (true) {
+                    val read = input.read(chunk)
+                    if (read == -1) break
+                    total += read
+                    if (total > MAX_PATCH_FILE_BYTES) {
+                        return@withContext "Error: File '$filepath' exceeds the ${MAX_PATCH_FILE_BYTES / (1024 * 1024)} MB patch size limit."
+                    }
+                    buffer.write(chunk, 0, read)
+                }
+                buffer.toByteArray()
             } ?: return@withContext "Error: Could not read file."
 
-            if (rawContent.contains('\u0000')) {
+            if (rawBytes.any { it == 0.toByte() }) {
                 return@withContext "Error: Binary files cannot be patched."
             }
 
+            val rawContent = rawBytes.toString(Charsets.UTF_8)
             val usesCrlf = rawContent.contains("\r\n")
             var working = rawContent.replace("\r\n", "\n")
 
             // Validate and apply every edit in memory before writing anything to disk
-            edits.forEachIndexed { index, (rawOld, rawNew) ->
+            edits.forEachIndexed { index, [rawOld, rawNew] ->
                 val oldText = rawOld.replace("\r\n", "\n")
                 val newText = rawNew.replace("\r\n", "\n")
 
@@ -4088,10 +4193,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
             val finalContent = if (usesCrlf) working.replace("\n", "\r\n") else working
 
+            // Use "wt" first, then "rwt" (never bare "w", which doesn't truncate on Android 10+)
             val outStream = try {
-                context.contentResolver.openOutputStream(targetFile.uri, "wt")
+                resolver.openOutputStream(targetUri, "wt")
             } catch (_: Exception) {
-                context.contentResolver.openOutputStream(targetFile.uri, "w")
+                resolver.openOutputStream(targetUri, "rwt")
             } ?: return@withContext "Error: Could not open file for writing."
 
             outStream.use { output ->
@@ -4105,6 +4211,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             "Error patching file: ${e.message}"
         }
     }
+
 
     private suspend fun editFileViaSaf(
         filepath: String,
@@ -6483,45 +6590,60 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         it.role == "assistant" && !it.imageUri.isNullOrEmpty()
     } ?: false
 
-    private fun saveFileToOpenChatWorkspace(
+    private data class SavedWorkspaceFile(
+        val actualFilename: String,
+        val workspaceRelativePath: String
+    )
+
+    private fun resolveMediaStoreMimeType(filename: String): String? {
+        val dotIndex = filename.lastIndexOf('.')
+        if (dotIndex <= 0 || dotIndex == filename.lastIndex) {
+            // Extensionless ("Makefile") or dotfile (".gitignore"): omit MIME_TYPE
+            return null
+        }
+        val ext = filename.substring(dotIndex + 1).lowercase(Locale.ROOT)
+        // Match Android's MimeTypeMap so MediaProvider never appends ".txt" or ".bin"
+        return MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
+    }
+
+    private suspend fun saveFileToOpenChatWorkspace(
         filename: String,
         content: String,
-        mimeType: String,
         subfolder: String = ""
-    ) {
+    ): SavedWorkspaceFile = withContext(Dispatchers.IO) {
         val context = getApplication<Application>().applicationContext
+        val resolver = context.contentResolver
 
-        // Sanitize the subfolder path (remove leading slashes, prevent directory traversal)
-        val safeSubfolder = subfolder.trim().removePrefix("/").removeSuffix("/")
-        if (safeSubfolder.contains("..")) {
-            throw Exception("Invalid path: Directory traversal not allowed.")
+        if (filename.contains("\\") || subfolder.contains("\\")) {
+            throw IllegalArgumentException("Invalid path: Backslashes are not allowed.")
         }
 
-        // Construct the relative path (e.g., "Downloads/oxproxion" or "Downloads/oxproxion/Skills")
-        val relativePath = if (safeSubfolder.isNotBlank()) {
-            "${Environment.DIRECTORY_DOWNLOADS}/oxproxion/$safeSubfolder"
+        // If the model put a path inside `filename` (e.g. "utils/Example.kt"), split it cleanly
+        val combinedParts = (subfolder.split("/") + filename.split("/"))
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+
+        if (combinedParts.isEmpty() || combinedParts.any { it == "." || it == ".." }) {
+            throw IllegalArgumentException("Invalid path: Directory traversal is not allowed.")
+        }
+
+        val cleanFilename = combinedParts.last()
+        val cleanSubfolder = combinedParts.dropLast(1).joinToString("/")
+
+        // MediaStore stores RELATIVE_PATH with a trailing slash
+        val relativePath = if (cleanSubfolder.isNotEmpty()) {
+            "${Environment.DIRECTORY_DOWNLOADS}/oxproxion/$cleanSubfolder/"
         } else {
-            "${Environment.DIRECTORY_DOWNLOADS}/oxproxion"
+            "${Environment.DIRECTORY_DOWNLOADS}/oxproxion/"
         }
 
-        val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, filename)
-            put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
-            put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
-        }
+        // Deduplicate only within the exact target folder
+        var finalFilename = cleanFilename
+        val projection = arrayOf(MediaStore.MediaColumns._ID)
+        val selection = "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND ${MediaStore.MediaColumns.RELATIVE_PATH} = ?"
+        val selectionArgs = arrayOf(cleanFilename, relativePath)
 
-        // Check if file already exists in that path to prevent MediaStore crash on duplicate names
-        // MediaStore throws an error if you insert a file with the exact same name in the same folder.
-        val baseName = filename.substringBeforeLast(".")
-        val extension = filename.substringAfterLast(".", "")
-        var finalFilename = filename
-
-        val projection = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME)
-        val selection =
-            "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND ${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?"
-        val selectionArgs = arrayOf(filename, "%$relativePath%")
-
-        context.contentResolver.query(
+        resolver.query(
             MediaStore.Downloads.EXTERNAL_CONTENT_URI,
             projection,
             selection,
@@ -6529,28 +6651,67 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             null
         )?.use { cursor ->
             if (cursor.moveToFirst()) {
-                // File exists, append timestamp to make it unique
-                val timestamp =
-                    SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
-                finalFilename = if (extension.isNotBlank()) {
-                    "${baseName}_$timestamp.$extension"
+                val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+                val dotIndex = cleanFilename.lastIndexOf('.')
+                finalFilename = if (dotIndex > 0 && dotIndex < cleanFilename.lastIndex) {
+                    "${cleanFilename.substring(0, dotIndex)}_$timestamp.${cleanFilename.substring(dotIndex + 1)}"
                 } else {
-                    "${baseName}_$timestamp"
+                    "${cleanFilename}_$timestamp"
                 }
             }
         }
 
-        // Update the values with the final filename (in case it was renamed)
-        values.put(MediaStore.MediaColumns.DISPLAY_NAME, finalFilename)
+        val resolvedMime = resolveMediaStoreMimeType(finalFilename)
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, finalFilename)
+            if (resolvedMime != null) {
+                put(MediaStore.MediaColumns.MIME_TYPE, resolvedMime)
+            }
+            put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
 
-        val uri = context.contentResolver
-            .insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-            ?: throw Exception("MediaStore insert failed")
+        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            ?: throw IOException("MediaStore insert failed")
 
-        context.contentResolver.openOutputStream(uri)?.use { out ->
-            out.write(content.toByteArray())
-        } ?: throw Exception("Cannot open output stream")
+        try {
+            resolver.openOutputStream(uri, "wt")?.use { out ->
+                out.write(content.toByteArray(Charsets.UTF_8))
+                out.flush()
+            } ?: throw IOException("Cannot open output stream")
+
+            val publishValues = ContentValues().apply {
+                put(MediaStore.MediaColumns.IS_PENDING, 0)
+            }
+            resolver.update(uri, publishValues, null, null)
+        } catch (e: Exception) {
+            runCatching { resolver.delete(uri, null, null) }
+            throw e
+        }
+
+        // Read back the actual name MediaStore persisted to disk
+        val actualFilename = resolver.query(
+            uri,
+            arrayOf(MediaStore.MediaColumns.DISPLAY_NAME),
+            null,
+            null,
+            null
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        } ?: finalFilename
+
+        val workspaceRelativePath = if (cleanSubfolder.isNotEmpty()) {
+            "$cleanSubfolder/$actualFilename"
+        } else {
+            actualFilename
+        }
+
+        SavedWorkspaceFile(
+            actualFilename = actualFilename,
+            workspaceRelativePath = workspaceRelativePath
+        )
     }
+
 
     private fun createFolderInWorkspaceViaMediaStore(folderPath: String) {
         val context = getApplication<Application>().applicationContext
