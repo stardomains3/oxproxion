@@ -1,4 +1,5 @@
 [versions]
+filterLibrary = "2.0.0"
 activityKtx = "1.13.1"
 agp = "9.5.3"
 oss-licenses-plugin = "0.13.0"
@@ -93,6 +94,7 @@ androidx-documentfile = { group = "androidx.documentfile", name = "documentfile"
 soniccolorpicker = { group = "com.github.orbitalsonic", name = "SonicColorPicker", version.ref = "soniccolorpicker" }
 androidx-browser = { group = "androidx.browser", name = "browser", version.ref = "browser" }
 androidx-exifinterface = { group = "androidx.exifinterface", name = "exifinterface", version.ref = "exifinterface" }
+filter-library = { group = "com.github.hgayan7", name = "FilterLibrary", version.ref = "filterLibrary" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

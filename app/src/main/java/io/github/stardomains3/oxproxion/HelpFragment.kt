@@ -59,10 +59,10 @@ class HelpFragment : Fragment(R.layout.fragment_help) {
         toolbar.setNavigationOnClickListener {
             parentFragmentManager.popBackStack()
         }
-         val dp24 = with(requireContext().resources.displayMetrics) {
+        val dp24 = with(requireContext().resources.displayMetrics) {
             (24 * density).roundToInt()
         }
-         val icons = mapOf(
+        val icons = mapOf(
             "ic_send" to R.drawable.ic_send,
             "ic_stop" to R.drawable.ic_stop,
             "ic_attachdoc" to R.drawable.ic_attachdoc,
@@ -75,12 +75,12 @@ class HelpFragment : Fragment(R.layout.fragment_help) {
             "ic_copi" to R.drawable.ic_copi,
             "ic_markdown" to R.drawable.ic_markdown,
             "ic_html" to R.drawable.ic_html,
-             "ic_reader" to R.drawable.ic_imm,
-             "ic_epub" to R.drawable.ic_epub,
+            "ic_reader" to R.drawable.ic_imm,
+            "ic_epub" to R.drawable.ic_epub,
             "ic_print" to R.drawable.ic_print,
             "ic_pdfnew" to R.drawable.ic_pdfnew,
             "ic_stream" to R.drawable.ic_stream,
-             "ic_tools" to R.drawable.ic_tools,
+            "ic_tools" to R.drawable.ic_tools,
             "ic_reasoning" to R.drawable.ic_reasoning,
             "ic_ruler" to R.drawable.ic_ruler,
             "ic_key" to R.drawable.ic_key,
@@ -94,17 +94,17 @@ class HelpFragment : Fragment(R.layout.fragment_help) {
             "ic_fingerprint" to R.drawable.ic_fingerprint,
             "ic_presets" to R.drawable.ic_presets,
             "ic_fonts" to R.drawable.ic_fonts,
-             "ic_format" to R.drawable.ic_format,
+            "ic_format" to R.drawable.ic_format,
             "ic_backlight" to R.drawable.ic_backlight,
-             "ic_lan" to R.drawable.ic_lan,
-             "ic_menudot" to R.drawable.ic_menudot,
-             "ic_prompts" to R.drawable.ic_prompts,
-             "ic_settings" to R.drawable.ic_settings,
-             "backcopy" to R.drawable.backcopy,
-             "backtoapp" to R.drawable.backtoapp
+            "ic_lan" to R.drawable.ic_lan,
+            "ic_menudot" to R.drawable.ic_menudot,
+            "ic_prompts" to R.drawable.ic_prompts,
+            "ic_settings" to R.drawable.ic_settings,
+            "backcopy" to R.drawable.backcopy,
+            "backtoapp" to R.drawable.backtoapp
         )
 
-         val iconSpans: Map<String, ImageSpan> = icons.mapValues { (_, resId) ->
+        val iconSpans: Map<String, ImageSpan> = icons.mapValues { (_, resId) ->
             val drawable = ContextCompat.getDrawable(requireContext(), resId)!!.mutate().apply {
                 setBounds(0, 0, dp24, dp24)
             }
@@ -403,7 +403,7 @@ class HelpFragment : Fragment(R.layout.fragment_help) {
             
             ## Utility Model Settings
             
-             *   Set the specific model and route (OpenRouter or LAN) for specific utility functions; AI Tools share target functions, chat title generation, and spell/grammar checks(prompt correction and context menu "Fix with oxproxion".)
+             *   Set the specific model and route (OpenRouter or LAN) for specific utility functions; AI Tools/Image Query/Image Edit share target functions, chat title generation, and spell/grammar checks(prompt correction and context menu "Fix with oxproxion".)
              *   Enable reasoning or not here too(reasoning not shown for these functions.)
         
             ## Advanced Reasoning Settings
@@ -430,6 +430,48 @@ class HelpFragment : Fragment(R.layout.fragment_help) {
              *   We strongly recommend enabling Tool Approval in Settings so you review every command before it runs.
              *   You are solely responsible for the commands executed on your devices.
              *   Recommended for advanced users only.
+             
+              ## Image Edit (Share Target):
+
+            Share any image to **"Image Edit"** to edit, convert, compress, filter, redact, erase, or strip metadata using plain English — right from the app you're in. A transparent bottom sheet shows the image's format, dimensions, file size, and EXIF status. A compact upright preview (max 1024px) along with the metadata and your request is sent to your configured vision-capable **AI Tools** utility model, which can visually inspect the image to locate objects or regions and returns a structured edit plan. All edits are then executed **natively on-device** against the original full-resolution file (requires a vision-capable utility model in Settings).
+
+            **What You Can Do (and chain together in one prompt):**
+            *   **Resize** (`resize`): `short_edge`, `long_edge`, `width`, `height`, `max_dimension`, `percent` (e.g. *"reduce size by 50%"*), or `exact` pixels
+            *   **Rotate & Flip** (`rotate`, `flip`): 90°/180°/270° or any angle (with optional hex background color), flip `horizontal` or `vertical`
+            *   **Crop & Trim** (`crop`, `trim`): `center_square`, `aspect_ratio` (`1:1`, `4:3`, `3:4`, `4:5`, `16:9`, `9:16`, `3:2`), pixel `margins`, exact `bbox`, or auto-`trim` solid letterbox bars / uniform borders
+            *   **Pad / Fit to Ratio** (`pad`): expand canvas to `square`, `aspect_ratio`, or custom `margins` *without* cropping — fill with a solid hex color, `transparent`, or a `blur` (blurred) background
+            *   **Borders & Shapes** (`border`, `rounded_corners`, `circle_crop`): uniform or asymmetric borders (e.g. Polaroid frame), **rounded corners** (`percent` 1–50% of shorter edge or exact pixel `radius`, with transparent or colored background), and **circle crop** (avatar/profile picture with optional border ring)
+            *   **Text Watermark / Caption** (`watermark`): place text at `bottom_right`, `bottom_center`, `bottom_left`, `top_right`, `top_center`, `top_left`, `center`, inside a `bbox`, or `tiled` diagonally (auto-scaled with drop shadow; custom `color`, `opacity`, and `size`)
+            *   **Retro Date Stamp** (`date_stamp`): 1990s amber camera date stamp (e.g. `'98 08 13`) in `bottom_right`, `bottom_left`, `top_right`, `top_left`, or `center`
+            *   **Color & Tone**: `auto_enhance`, `grayscale`, `sepia`, `invert`, `brightness` (-1.0 to +1.0), `contrast` (0.1 to 3.0), `saturation` (0.0 to 3.0), `warmth` (-1.0 to +1.0), `hue` (-180° to +180°), `tint` (hex color + strength), `sharpen`, and `vignette`
+            *   **Duotone** (`duotone`): two-color shadow/highlight mapping (`shadow_color`, `highlight_color`, `intensity`) on the full image, a region, or a bounding box
+            *   **Blur, Pixelate & Redact** (`blur`, `pixelate`, `draw_box`): full-image or regional (`top`, `bottom`, `left`, `right`, `center` with `percent`) or exact `bbox` blur, mosaic/pixelate, highlight outline box (`mode: "outline"`), or solid censor/redaction bar (`mode: "fill"`)
+            *   **Erase / Delete to Transparent** (`erase`): clears a bounding box or region completely to transparency (`alpha = 0`); automatically prefers `PNG` or `WebP` output to preserve alpha
+            *   **Filters** (`filter`): apply presets to the full image, a region, or a bounding box with adjustable `intensity` (0.05–1.0). Available filter names:
+                *   *Classic & B/W:* `GRAYSCALE`, `NOIR`, `SEPIA`, `MONO_WARM`, `MONO_COOL`, `SILVER_TONE`
+                *   *Vintage & Film:* `VINTAGE`, `POLAROID_70S`, `KODAK_CHROME`, `KODAK_PORTRA`, `FUJI_VELVIA`, `CROSS_PROCESS`, `LOMO`, `RETRO_WARM`, `FILM_GRAIN`
+                *   *Cinematic:* `TEAL_AND_ORANGE`, `CYBERPUNK`, `BLEACH_BYPASS`, `WARM_SUNSET`, `COOL_BLUE`, `DRAMATIC`, `ROSE_GOLD`, `MOODY_DARK`, `HIGH_KEY`, `CINEMATIC_POP`
+                *   *Social & Vibe:* `CLARENDON`, `JUNO`, `VALENCIA`, `ANIME_VIBE`, `SLUMBER`, `LARK`
+                *   *Artistic & FX:* `CYANOTYPE`, `RGB_GLITCH_SHIFT`, `THERMAL_VISION`, `POSTERIZE`, `COMIC_DOTS`, `EMBOSS`, `SHARPEN`, `SOFT_BLUR`, `GAUSSIAN_BLUR`, `EDGE_DETECT`, `INVERT`, `SOLARIZE`, `VIGNETTE`, `DUOTONE`, `HALD_LUT`
+            *   **Vision Bounding Boxes:** describe objects in plain English and the vision model locates them automatically using normalized `0–1000` coordinates (mapped back to full resolution). You can also still paste explicit `[x1, y1, x2, y2]` coordinates (`0–1000`, `0.0–1.0` normalized floats, or raw pixels).
+            *   **Output Formats, Size & Renaming:** `same`, `jpeg`, `png`, `webp`, or `webp_lossless` (auto-upgrades JPEG to PNG/WebP when an edit adds transparency), `quality` (`1–100`), target max file size (`max_size_kb`, e.g. *"under 500KB"*), custom `filename`, or `filename_suffix`
+            *   **EXIF Metadata:** stripped by default for privacy — ask to *"keep EXIF"* or *"preserve metadata"* to keep camera, date, and GPS tags (JPEG/WebP)
+            *   **Preview & Saving:** shows an edited preview (with transparency checkerboard when applicable) and saves to your configured **Download/oxproxion** folder with **View**, **Open Folder** (file manager chooser), and **Close** buttons (never overwrites existing files)
+
+            **Example Prompts:**
+            *   *"Redact all lines in the document that contain personal information"*
+            *   *"Find the apple in the image and crop to it, and save to webp at 60."*
+            *   *"Blur the license plate and strip exif."*
+            *   *"Erase the sign on the left and save as lossless webp."*
+            *   *"Apply the cyberpunk filter just to the car."*
+            *   *"Add a retro date stamp ''98 08 13' in the bottom right and apply kodak_portra."*
+            *   *"Resize the short edge to 640, keep orientation, save as webp at quality level 73."*
+            *   *"Round the corners 12%, compress under 400KB, save as webp."*
+            *   *"Fit to 4:5 with a blurred background and add watermark '© Dave' in the bottom right."*
+            *   *"Auto-enhance, sharpen slightly, trim black bars, keep exif."*
+            *   *"Make a circle avatar with a 12px white ring."*
+            *   *"Pixelate the Qwen 0-1000 bounding box [210, 140, 580, 620]."*
+            *   *"Draw a red highlight box around [120, 300, 480, 720] (0-1000 scale) and crop margins."*
              
              
             ---
@@ -461,6 +503,7 @@ class HelpFragment : Fragment(R.layout.fragment_help) {
             *   If tools are not working, you may not have selected the correct folder. The app requires the **Download/oxproxion** folder for tools to work. [Click here to re-select it.](action://reselect-folder)
             *   Long-press the Settings button for some fun!
 
+            
             
             ## Hermes Agent Info:
             

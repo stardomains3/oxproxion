@@ -200,7 +200,7 @@ class AiBehaviorSettingsFragment : Fragment(R.layout.fragment_settings_ai_behavi
                     "Configure dedicated helper models independently of your active main chat model:\n\n" +
                             "• Title Suggestion — generates a title when saving a chat\n" +
                             "• Spell/Grammar Checks — process-text intent & prompt box correction\n" +
-                            "• AI Tools/Image Query — share-target actions\n\n" +
+                            "• AI Tools/Image Query — share-target actions. For image query use vison model.\n\n" +
                             "Reasoning Toggles:\n" +
                             "Optionally enable reasoning per feature to give the model more effort. " +
                             "When enabled, reasoning is sent with the model's default effort level. " +

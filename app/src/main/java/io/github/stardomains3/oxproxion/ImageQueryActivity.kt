@@ -571,6 +571,7 @@ class ImageQueryActivity : AppCompatActivity() {
     private fun mapErrorMessage(e: Exception): String {
         val msg = e.message.orEmpty()
         return when {
+            msg.contains("does not support images", ignoreCase = true) -> msg
             msg.contains("LAN endpoint not configured", ignoreCase = true) ->
                 "LAN endpoint is not configured. Open the app and configure it in Settings → LAN Settings."
             msg.contains("No LAN utility model configured", ignoreCase = true) ->

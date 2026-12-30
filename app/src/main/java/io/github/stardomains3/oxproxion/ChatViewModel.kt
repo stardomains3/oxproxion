@@ -10153,12 +10153,15 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      * One-shot text action for the "AI Tools" share bottom sheet.
      * Routes according to the configured AI Tools utility provider (LAN vs Cloud)
      * with streaming disabled and no tools.
+     * When [imageDataUri] is provided, attaches the image as a multimodal user content
+     * part (requires a vision-capable utility model).
      */
     suspend fun runShareTextAction(
         input: String,
         systemPrompt: String,
         maxTokens: Int = 2048,
-        temperature: Double = 0.2
+        temperature: Double = 0.2,
+        imageDataUri: String? = null
     ): String? {
         if (input.isBlank()) return null
 
@@ -10180,10 +10183,33 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val modelToUse = target.modelId
         val targetUrl = target.url
         val apiKeyToUse = target.apiKey
+        if (imageDataUri != null && !isVisionModel(modelToUse)) {
+            val source = if (isLan) "LAN" else "OpenRouter"
+            throw IllegalStateException(
+                "The configured AI Tools utility model ($source: $modelToUse) does not support images. Choose a vision-capable model in Settings → AI Behavior."
+            )
+        }
+
+        val userContent: JsonElement = if (imageDataUri != null) {
+            buildJsonArray {
+                add(buildJsonObject {
+                    put("type", "text")
+                    put("text", input)
+                })
+                add(buildJsonObject {
+                    put("type", "image_url")
+                    putJsonObject("image_url") {
+                        put("url", imageDataUri)
+                    }
+                })
+            }
+        } else {
+            JsonPrimitive(input)
+        }
 
         val messages = listOf(
             FlexibleMessage(role = "system", content = JsonPrimitive(systemPrompt)),
-            FlexibleMessage(role = "user", content = JsonPrimitive(input))
+            FlexibleMessage(role = "user", content = userContent)
         )
         val isReasoning = isReasoningModel(modelToUse)
         val reasoningOn = sharedPreferencesHelper.getUtilityReasoningAiTools()
@@ -10215,8 +10241,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val client = if (isLan) lanHttpClient else httpClient
 
         return withContext(Dispatchers.IO) {
+            val timeoutMs = if (imageDataUri != null) 90_000L else 60_000L
             suspend fun doPost(markConnected: () -> Unit) =
-                withTimeout(60_000L.milliseconds) {
+                withTimeout(timeoutMs.milliseconds) {
                     client.post(targetUrl) {
                         applyOptionalBearer(apiKeyToUse)
                         contentType(ContentType.Application.Json)

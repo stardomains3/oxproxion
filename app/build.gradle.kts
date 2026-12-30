@@ -27,8 +27,8 @@ android {
         applicationId = "io.github.stardomains3.oxproxion"
         minSdk = 31
         targetSdk = 37
-        versionCode = 313
-        versionName = "2.3.52"
+        versionCode = 314
+        versionName = "2.3.53"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
             useSupportLibrary = false
@@ -134,7 +134,7 @@ dependencies {
     implementation(libs.json)
     implementation(libs.linkify)
 
-
+    implementation(libs.filter.library)
     // Database & KSP
     ksp(libs.androidx.room.compiler)
     implementation(libs.androidx.room.runtime)

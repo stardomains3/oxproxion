@@ -28,3 +28,4 @@
 # jlatexmath parser, environments, atoms, and reflectively loaded implementations
 -keep class org.scilab.forge.jlatexmath.** { *; }
 -dontwarn org.scilab.forge.jlatexmath.**
+-dontwarn com.bumptech.glide.load.resource.bitmap.BitmapTransformation
