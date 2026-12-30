@@ -495,6 +495,17 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val _isPresetsExtendedEnabled = MutableLiveData<Boolean>()
     val isPresetsExtendedEnabled: LiveData<Boolean> = _isPresetsExtendedEnabled
     private var networkJob: Job? = null
+    private var loadChatJob: Job? = null
+    @Volatile
+    private var chatGeneration = 0
+    @Volatile
+    private var suppressResponseCompletedUi = false
+
+    fun consumeSuppressResponseCompletedUi(): Boolean {
+        val shouldSuppress = suppressResponseCompletedUi
+        suppressResponseCompletedUi = false
+        return shouldSuppress
+    }
     private val _autosendEvent = MutableLiveData<Event<Unit>>()
     val autosendEvent: LiveData<Event<Unit>> = _autosendEvent
     private val _userScrolledDuringStream = MutableLiveData(false)
@@ -882,11 +893,23 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         _reasoningVisibilityRefresh.value = Event(Unit)
     }
 
+    private fun resetTransientSessionState() {
+        cancelInFlightSilently()
+        loadChatJob?.cancel()
+        loadChatJob = null
+        pendingUserImageUris = emptyList()
+        _userScrolledDuringStream.value = false
+        readerSnapshotMessages = emptyList()
+        SshTestHelper.disconnectCached()
+    }
+
     fun loadChat(sessionId: Long) {
         //  generatedImages.clear()
-        cancelInFlightSilently()
+        resetTransientSessionState()
+        _chatMessages.value = emptyList()
+        currentSessionId = null
         _isChatLoading.value = true
-        viewModelScope.launch {
+        loadChatJob = viewModelScope.launch {
             try {
                 // Parallel fetch for efficiency
                 val sessionDeferred = async { repository.getSessionById(sessionId) }
@@ -894,8 +917,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
                 val session = sessionDeferred.await()
                 val messages = messagesDeferred.await()
+                if (!isActive) return@launch
 
-                _chatMessages.postValue(messages.map {
+                val mappedMessages = messages.map {
                     FlexibleMessage(
                         role = it.role,
                         content = try {
@@ -913,12 +937,15 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         },
                         toolCallId = it.toolCallId   // ← ADD
                     )
-                })
+                }
+
+                if (!isActive) return@launch
+                _chatMessages.value = mappedMessages
                 currentSessionId = sessionId
 
                 session?.let {
-                    _activeChatModel.postValue(it.modelUsed)
-                    _modelPreferenceToSave.postValue(it.modelUsed)
+                    _activeChatModel.value = it.modelUsed
+                    _modelPreferenceToSave.value = it.modelUsed
                     if (!isLanModel(it.modelUsed)) maybeTearDownWireGuard()
                     /* withContext(Dispatchers.Main) {
                          if (ForegroundService.isRunningForeground && sharedPreferencesHelper.getNotiPreference()) {
@@ -929,7 +956,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                      }*/
                 }
             } finally {
-                _isChatLoading.postValue(false)
+                if (loadChatJob === currentCoroutineContext()[Job]) {
+                    loadChatJob = null
+                    _isChatLoading.value = false
+                }
             }
         }
     }
@@ -1226,7 +1256,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         uiMessages.add(userMessage)
         uiMessages.add(thinkingMessage)
 
+        val gen = chatGeneration
         _chatMessages.value = uiMessages
+        suppressResponseCompletedUi = false
         _isAwaitingResponse.value = true
         _userScrolledDuringStream.value = false
 
@@ -1248,19 +1280,21 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 // Branch logic for LAN vs OpenRouter
                 if (isImageGenerationModel(modelForRequest)) {
 
-                    handleImageGeneration(modelForRequest, messagesForApiRequest, thinkingMessage)
+                    handleImageGeneration(modelForRequest, messagesForApiRequest, thinkingMessage, gen)
                 } else if (activeModelIsLan()) {
                     if (_isStreamingEnabled.value == true) {
                         handleStreamedResponseLAN(
                             modelForRequest,
                             messagesForApiRequest,
-                            thinkingMessage
+                            thinkingMessage,
+                            gen
                         )
                     } else {
                         handleNonStreamedResponseLAN(
                             modelForRequest,
                             messagesForApiRequest,
-                            thinkingMessage
+                            thinkingMessage,
+                            gen
                         )
                     }
                 } else {
@@ -1269,24 +1303,28 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         handleStreamedResponse(
                             modelForRequest,
                             messagesForApiRequest,
-                            thinkingMessage
+                            thinkingMessage,
+                            gen
                         )
                     } else {
                         handleNonStreamedResponse(
                             modelForRequest,
                             messagesForApiRequest,
-                            thinkingMessage
+                            thinkingMessage,
+                            gen
                         )
                     }
                 }
             } catch (e: Throwable) {
-                handleError(e, thinkingMessage)
+                handleError(e, thinkingMessage, gen)
             } finally {
-                _isAwaitingResponse.postValue(false)
-                if (_userScrolledDuringStream.value != true) {
-                    _scrollToBottomEvent.postValue(Event(Unit))
+                if (networkJob === currentCoroutineContext()[Job] && gen == chatGeneration) {
+                    _isAwaitingResponse.value = false
+                    if (_userScrolledDuringStream.value != true) {
+                        _scrollToBottomEvent.value = Event(Unit)
+                    }
+                    networkJob = null
                 }
-                networkJob = null
             }
         }
     }
@@ -1403,7 +1441,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val thinkingMessage = THINKING_MESSAGE
         val uiMessages = _chatMessages.value?.toMutableList() ?: mutableListOf()
         uiMessages.add(thinkingMessage)
+        val gen = chatGeneration
         _chatMessages.value = uiMessages
+        suppressResponseCompletedUi = false
         _isAwaitingResponse.value = true
 
         networkJob = viewModelScope.launch {
@@ -1440,7 +1480,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
                 // Replace thinking message with transcription result
                 withContext(Dispatchers.Main) {
-                    updateMessages { list ->
+                    updateMessagesForGen(gen) { list ->
                         // val index = list.indexOf(thinkingMessage)
                         val index = indexOfMessage(list, thinkingMessage)
 
@@ -1454,12 +1494,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 }
             } catch (e: Throwable) {
                 withContext(Dispatchers.Main) {
-                    handleError(e, thinkingMessage)
+                    handleError(e, thinkingMessage, gen)
                 }
             } finally {
-                _isAwaitingResponse.postValue(false)
-                _scrollToBottomEvent.postValue(Event(Unit))
-                networkJob = null
+                if (networkJob === currentCoroutineContext()[Job] && gen == chatGeneration) {
+                    _isAwaitingResponse.value = false
+                    _scrollToBottomEvent.value = Event(Unit)
+                    networkJob = null
+                }
             }
         }
     }
@@ -1472,13 +1514,15 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val thinkingMessage = THINKING_MESSAGE
         val uiMessages = _chatMessages.value?.toMutableList() ?: mutableListOf()
         uiMessages.add(thinkingMessage)
+        val gen = chatGeneration
         _chatMessages.value = uiMessages
+        suppressResponseCompletedUi = false
         _isAwaitingResponse.value = true
 
         networkJob = viewModelScope.launch {
             try {
                 val response = withContext(Dispatchers.IO) {
-                    executeWithLanFallback(thinkingMessage) { markConnected ->
+                    executeWithLanFallback(thinkingMessage, gen) { markConnected ->
                         lanHttpClient.submitFormWithBinaryData(
                             url = "$lanEndpoint/v1/audio/transcriptions",
                             formData = formData {
@@ -1508,7 +1552,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     result["text"]?.jsonPrimitive?.content ?: "No transcription received."
 
                 withContext(Dispatchers.Main) {
-                    updateMessages { list ->
+                    updateMessagesForGen(gen) { list ->
                         val index = indexOfMessage(list, thinkingMessage)
                         if (index != -1) {
                             list[index] = FlexibleMessage(
@@ -1522,12 +1566,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 throw e
             } catch (e: Throwable) {
                 withContext(Dispatchers.Main) {
-                    handleError(e, thinkingMessage)
+                    handleError(e, thinkingMessage, gen)
                 }
             } finally {
-                _isAwaitingResponse.postValue(false)
-                _scrollToBottomEvent.postValue(Event(Unit))
-                networkJob = null
+                if (networkJob === currentCoroutineContext()[Job] && gen == chatGeneration) {
+                    _isAwaitingResponse.value = false
+                    _scrollToBottomEvent.value = Event(Unit)
+                    networkJob = null
+                }
             }
         }
     }
@@ -1603,8 +1649,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
         val uiMessages = _chatMessages.value?.toMutableList() ?: mutableListOf()
         uiMessages.add(THINKING_MESSAGE)
+        val gen = chatGeneration
         _chatMessages.value = uiMessages
 
+        suppressResponseCompletedUi = false
         _isAwaitingResponse.value = true
         _userScrolledDuringStream.value = false
 
@@ -1643,19 +1691,21 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
                 if (isImageGenerationModel(modelForRequest)) {
 
-                    handleImageGeneration(modelForRequest, messagesForApiRequest, THINKING_MESSAGE)
+                    handleImageGeneration(modelForRequest, messagesForApiRequest, THINKING_MESSAGE, gen)
                 } else if (activeModelIsLan()) {
                     if (_isStreamingEnabled.value == true) {
                         handleStreamedResponseLAN(
                             modelForRequest,
                             messagesForApiRequest,
-                            THINKING_MESSAGE
+                            THINKING_MESSAGE,
+                            gen
                         )
                     } else {
                         handleNonStreamedResponseLAN(
                             modelForRequest,
                             messagesForApiRequest,
-                            THINKING_MESSAGE
+                            THINKING_MESSAGE,
+                            gen
                         )
                     }
                 } else {
@@ -1664,24 +1714,28 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         handleStreamedResponse(
                             modelForRequest,
                             messagesForApiRequest,
-                            THINKING_MESSAGE
+                            THINKING_MESSAGE,
+                            gen
                         )
                     } else {
                         handleNonStreamedResponse(
                             modelForRequest,
                             messagesForApiRequest,
-                            THINKING_MESSAGE
+                            THINKING_MESSAGE,
+                            gen
                         )
                     }
                 }
             } catch (e: Throwable) {
-                handleError(e, THINKING_MESSAGE)
+                handleError(e, THINKING_MESSAGE, gen)
             } finally {
-                _isAwaitingResponse.postValue(false)
-                if (_userScrolledDuringStream.value != true) {
-                    _scrollToBottomEvent.postValue(Event(Unit))
+                if (networkJob === currentCoroutineContext()[Job] && gen == chatGeneration) {
+                    _isAwaitingResponse.value = false
+                    if (_userScrolledDuringStream.value != true) {
+                        _scrollToBottomEvent.value = Event(Unit)
+                    }
+                    networkJob = null
                 }
-                networkJob = null
             }
         }
     }
@@ -2617,8 +2671,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private fun Tool.key(): String = function?.name ?: type
     private suspend fun handleToolCalls(
         toolCalls: List<ToolCall>,
-        thinkingMessage: FlexibleMessage?
+        thinkingMessage: FlexibleMessage?,
+        gen: Int = chatGeneration
     ) {
+        if (gen != chatGeneration) return
         if (toolCallsHandledForTurn) {
 
             return  // Guard: Skip if already handled in this turn
@@ -2629,7 +2685,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val maxToolRounds = sharedPreferencesHelper.getMaxToolRounds()
         if (toolRecursionDepth > maxToolRounds) {
             withContext(Dispatchers.Main) {
-                updateMessages { list ->
+                updateMessagesForGen(gen) { list ->
                     val stopMsg = FlexibleMessage(
                         role = "assistant",
                         content = JsonPrimitive("Stopped after $maxToolRounds tool rounds in this turn. You can raise this limit in Settings → AI Behavior.")
@@ -2669,8 +2725,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             withContext(Dispatchers.Main) {
-                updateMessages { it.addAll(disabledResults) }
+                updateMessagesForGen(gen) { it.addAll(disabledResults) }
             }
+            if (gen != chatGeneration) return
 
             val messagesForApi = _chatMessages.value?.toMutableList() ?: mutableListOf()
             val systemMessage = sharedPreferencesHelper.getSelectedSystemMessage().prompt.trim()
@@ -2683,13 +2740,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
 
-            continueConversation(messagesForApi)
+            continueConversation(messagesForApi, gen)
             return
         }
 
         // --- NEW: approval gate (only asks about enabled tools) ---
         if (!awaitToolApproval(enabledUniqueCalls)) {
             toolRecursionDepth--   // mirror the decrement at the bottom of this function
+            if (gen != chatGeneration) return
 
             // Answer EVERY tool_call_id — including the duplicates we deduped —
             // so the follow-up request stays valid for the API.
@@ -2706,8 +2764,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             withContext(Dispatchers.Main) {
-                updateMessages { it.addAll(denialResults) }
+                updateMessagesForGen(gen) { it.addAll(denialResults) }
             }
+            if (gen != chatGeneration) return
 
             // Same system-message prepend you already do at the bottom
             val messagesForApi = _chatMessages.value?.toMutableList() ?: mutableListOf()
@@ -2722,7 +2781,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             // Model gets told "no" and can respond (e.g., ask the user what to do instead)
-            continueConversation(messagesForApi)
+            continueConversation(messagesForApi, gen)
             return
         }
 // --- END NEW ---
@@ -2740,7 +2799,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val resultCache = mutableMapOf<String, String>()
 
         for (toolCall in uniqueToolCalls) {  // Now looping over uniques only
-            if (!currentCoroutineContext().isActive) {
+            if (gen != chatGeneration || !currentCoroutineContext().isActive) {
                 throw CancellationException("Cancelled by user")
             }
             val toolName = toolCall.function.name
@@ -3652,8 +3711,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         withContext(Dispatchers.Main) {
-            updateMessages { it.addAll(toolResults) }
+            updateMessagesForGen(gen) { it.addAll(toolResults) }
         }
+        if (gen != chatGeneration) return
         // All tool calls now continue the conversation to report their status.
         val messagesForApi = _chatMessages.value?.toMutableList() ?: mutableListOf()
         val systemMessage = sharedPreferencesHelper.getSelectedSystemMessage().prompt.trim()
@@ -3665,14 +3725,18 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         //  messagesForApi.addAll(toolResults)
-        continueConversation(messagesForApi)
+        continueConversation(messagesForApi, gen)
     }
 
-    private suspend fun continueConversation(messages: List<FlexibleMessage>) {
+    private suspend fun continueConversation(
+        messages: List<FlexibleMessage>,
+        gen: Int = chatGeneration
+    ) {
+        if (gen != chatGeneration) return
         val maxToolRounds = sharedPreferencesHelper.getMaxToolRounds()
         if (toolRecursionDepth >= maxToolRounds) {
             withContext(Dispatchers.Main) {
-                updateMessages { list ->
+                updateMessagesForGen(gen) { list ->
                     list.add(
                         FlexibleMessage(
                             role = "assistant",
@@ -3691,9 +3755,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         )
 
         withContext(Dispatchers.Main) {
-            updateMessages { it.add(toolThinkingMessage) }
+            if (gen != chatGeneration) return@withContext
+            updateMessagesForGen(gen) { it.add(toolThinkingMessage) }
             _scrollToBottomEvent.value = Event(Unit)
         }
+        if (gen != chatGeneration) return
 
         try {
             val modelForRequest =
@@ -3701,13 +3767,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
             // Branch here to ensure tool-use follow-ups use the correct logic
             if (activeModelIsLan()) {
-                handleNonStreamedResponseLAN(modelForRequest, messages, toolThinkingMessage)
+                handleNonStreamedResponseLAN(modelForRequest, messages, toolThinkingMessage, gen)
             } else {
-                handleNonStreamedResponse(modelForRequest, messages, toolThinkingMessage)
+                handleNonStreamedResponse(modelForRequest, messages, toolThinkingMessage, gen)
             }
         } catch (e: Throwable) {
             withContext(Dispatchers.Main) {
-                handleError(e, toolThinkingMessage)
+                handleError(e, toolThinkingMessage, gen)
             }
         }
     }
@@ -4907,7 +4973,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun handleStreamedResponseLAN(
         modelForRequest: String,
         messagesForApiRequest: List<FlexibleMessage>,
-        thinkingMessage: FlexibleMessage
+        thinkingMessage: FlexibleMessage,
+        gen: Int = chatGeneration
     ) {
         withContext(Dispatchers.IO) {
             val sharedPreferencesHelper =
@@ -4952,7 +5019,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             )
 
             try {
-                executeWithLanFallback(thinkingMessage) { markConnected ->
+                executeWithLanFallback(thinkingMessage, gen) { markConnected ->
                     lanHttpClient.preparePost(activeChatUrl) {
                         applyOptionalBearer(activeChatApiKey)
                         contentType(ContentType.Application.Json)
@@ -4997,7 +5064,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                         val rawDetails =
                                             "Code: ${apiError.code ?: "unknown"} - ${apiError.message ?: "Mid-stream error"}"
                                         withContext(Dispatchers.Main) {
-                                            handleError(Exception(rawDetails), thinkingMessage)
+                                            handleError(Exception(rawDetails), thinkingMessage, gen)
                                         }
                                         return@execute
                                     }
@@ -5018,7 +5085,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
                                         if (isFirstContentChunk) {
                                             withContext(Dispatchers.Main) {
-                                                updateMessages { list ->
+                                                updateMessagesForGen(gen) { list ->
                                                     //  val index = list.indexOf(thinkingMessage)
                                                     val index =
                                                         indexOfMessage(list, thinkingMessage)
@@ -5064,7 +5131,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
                                     if (contentChanged || reasoningChanged) {
                                         withContext(Dispatchers.Main) {
-                                            updateMessages { list ->
+                                            updateMessagesForGen(gen) { list ->
                                                 if (list.isNotEmpty()) {
                                                     val last = list.last()
                                                     list[list.size - 1] = last.copy(
@@ -5121,7 +5188,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                 val errorMsg =
                                     "**Error:** The model encountered an error while generating the response. Please try again."
                                 withContext(Dispatchers.Main) {
-                                    handleError(Exception(errorMsg), thinkingMessage)
+                                    handleError(Exception(errorMsg), thinkingMessage, gen)
                                 }
                                 return@execute
                             }
@@ -5130,7 +5197,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                 val errorMsg =
                                     "**Error:** The response was filtered due to content policies. Please rephrase your query."
                                 withContext(Dispatchers.Main) {
-                                    handleError(Exception(errorMsg), thinkingMessage)
+                                    handleError(Exception(errorMsg), thinkingMessage, gen)
                                 }
                                 return@execute
                             }
@@ -5174,15 +5241,16 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                 imageUri = downloadedUris.firstOrNull()
                             )
                             withContext(Dispatchers.Main) {
-                                updateMessages {
-                                    val last = it.last()
-                                    it[it.size - 1] = assistantMessage
+                                updateMessagesForGen(gen) {
+                                    if (it.isNotEmpty()) {
+                                        it[it.size - 1] = assistantMessage
+                                    }
                                 }
                             }
-                            handleToolCalls(toolCallBuffer, thinkingMessage)
+                            handleToolCalls(toolCallBuffer, thinkingMessage, gen)
                         } else {
                             withContext(Dispatchers.Main) {
-                                updateMessages { list ->
+                                updateMessagesForGen(gen) { list ->
                                     if (list.isNotEmpty()) {
                                         val last = list.last()
                                         val finalContent = when {
@@ -5206,7 +5274,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                             }
                         }
 
-                        if (ForegroundService.isRunningForeground && sharedPreferencesHelper.getNotiPreference()) {
+                        if (gen == chatGeneration && ForegroundService.isRunningForeground && sharedPreferencesHelper.getNotiPreference()) {
                             val apiIdentifier = activeChatModel.value ?: "Unknown Model"
                             val displayName = getModelDisplayName(apiIdentifier)
                             val truncatedResponse = if (accumulatedResponse.length > 3900) {
@@ -5229,8 +5297,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 throw e // Don't turn user cancel into an error bubble
             } catch (e: Throwable) {
                 withContext(Dispatchers.Main) {
-                    handleError(e, thinkingMessage)
-                    if (ForegroundService.isRunningForeground && sharedPreferencesHelper.getNotiPreference()) {
+                    handleError(e, thinkingMessage, gen)
+                    if (gen == chatGeneration && ForegroundService.isRunningForeground && sharedPreferencesHelper.getNotiPreference()) {
                         val apiIdentifier = activeChatModel.value ?: "Unknown Model"
                         val displayName = getModelDisplayName(apiIdentifier)
                         sharedPreferencesHelper.saveLastAiResponseForChannel(2, "Error!")
@@ -5245,7 +5313,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun handleStreamedResponse(
         modelForRequest: String,
         messagesForApiRequest: List<FlexibleMessage>,
-        thinkingMessage: FlexibleMessage
+        thinkingMessage: FlexibleMessage,
+        gen: Int = chatGeneration
     ) {
         withContext(Dispatchers.IO) {
             val sharedPreferencesHelper =
@@ -5372,7 +5441,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                     val rawDetails =
                                         "Code: ${apiError.code ?: "unknown"} - ${apiError.message ?: "Mid-stream error"}"
                                     withContext(Dispatchers.Main) {
-                                        handleError(Exception(rawDetails), thinkingMessage)
+                                        handleError(Exception(rawDetails), thinkingMessage, gen)
                                     }
                                     return@execute
                                 }
@@ -5395,7 +5464,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
                                     if (isFirstContentChunk) {
                                         withContext(Dispatchers.Main) {
-                                            updateMessages { list ->
+                                            updateMessagesForGen(gen) { list ->
                                                 // val index = list.indexOf(thinkingMessage)
                                                 val index = indexOfMessage(list, thinkingMessage)
 
@@ -5436,7 +5505,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                 // === REAL-TIME UI UPDATE ===
                                 if (contentChanged || reasoningChanged) {
                                     withContext(Dispatchers.Main) {
-                                        updateMessages { list ->
+                                        updateMessagesForGen(gen) { list ->
                                             if (list.isNotEmpty()) {
                                                 val last = list.last()
                                                 list[list.size - 1] = last.copy(
@@ -5495,7 +5564,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                             val errorMsg =
                                 "**Error:** The model encountered an error while generating the response. Please try again."
                             withContext(Dispatchers.Main) {
-                                handleError(Exception(errorMsg), thinkingMessage)
+                                handleError(Exception(errorMsg), thinkingMessage, gen)
                             }
                             return@execute
                         }
@@ -5504,7 +5573,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                             val errorMsg =
                                 "**Error:** The response was filtered due to content policies. Please rephrase your query."
                             withContext(Dispatchers.Main) {
-                                handleError(Exception(errorMsg), thinkingMessage)
+                                handleError(Exception(errorMsg), thinkingMessage, gen)
                             }
                             return@execute
                         }
@@ -5567,12 +5636,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                             imageUri = downloadedUris.firstOrNull()
                         )
                         withContext(Dispatchers.Main) {
-                            updateMessages {
-                                val last = it.last()
-                                it[it.size - 1] = assistantMessage
+                            updateMessagesForGen(gen) {
+                                if (it.isNotEmpty()) {
+                                    it[it.size - 1] = assistantMessage
+                                }
                             }
                         }
-                        handleToolCalls(toolCallBuffer, thinkingMessage)
+                        handleToolCalls(toolCallBuffer, thinkingMessage, gen)
                     } else {
                         val finalContent = when {
                             (accumulatedResponse + citationsMarkdown).isNotBlank() ->
@@ -5586,7 +5656,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         }
 
                         withContext(Dispatchers.Main) {
-                            updateMessages { list ->
+                            updateMessagesForGen(gen) { list ->
                                 if (list.isNotEmpty()) {
                                     val last = list.last()
                                     list[list.size - 1] = last.copy(
@@ -5600,7 +5670,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     }
 
                     // --- 7. Notification logic ---
-                    if (ForegroundService.isRunningForeground && sharedPreferencesHelper.getNotiPreference()) {
+                    if (gen == chatGeneration && ForegroundService.isRunningForeground && sharedPreferencesHelper.getNotiPreference()) {
                         val apiIdentifier = activeChatModel.value ?: "Unknown Model"
                         val displayName = getModelDisplayName(apiIdentifier)
                         val truncatedResponse = if (accumulatedResponse.length > 3900) {
@@ -5617,8 +5687,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 }
             } catch (e: Throwable) {
                 withContext(Dispatchers.Main) {
-                    handleError(e, thinkingMessage)
-                    if (ForegroundService.isRunningForeground && sharedPreferencesHelper.getNotiPreference()) {
+                    handleError(e, thinkingMessage, gen)
+                    if (gen == chatGeneration && ForegroundService.isRunningForeground && sharedPreferencesHelper.getNotiPreference()) {
                         val apiIdentifier = activeChatModel.value ?: "Unknown Model"
                         val displayName = getModelDisplayName(apiIdentifier)
                         sharedPreferencesHelper.saveLastAiResponseForChannel(2, "Error!")
@@ -5633,7 +5703,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun handleNonStreamedResponseLAN(
         modelForRequest: String,
         messagesForApiRequest: List<FlexibleMessage>,
-        thinkingMessage: FlexibleMessage?
+        thinkingMessage: FlexibleMessage?,
+        gen: Int = chatGeneration
     ) {
         withTimeout((sharedPreferencesHelper.getTimeoutMinutes().toLong() * 60_000L).milliseconds) {
             withContext(Dispatchers.IO) {
@@ -5678,7 +5749,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
                 )
 
-                val response = executeWithLanFallback(thinkingMessage) { markConnected ->
+                val response = executeWithLanFallback(thinkingMessage, gen) { markConnected ->
                     lanHttpClient.post(activeChatUrl) {
                         applyOptionalBearer(activeChatApiKey)
                         contentType(ContentType.Application.Json)
@@ -5697,7 +5768,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     // You may need to adjust this parser for Ollama/LM Studio specifically
                     val lanError = parseOpenRouterError(errorBody)
 
-                    if (ForegroundService.isRunningForeground && sharedPreferencesHelper.getNotiPreference()) {
+                    if (gen == chatGeneration && ForegroundService.isRunningForeground && sharedPreferencesHelper.getNotiPreference()) {
                         val apiIdentifier = activeChatModel.value ?: "Unknown Model"
                         val displayName = getModelDisplayName(apiIdentifier)
                         sharedPreferencesHelper.saveLastAiResponseForChannel(
@@ -5713,11 +5784,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 response.body<ChatResponse>()
             }.let { chatResponse ->
                 withContext(Dispatchers.Main) {
+                    if (gen != chatGeneration) return@withContext
                     val choice = chatResponse.choices.firstOrNull()
                     val finishReason = choice?.finish_reason
                     var errorHandled = false
                     choice?.error?.let { error ->
-                        handleErrorResponse(error, thinkingMessage)
+                        handleErrorResponse(error, thinkingMessage, gen)
                         errorHandled = true
                     }
                     if (!errorHandled) {
@@ -5725,7 +5797,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                             "error" -> {
                                 val errorMsg =
                                     "**Error:** The model encountered an error while generating the response. Please try again."
-                                handleError(Exception(errorMsg), thinkingMessage)
+                                handleError(Exception(errorMsg), thinkingMessage, gen)
                                 //  return@let
                                 return@withContext
                             }
@@ -5733,7 +5805,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                             "content_filter" -> {
                                 val errorMsg =
                                     "**Error:** The response was filtered due to content policies. Please rephrase your query."
-                                handleError(Exception(errorMsg), thinkingMessage)
+                                handleError(Exception(errorMsg), thinkingMessage, gen)
                                 //  return@let
                                 return@withContext
                             }
@@ -5785,7 +5857,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                             toolCalls = toolCalls,
                             reasoning = reasoningForDisplay   // ← ADD to constructor
                         )
-                        updateMessages { list ->
+                        updateMessagesForGen(gen) { list ->
                             if (thinkingMessage != null) {
                                 //  val index = list.indexOf(thinkingMessage)
                                 val index = indexOfMessage(list, thinkingMessage)
@@ -5795,7 +5867,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                 list.add(assistantMessage)
                             }
                         }
-                        handleToolCalls(toolCalls, thinkingMessage)
+                        handleToolCalls(toolCalls, thinkingMessage, gen)
                     } else {
                         val downloadedUris = choice?.message?.images?.let { images ->
                             val imageUrls = images.map { it.image_url.url }
@@ -5805,7 +5877,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         handleSuccessResponse(
                             chatResponse,
                             thinkingMessage,
-                            downloadedUris
+                            downloadedUris,
+                            gen
                         )
                     }
                 }
@@ -5816,7 +5889,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun handleImageGeneration(
         modelForRequest: String,
         messagesForApiRequest: List<FlexibleMessage>,
-        thinkingMessage: FlexibleMessage
+        thinkingMessage: FlexibleMessage,
+        gen: Int = chatGeneration
     ) {
         withContext(Dispatchers.IO) {
             // The prompt is the text of the last user message.
@@ -5902,7 +5976,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             val savedUri = saveImageBytesToDownloads(filename, imageBytes, mediaType)
 
             withContext(Dispatchers.Main) {
-                updateMessages { list ->
+                if (gen != chatGeneration) return@withContext
+                updateMessagesForGen(gen) { list ->
                     val index = indexOfMessage(list, thinkingMessage)
                     val finalMessage = FlexibleMessage(
                         role = "assistant",
@@ -5954,7 +6029,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun handleNonStreamedResponse(
         modelForRequest: String,
         messagesForApiRequest: List<FlexibleMessage>,
-        thinkingMessage: FlexibleMessage?
+        thinkingMessage: FlexibleMessage?,
+        gen: Int = chatGeneration
     ) {
         withTimeout((sharedPreferencesHelper.getTimeoutMinutes().toLong() * 60_000L).milliseconds) {
             withContext(Dispatchers.IO) {
@@ -6043,7 +6119,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         "No details"
                     }
                     val openRouterError = parseOpenRouterError(errorBody)  // Use the parser!
-                    if (ForegroundService.isRunningForeground && sharedPreferencesHelper.getNotiPreference()) {
+                    if (gen == chatGeneration && ForegroundService.isRunningForeground && sharedPreferencesHelper.getNotiPreference()) {
                         val apiIdentifier = activeChatModel.value ?: "Unknown Model"
                         val displayName = getModelDisplayName(apiIdentifier)
                         sharedPreferencesHelper.saveLastAiResponseForChannel(
@@ -6058,12 +6134,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 response.body<ChatResponse>()
             }.let { chatResponse ->
                 withContext(Dispatchers.Main) {
+                    if (gen != chatGeneration) return@withContext
 
                     val choice = chatResponse.choices.firstOrNull()
                     val finishReason = choice?.finish_reason
                     var errorHandled = false
                     choice?.error?.let { error ->
-                        handleErrorResponse(error, thinkingMessage)
+                        handleErrorResponse(error, thinkingMessage, gen)
                         errorHandled = true  // Flag to skip when block
                     }
                     if (!errorHandled) {
@@ -6071,7 +6148,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                             "error" -> {
                                 val errorMsg =
                                     "**Error:** The model encountered an error while generating the response. Please try again."
-                                handleError(Exception(errorMsg), thinkingMessage)
+                                handleError(Exception(errorMsg), thinkingMessage, gen)
                                 // return@let  // or return@execute for streamed
                                 return@withContext
                             }
@@ -6079,7 +6156,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                             "content_filter" -> {
                                 val errorMsg =
                                     "**Error:** The response was filtered due to content policies. Please rephrase your query."
-                                handleError(Exception(errorMsg), thinkingMessage)
+                                handleError(Exception(errorMsg), thinkingMessage, gen)
                                 //  return@let  // or return@execute for streamed
                                 return@withContext
                             }
@@ -6132,7 +6209,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                             toolCalls = toolCalls,
                             reasoning = reasoningForDisplay    // ← ADD to constructor
                         )
-                        updateMessages { list ->
+                        updateMessagesForGen(gen) { list ->
                             if (thinkingMessage != null) {
                                 // val index = list.indexOf(thinkingMessage)
                                 val index = indexOfMessage(list, thinkingMessage)
@@ -6142,7 +6219,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                 list.add(assistantMessage)  // Continuation: Add new bubble (fixes invisible)
                             }
                         }
-                        handleToolCalls(toolCalls, thinkingMessage)
+                        handleToolCalls(toolCalls, thinkingMessage, gen)
                     } else {
                         // Download images if present
                         val downloadedUris = choice?.message?.images?.let { images ->
@@ -6153,7 +6230,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         handleSuccessResponse(
                             chatResponse,
                             thinkingMessage,
-                            downloadedUris
+                            downloadedUris,
+                            gen
                         )  // NEW: Pass Uris
                     }
                 }
@@ -6184,8 +6262,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private fun handleSuccessResponse(
         chatResponse: ChatResponse,
         thinkingMessage: FlexibleMessage?,
-        downloadedUris: List<String> = emptyList()
+        downloadedUris: List<String> = emptyList(),
+        gen: Int = chatGeneration
     ) {
+        if (gen != chatGeneration) return
         val message =
             chatResponse.choices.firstOrNull()?.message ?: throw IllegalStateException("No message")
 
@@ -6221,7 +6301,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         if (downloadedUris.isNotEmpty()) {
             finalAiMessage = finalAiMessage.copy(imageUri = downloadedUris.first())
         }
-        updateMessages { list ->
+        updateMessagesForGen(gen) { list ->
             if (thinkingMessage != null) {
                 //  val index = list.indexOf(thinkingMessage)
                 val index = indexOfMessage(list, thinkingMessage)
@@ -6231,7 +6311,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 list.add(finalAiMessage)
             }
 
-            if (ForegroundService.isRunningForeground && sharedPreferencesHelper.getNotiPreference()) {
+            if (gen == chatGeneration && ForegroundService.isRunningForeground && sharedPreferencesHelper.getNotiPreference()) {
                 val apiIdentifier = activeChatModel.value ?: "Unknown Model"
                 val displayName = getModelDisplayName(apiIdentifier)
                 val truncatedResponse = if (finalContent.length > 3900) {
@@ -6246,7 +6326,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // New function for detailed error handling
-    private fun handleErrorResponse(error: ErrorResponse, thinkingMessage: FlexibleMessage?) {
+    private fun handleErrorResponse(
+        error: ErrorResponse,
+        thinkingMessage: FlexibleMessage?,
+        gen: Int = chatGeneration
+    ) {
+        if (gen != chatGeneration) return
         val detailedMsg = "**Error:**\n---\n(Code: ${error.code}): ${error.message}"
         // Optionally, include metadata if present
         error.metadata?.let { meta ->
@@ -6255,7 +6340,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
         // Update the UI with the detailed message (similar to handleError)
         val errorMessage = FlexibleMessage(role = "assistant", content = JsonPrimitive(detailedMsg))
-        updateMessages { list ->
+        updateMessagesForGen(gen) { list ->
             if (thinkingMessage != null) {
                 // val index = list.indexOf(thinkingMessage)
                 val index = indexOfMessage(list, thinkingMessage)
@@ -6265,7 +6350,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 list.add(errorMessage)
             }
         }
-        if (ForegroundService.isRunningForeground && sharedPreferencesHelper.getNotiPreference()) {
+        if (gen == chatGeneration && ForegroundService.isRunningForeground && sharedPreferencesHelper.getNotiPreference()) {
             val apiIdentifier = activeChatModel.value ?: "Unknown Model"
             val displayName = getModelDisplayName(apiIdentifier)
             sharedPreferencesHelper.saveLastAiResponseForChannel(2, detailedMsg)//#ttsnoti
@@ -6273,8 +6358,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun handleError(e: Throwable, thinkingMessage: FlexibleMessage?) {
-        if (e is CancellationException) return
+    private fun handleError(
+        e: Throwable,
+        thinkingMessage: FlexibleMessage?,
+        gen: Int = chatGeneration
+    ) {
+        if (e is CancellationException || gen != chatGeneration) return
         val errorMsg = when (e) {
             is ClientRequestException -> {
                 // Handle in a coroutine scope
@@ -6290,7 +6379,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     // Update the UI with the final error message
                     val finalErrorMessage =
                         FlexibleMessage(role = "assistant", content = JsonPrimitive(errorText))
-                    updateMessages { list ->
+                    updateMessagesForGen(gen) { list ->
                         if (thinkingMessage != null) {
                             // val index = list.indexOf(thinkingMessage)
                             val index = indexOfMessage(list, thinkingMessage)
@@ -6331,7 +6420,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     // Update the UI with the final error message
                     val finalErrorMessage =
                         FlexibleMessage(role = "assistant", content = JsonPrimitive(errorText))
-                    updateMessages { list ->
+                    updateMessagesForGen(gen) { list ->
                         if (thinkingMessage != null) {
                             //  val index = list.indexOf(thinkingMessage)
                             val index = indexOfMessage(list, thinkingMessage)
@@ -6361,7 +6450,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         if (e !is ClientRequestException && e !is ServerResponseException) {
             val errorMessage =
                 FlexibleMessage(role = "assistant", content = JsonPrimitive(errorMsg))
-            updateMessages { list ->
+            updateMessagesForGen(gen) { list ->
                 if (thinkingMessage != null) {
                     //  val index = list.indexOf(thinkingMessage)
                     val index = indexOfMessage(list, thinkingMessage)
@@ -6389,13 +6478,17 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         _chatMessages.value = current
     }
 
+    private fun updateMessagesForGen(gen: Int, updateBlock: (MutableList<FlexibleMessage>) -> Unit) {
+        if (gen != chatGeneration) return
+        updateMessages(updateBlock)
+    }
+
     fun startNewChat() {
-        cancelInFlightSilently()
+        resetTransientSessionState()
         _isChatLoading.value = true
         _chatMessages.value = emptyList()
-        pendingUserImageUris = emptyList()
         currentSessionId = null
-        SshTestHelper.disconnectCached()
+        _isChatLoading.value = false
     }
 
     fun truncateHistory(startIndex: Int) {
@@ -6543,7 +6636,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             timeoutMs = if (reasoningOn) 60_000L else 15_000L,
             client = if (target.isLan) lanHttpClient else null,
             executeLanRequest = if (target.isLan) ({ block ->
-                executeWithLanFallback(null, block)
+                executeWithLanFallback(null, block = block)
             }) else null
         )
     }
@@ -7424,12 +7517,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         return outputStream.toByteArray()
     }
     private fun cancelInFlightSilently() {
+        chatGeneration++
         networkJob?.cancel()
         networkJob = null
         approvalDeferred?.cancel()
         approvalDeferred = null
         sudoPasswordDeferred?.cancel()
         sudoPasswordDeferred = null
+        suppressResponseCompletedUi = true
         _isAwaitingResponse.value = false
         toolCallsHandledForTurn = false
         toolRecursionDepth = 0
@@ -9978,6 +10073,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      */
     private suspend fun <T> executeWithLanFallback(
         thinkingMessage: FlexibleMessage? = null,
+        gen: Int = chatGeneration,
         block: suspend (markConnected: () -> Unit) -> T
     ): T {
         var connected = false
@@ -9987,7 +10083,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             throw e
         } catch (e: Throwable) {
             if (!connected && e.isLanUnreachable() && isWgAutoConfigured()) {
-                if (activateWireGuardAndWait(thinkingMessage)) {
+                if (activateWireGuardAndWait(thinkingMessage, gen)) {
                     block { connected = true }
                 } else {
                     throw Exception("LAN server unreachable: WireGuard tunnel did not come up.")
@@ -10002,7 +10098,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      * Called ONLY after a real LAN request already failed to connect.
      * Brings up the configured WireGuard tunnel and waits until the LAN server answers.
      */
-    private suspend fun activateWireGuardAndWait(thinkingMessage: FlexibleMessage? = null): Boolean {
+    private suspend fun activateWireGuardAndWait(
+        thinkingMessage: FlexibleMessage? = null,
+        gen: Int = chatGeneration
+    ): Boolean {
         val tunnelName = sharedPreferencesHelper.getWgTunnelName()
         if (tunnelName.isBlank()) return false
 
@@ -10032,14 +10131,16 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
         var thinkingIdx = -1
         thinkingMessage?.let {
-            withContext(Dispatchers.Main) {
-                updateMessages { list ->
-                    val i = indexOfMessage(list, it)
-                    if (i != -1) {
-                        thinkingIdx = i
-                        list[i] = it.copy(
-                            content = JsonPrimitive("🔒 Connecting to home network via WireGuard...")
-                        )
+            if (gen == chatGeneration) {
+                withContext(Dispatchers.Main) {
+                    updateMessagesForGen(gen) { list ->
+                        val i = indexOfMessage(list, it)
+                        if (i != -1) {
+                            thinkingIdx = i
+                            list[i] = it.copy(
+                                content = JsonPrimitive("🔒 Connecting to home network via WireGuard...")
+                            )
+                        }
                     }
                 }
             }
@@ -10051,6 +10152,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             // Poll the actual server until the WG handshake + routes are passing traffic (up to 20s).
             repeat(40) {
                 delay(500.milliseconds)
+                if (thinkingMessage != null && gen != chatGeneration) return false
                 if (isLanEndpointReachable()) {
                     wgTunnelStartedByApp = true
                     // Evict any sockets created before the VPN interface came up.
@@ -10059,21 +10161,26 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
 
-            _toastUiEvent.postValue(
-                Event("WireGuard tunnel didn't come up (20s). Check the tunnel name and that 'Allow remote control apps' is enabled in WireGuard.")
-            )
+            if (thinkingMessage == null || gen == chatGeneration) {
+                _toastUiEvent.postValue(
+                    Event("WireGuard tunnel didn't come up (20s). Check the tunnel name and that 'Allow remote control apps' is enabled in WireGuard.")
+                )
+            }
             false
         } finally {
-            // Always restore original thinkingMessage reference (even on user cancel)
-            // so downstream handlers / handleError can still locate it by ===.
-            restoreThinkingBubble(thinkingMessage, thinkingIdx)
+            // Only restore if this coroutine is still active and owns the current chat generation
+            restoreThinkingBubble(thinkingMessage, thinkingIdx, gen)
         }
     }
 
-    private suspend fun restoreThinkingBubble(thinkingMessage: FlexibleMessage?, index: Int) {
-        if (thinkingMessage == null || index == -1) return
-        withContext(Dispatchers.Main + NonCancellable) {
-            updateMessages { list ->
+    private suspend fun restoreThinkingBubble(
+        thinkingMessage: FlexibleMessage?,
+        index: Int,
+        gen: Int
+    ) {
+        if (thinkingMessage == null || index == -1 || gen != chatGeneration) return
+        withContext(Dispatchers.Main) {
+            updateMessagesForGen(gen) { list ->
                 if (index in list.indices) {
                     list[index] = thinkingMessage
                 }

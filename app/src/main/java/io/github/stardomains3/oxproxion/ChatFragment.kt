@@ -347,6 +347,7 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
 
     private var lastContentLength = 0
     private var hasScrolled = false
+    private var sessionEpoch = 0
     private var iconAnimator: ValueAnimator? = null
     private var imeSeenSinceExpand = false
     private var mediaRecorder: MediaRecorder? = null
@@ -1433,6 +1434,7 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
         }
 
         viewModel.isAwaitingResponse.observe(viewLifecycleOwner) { isAwaiting ->
+            val suppressed = if (!isAwaiting) viewModel.consumeSuppressResponseCompletedUi() else false
             if (isAwaiting) {
                 sawAwaitingResponse = true          // a real request started this session
                 // Safety net: collapse the extended input on every send path
@@ -1450,9 +1452,9 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
                 sudoPasswordDialog = null
             }
 
-            if (!isAwaiting && sharedPreferencesHelper.getConversationModeEnabled()) {
-                val messages = viewModel.chatMessages.value ?: return@observe
-                if (messages.isNotEmpty()) {
+            if (!isAwaiting && !suppressed && sharedPreferencesHelper.getConversationModeEnabled()) {
+                val messages = viewModel.chatMessages.value
+                if (!messages.isNullOrEmpty()) {
                     val lastMessage = messages.last()
                     if (lastMessage.role == "assistant" &&
                         viewModel.getMessageText(lastMessage.content) != "working..." &&
@@ -1477,7 +1479,8 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
                 // NEW: Auto reader mode on fresh, non-tool, non-error assistant messages
 
 
-                if (sawAwaitingResponse &&
+                if (!suppressed &&
+                    sawAwaitingResponse &&
                     sharedPreferencesHelper.getAutoReaderModeOnResponse() &&
                     !pendingReaderMode &&
                     parentFragmentManager.findFragmentByTag(ReaderFragment.TAG) == null
@@ -1501,7 +1504,7 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
             } else {
                 materialButton.icon = originalSendIcon
                 val messages = viewModel.chatMessages.value
-                if (messages?.isNotEmpty() == true) {
+                if (!suppressed && messages?.isNotEmpty() == true) {
                     val lastMessage = messages.last()
                     if (lastMessage.role == "assistant") {
                         val originalColor = modelNameTextView.currentTextColor
@@ -1534,7 +1537,7 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
                      Toast.makeText(requireContext(), "Web search auto-disabled (one-time use)", Toast.LENGTH_SHORT).show()
                  }
              }*/
-            if (!isAwaiting //&& viewModel.shouldAutoOffWebSearch()
+            if (!isAwaiting && !suppressed //&& viewModel.shouldAutoOffWebSearch()
                 &&
                 sharedPreferencesHelper.getDisableWebSearchAfterSend() &&
                 viewModel.isWebSearchEnabled.value == true
@@ -1653,8 +1656,7 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
         }
         viewModel.isChatLoading.observe(viewLifecycleOwner) { isLoading ->
             if (isLoading) {
-                if (isSearchActive) closeSearch()
-                chatAdapter.clearCache()
+                clearSessionUiState()
             }
 
         }
@@ -2780,20 +2782,12 @@ $cleanContent
             true
         }*/
         resetChatButton.setOnLongClickListener {
-            hideTempCopyButton()
             /* if (ForegroundService.isRunningForeground && sharedPreferencesHelper.getNotiPreference()) {
                  val apiIdentifier = viewModel.activeChatModel.value ?: "Unknown Model"
                  val displayName = viewModel.getModelDisplayName(apiIdentifier)
                  ForegroundService.updateNotificationStatusSilently(displayName, "oxproxion is Ready.")
              }*/
             viewModel.startNewChat()
-            clearPendingImages()
-            selectedAudioBytes = null
-            selectedAudioFormat = null
-            // Add to reset logic
-            pendingFiles.clear()
-            chatAdapter.clearCache()
-            updateAttachmentButton()
             true
         }
         resetChatButton.setOnClickListener {
@@ -2821,12 +2815,6 @@ $cleanContent
                         ChatServiceGate.shouldRunService = false
                     }*/
                     viewModel.startNewChat()
-                    clearPendingImages()
-                    selectedAudioBytes = null
-                    selectedAudioFormat = null
-                    pendingFiles.clear()
-                    updateAttachmentButton()
-                    chatAdapter.clearCache()
                 }
                 .create()
             dialog.show()
@@ -4668,9 +4656,14 @@ $cleanContent
                 Toast.makeText(requireContext(), "OpenRouter API Key is not set.", Toast.LENGTH_SHORT).show()
 
             else -> {
+                val epoch = sessionEpoch
                 magicCorrectButton.isSelected = true
                 lifecycleScope.launch {
                     val corrected = viewModel.correctText(inputText)
+                    if (epoch != sessionEpoch) {
+                        magicCorrectButton.isSelected = false
+                        return@launch
+                    }
                     if (!corrected.isNullOrBlank()) {
                         chatEditText.setText(corrected)
                         chatEditText.setSelection(corrected.length)
@@ -5734,6 +5727,53 @@ $cleanContent
         viewModel.setPendingUserImageUris(selectedImages.mapNotNull { it.uri?.toString() })
         updateImageAttachmentPreview()
         return true
+    }
+
+    private fun clearSessionUiState() {
+        sessionEpoch++
+        // Stop any active recording without launching transcription into the new chat.
+        val recorder = mediaRecorder
+        mediaRecorder = null
+        isRecording = false
+        try {
+            recorder?.stop()
+        } catch (_: Exception) {
+            // Recorder may not have started or already been stopped.
+        }
+        try {
+            recorder?.release()
+        } catch (_: Exception) {
+        }
+        voiceRecordFile?.delete()
+        voiceRecordFile = null
+        fromWater = false
+        fromPtt = false
+        if (!isPttMode()) {
+            speechButton.setIconResource(R.drawable.ic_mic)
+            speechButton.isSelected = false
+        }
+        hideTempCopyButton()
+        toolApprovalDialog?.dismiss()
+        toolApprovalDialog = null
+        sudoPasswordDialog?.dismiss()
+        sudoPasswordDialog = null
+        if (::textToSpeech.isInitialized) {
+            textToSpeech.stop()
+        }
+        ForegroundService.stopTtsSpeaking()
+        isSpeaking = false
+        currentSpeakingPosition = -1
+        chatAdapter.updateTtsState(false, -1)
+        selectedAudioBytes = null
+        selectedAudioFormat = null
+        clearPendingImages()
+        pendingFiles.clear()
+        updateAttachmentButton()
+        lastContentLength = 0
+        hasScrolled = false
+        sawAwaitingResponse = false
+        if (isSearchActive) closeSearch()
+        chatAdapter.clearCache()
     }
 
     private fun clearPendingImages() {
@@ -7286,12 +7326,13 @@ $cleanContent
     }
 
     private fun processVoiceRecording(file: File) {
+        val epoch = sessionEpoch
         lifecycleScope.launch {
             try {
                 val audioBytes = withContext(Dispatchers.IO) {
                     file.readBytes()
                 }
-                if (!fromWater) {
+                if (!fromWater && epoch == sessionEpoch) {
                     Toast.makeText(requireContext(), "Transcribing...", Toast.LENGTH_SHORT).show()
                 }
                 val transcribedText = viewModel.transcribeAudioForInput(
@@ -7299,6 +7340,7 @@ $cleanContent
                     audioFormat = "opus",
                     fileName = file.name
                 )
+                if (epoch != sessionEpoch) return@launch
 
                 if (!transcribedText.isNullOrBlank()) {
                     /* if (fromWater) {
@@ -7319,18 +7361,22 @@ $cleanContent
                         .show()
                 }
             } catch (e: Exception) {
-                withContext(Dispatchers.Main) {
-                    chatEditText.setText("Error: ${e.message}")
+                if (epoch == sessionEpoch) {
+                    withContext(Dispatchers.Main) {
+                        chatEditText.setText("Error: ${e.message}")
+                    }
+                    Toast.makeText(requireContext(), "Error: ${e.message}", Toast.LENGTH_SHORT).show()
                 }
-                Toast.makeText(requireContext(), "Error: ${e.message}", Toast.LENGTH_SHORT).show()
             } finally {
                 // Guarantee file cleanup and state reset
                 if (file.exists()) {
                     file.delete()
                 }
-                voiceRecordFile = null
-                fromWater = false
-                fromPtt = false
+                if (epoch == sessionEpoch) {
+                    voiceRecordFile = null
+                    fromWater = false
+                    fromPtt = false
+                }
             }
         }
     }

@@ -270,6 +270,7 @@ class ChatAdapter(
         return md.replace(pattern) { "${it.value}\n\n" }
     }*/
     fun clearCache() {
+        while (updateChannel.tryReceive().isSuccess) {}
         renderCache.clear()
         collapsedStates.clear()
     }
