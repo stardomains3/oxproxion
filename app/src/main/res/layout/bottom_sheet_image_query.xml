@@ -23,12 +23,7 @@
         android:paddingBottom="16dp">
 
         <!-- Drag handle pill -->
-        <View
-            android:layout_width="36dp"
-            android:layout_height="4dp"
-            android:layout_gravity="center_horizontal"
-            android:layout_marginBottom="12dp"
-            android:background="?attr/colorOutline" />
+
 
         <!-- Title row (centered title + top-right LAN/Cloud utility mode indicator) -->
         <FrameLayout
@@ -55,8 +50,9 @@
                 android:layout_height="20dp"
                 android:layout_gravity="end|center_vertical"
                 android:layout_marginEnd="4dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
                 android:contentDescription="Utility model mode"
-                app:tint="?attr/colorOnSurfaceVariant" />
+               />
         </FrameLayout>
 
         <!-- Prompt input state -->
@@ -69,17 +65,18 @@
             <!-- Shared image thumbnail preview -->
             <com.google.android.material.card.MaterialCardView
                 android:id="@+id/imagePreviewCard"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
+                android:layout_width="72dp"
+                android:layout_height="72dp"
+                android:layout_gravity="center_horizontal"
                 android:layout_marginBottom="12dp"
                 app:cardBackgroundColor="?attr/colorSurface"
-                app:cardCornerRadius="16dp"
+                app:cardCornerRadius="12dp"
                 app:cardElevation="0dp">
 
                 <ImageView
                     android:id="@+id/imagePreview"
                     android:layout_width="match_parent"
-                    android:layout_height="140dp"
+                    android:layout_height="match_parent"
                     android:contentDescription="Shared image preview"
                     android:scaleType="centerCrop" />
             </com.google.android.material.card.MaterialCardView>

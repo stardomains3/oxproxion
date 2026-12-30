@@ -224,15 +224,16 @@ class ImageEditActivity : AppCompatActivity() {
         statusText.typeface = typeface ?: Typeface.DEFAULT
         statusText.textSize = 14f * fontScale / 100f
 
-        // Wrap multiline text cleanly while still showing the Send IME action key
-        promptEditText.imeOptions = EditorInfo.IME_ACTION_SEND
-        promptEditText.setRawInputType(
+        // Normal multiline text box with Enter inserting a new line
+        promptEditText.imeOptions = EditorInfo.IME_ACTION_NONE
+        promptEditText.inputType =
             InputType.TYPE_CLASS_TEXT or
+                    InputType.TYPE_TEXT_FLAG_MULTI_LINE or
                     InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or
                     InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
-        )
         promptEditText.setHorizontallyScrolling(false)
-        promptEditText.maxLines = 5
+        promptEditText.maxLines = 10
+
 
         // Copy shared image + extract thumbnail/metadata immediately on IO thread (non-blocking UI)
         loadJob = lifecycleScope.launch {
@@ -277,14 +278,7 @@ class ImageEditActivity : AppCompatActivity() {
             }
         }
 
-        promptEditText.setOnEditorActionListener { _, actionId, _ ->
-            if (actionId == EditorInfo.IME_ACTION_SEND) {
-                submitPrompt()
-                true
-            } else {
-                false
-            }
-        }
+
 
         btnCancelPrompt.setOnClickListener { dismissAndFinish() }
         btnApplyEdit.setOnClickListener { submitPrompt() }
@@ -311,12 +305,15 @@ class ImageEditActivity : AppCompatActivity() {
 
         btnClose.setOnClickListener { dismissAndFinish() }
 
+        dialog.setCanceledOnTouchOutside(false)
         dialog.setOnShowListener {
             val bottomSheet =
                 dialog.findViewById<FrameLayout>(com.google.android.material.R.id.design_bottom_sheet)
             bottomSheet?.let { sheet ->
                 sheet.setBackgroundColor(Color.TRANSPARENT)
                 BottomSheetBehavior.from(sheet).apply {
+                    isHideable = false
+                    isDraggable = false
                     skipCollapsed = true
                     state = BottomSheetBehavior.STATE_EXPANDED
                 }
@@ -327,6 +324,7 @@ class ImageEditActivity : AppCompatActivity() {
                 imm?.showSoftInput(promptEditText, InputMethodManager.SHOW_IMPLICIT)
             }
         }
+
 
         dialog.setOnDismissListener {
             if (!isDismissing) {

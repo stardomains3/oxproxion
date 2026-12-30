@@ -333,6 +333,9 @@ class ShareAiToolsActivity : AppCompatActivity() {
         view.findViewById<MaterialButton>(R.id.btnSpellCheck).setOnClickListener {
             runAction(Action.SPELL_CHECK, sharedText)
         }
+        view.findViewById<ImageView>(R.id.btnCloseInitial).setOnClickListener {
+            dismissAndFinish()
+        }
         view.findViewById<MaterialButton>(R.id.btnTranslate).setOnClickListener {
             runAction(Action.TRANSLATE, sharedText)
         }
@@ -397,13 +400,15 @@ class ShareAiToolsActivity : AppCompatActivity() {
         btnClose.setOnClickListener {
             dismissAndFinish()
         }
-
+        dialog.setCanceledOnTouchOutside(false)
         dialog.setOnShowListener {
             val bottomSheet =
                 dialog.findViewById<FrameLayout>(com.google.android.material.R.id.design_bottom_sheet)
             bottomSheet?.let { sheet ->
                 sheet.setBackgroundColor(Color.TRANSPARENT)
                 BottomSheetBehavior.from(sheet).apply {
+                    isHideable = false
+                    isDraggable = false
                     skipCollapsed = true
                     state = BottomSheetBehavior.STATE_EXPANDED
                 }

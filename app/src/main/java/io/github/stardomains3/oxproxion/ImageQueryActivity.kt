@@ -14,6 +14,7 @@ import androidx.exifinterface.media.ExifInterface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.text.InputType
 import android.util.Base64
 import android.util.Log
 import android.view.View
@@ -215,6 +216,15 @@ class ImageQueryActivity : AppCompatActivity() {
         statusText.typeface = typeface ?: Typeface.DEFAULT
         statusText.textSize = 14f * fontScale / 100f
 
+        promptEditText.imeOptions = EditorInfo.IME_ACTION_NONE
+        promptEditText.inputType =
+            InputType.TYPE_CLASS_TEXT or
+                    InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                    InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or
+                    InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
+        promptEditText.setHorizontallyScrolling(false)
+        promptEditText.maxLines = 8
+
         // Load thumbnail preview off the main thread from the cached copy
         lifecycleScope.launch {
             val previewBitmap = withContext(Dispatchers.IO) {
@@ -280,13 +290,15 @@ class ImageQueryActivity : AppCompatActivity() {
         btnClose.setOnClickListener {
             dismissAndFinish()
         }
-
+        dialog.setCanceledOnTouchOutside(false)
         dialog.setOnShowListener {
             val bottomSheet =
                 dialog.findViewById<FrameLayout>(com.google.android.material.R.id.design_bottom_sheet)
             bottomSheet?.let { sheet ->
                 sheet.setBackgroundColor(Color.TRANSPARENT)
                 BottomSheetBehavior.from(sheet).apply {
+                    isHideable = false
+                    isDraggable = false
                     skipCollapsed = true
                     state = BottomSheetBehavior.STATE_EXPANDED
                 }

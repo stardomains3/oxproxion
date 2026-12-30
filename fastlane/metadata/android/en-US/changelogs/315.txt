@@ -1,0 +1,1 @@
+- Made new Share target screens dismiss through the close button so typing isn't lost easily.
