@@ -606,7 +606,7 @@ class ImageEditActivity : AppCompatActivity() {
             startActivity(viewIntent)
             dismissAndFinish()
         } catch (_: Exception) {
-            Toast.makeText(this, "No app found to open this image.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "No app found to open this file.", Toast.LENGTH_SHORT).show()
         }
     }
 

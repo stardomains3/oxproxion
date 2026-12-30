@@ -447,6 +447,15 @@ class HelpFragment : Fragment(R.layout.fragment_help) {
             *   **Duotone** (`duotone`): two-color shadow/highlight mapping (`shadow_color`, `highlight_color`, `intensity`) on the full image, a region, or a bounding box
             *   **Blur, Pixelate & Redact** (`blur`, `pixelate`, `draw_box`): full-image or regional (`top`, `bottom`, `left`, `right`, `center` with `percent`) or exact `bbox` blur, mosaic/pixelate, highlight outline box (`mode: "outline"`), or solid censor/redaction bar (`mode: "fill"`)
             *   **Erase / Delete to Transparent** (`erase`): clears a bounding box or region completely to transparency (`alpha = 0`); automatically prefers `PNG` or `WebP` output to preserve alpha
+            *   **Edge-Seeded Flood-Fill Background Removal** (`flood_erase`): removes solid/uniform backgrounds from the image borders to transparency (`tolerance`, `feather`); great for logos, stickers, and product shots
+            *   **Spotlight / Inverted-Box Focus** (`spotlight`): dims (`opacity`) and optionally blurs (`radius`) everything *outside* a `bbox` or `region` (`shape`: `rounded`, `rect`, or `ellipse`), with optional highlight ring (`color`, `width`)
+            *   **Arrows, Callouts & Caption Bars** (`arrow`, `callout`, `caption_bar`): draw labeled arrows from `[x1,y1]` to `[x2,y2]`, rounded speech/label callout pills pointing to a `bbox`, or top/bottom caption bars (`append` to expand canvas or `overlay` semi-transparently)
+            *   **Drop Shadow / Floating Card** (`drop_shadow`): rounds corners (`percent`), adds a soft blurred drop shadow (`radius`, `offset_y`, `opacity`), and centers on a padded canvas (`background`: hex color, `transparent`, `blur`, `palette`, or `gradient`)
+            *   **QR Code Overlay** (`qr_code`): generates and stamps a scannable QR code (URL, text, Wi-Fi, etc.) onto any corner, center, or `bbox` with custom `percent` size and colors
+            *   **Perspective / Keystone Correction** (`perspective`): rectify a skewed document, whiteboard, or sign by 4 corners (`quad`), or fix vertical/horizontal architectural tilt (`vertical`, `horizontal`)
+            *   **GPU Shaders & RenderEffect** (`shader`): hardware-accelerated `RenderEffect` blur (API 31+) and AGSL `RuntimeShader` effects (API 33+, with automatic CPU fallback on API 31–32): `chromatic_aberration`, `tilt_shift`, `halftone`, `crt`, `bloom`, and `wave`
+            *   **256-Entry LUT Tone Ops**: fast single-pass `gamma`, `levels` (`black_point`, `white_point`, `gamma`), `curves` (`s_curve`, `fade`, `crush_blacks`, `lift_shadows`, `high_contrast`, `film_matte`), `posterize`, `solarize`, and binary `threshold` (great for scanned documents/receipts)
+            *   **Auto-Matching Color Palette** (`palette_strip` + `"palette"` colors): extract dominant/vibrant/muted colors via AndroidX Palette to append a labeled hex swatch strip (`bottom` or `right`), or pass `"palette"`, `"palette_vibrant"`, `"palette_muted"`, `"palette_dark"`, or `"palette_light"` as a background/border color anywhere
             *   **Filters** (`filter`): apply presets to the full image, a region, or a bounding box with adjustable `intensity` (0.05–1.0). Available filter names:
                 *   *Classic & B/W:* `GRAYSCALE`, `NOIR`, `SEPIA`, `MONO_WARM`, `MONO_COOL`, `SILVER_TONE`
                 *   *Vintage & Film:* `VINTAGE`, `POLAROID_70S`, `KODAK_CHROME`, `KODAK_PORTRA`, `FUJI_VELVIA`, `CROSS_PROCESS`, `LOMO`, `RETRO_WARM`, `FILM_GRAIN`
@@ -454,24 +463,27 @@ class HelpFragment : Fragment(R.layout.fragment_help) {
                 *   *Social & Vibe:* `CLARENDON`, `JUNO`, `VALENCIA`, `ANIME_VIBE`, `SLUMBER`, `LARK`
                 *   *Artistic & FX:* `CYANOTYPE`, `RGB_GLITCH_SHIFT`, `THERMAL_VISION`, `POSTERIZE`, `COMIC_DOTS`, `EMBOSS`, `SHARPEN`, `SOFT_BLUR`, `GAUSSIAN_BLUR`, `EDGE_DETECT`, `INVERT`, `SOLARIZE`, `VIGNETTE`, `DUOTONE`, `HALD_LUT`
             *   **Vision Bounding Boxes:** describe objects in plain English and the vision model locates them automatically using normalized `0–1000` coordinates (mapped back to full resolution). You can also still paste explicit `[x1, y1, x2, y2]` coordinates (`0–1000`, `0.0–1.0` normalized floats, or raw pixels).
-            *   **Output Formats, Size & Renaming:** `same`, `jpeg`, `png`, `webp`, or `webp_lossless` (auto-upgrades JPEG to PNG/WebP when an edit adds transparency), `quality` (`1–100`), target max file size (`max_size_kb`, e.g. *"under 500KB"*), custom `filename`, or `filename_suffix`
-            *   **EXIF Metadata:** stripped by default for privacy — ask to *"keep EXIF"* or *"preserve metadata"* to keep camera, date, and GPS tags (JPEG/WebP)
+            *   **Output Formats, PDF, Color Space & Ultra HDR:** `same`, `jpeg`, `png`, `webp`, `webp_lossless`, or **`pdf`** (`page_size`: `fit`, `a4`, or `letter`), `quality` (`1–100`), target max file size (`max_size_kb`, e.g. *"under 500KB"*), `color_space` (`srgb`, `display_p3`, or `preserve`), `preserve_hdr` (keeps Ultra HDR gainmap on API 34+ JPEGs), custom `filename`, or `filename_suffix`
+            *   **Granular EXIF Metadata:** stripped by default for privacy — ask to *"keep EXIF"* (`keep_all`), *"keep EXIF but strip GPS"* (`strip_gps`), or set/edit specific tags (`artist`, `copyright`, `description`, `user_comment`, `datetime`, `make`, `model`, `software`) on JPEG/WebP
             *   **Preview & Saving:** shows an edited preview (with transparency checkerboard when applicable) and saves to your configured **Download/oxproxion** folder with **View**, **Open Folder** (file manager chooser), and **Close** buttons (never overwrites existing files)
 
             **Example Prompts:**
             *   *"Redact all lines in the document that contain personal information"*
+            *   *"Spotlight the coffee cup, dim the rest 70%, and blur the background slightly."*
+            *   *"Add a red arrow pointing to the error button with a callout saying 'Tap here'."*
+            *   *"Make this a floating card with a drop shadow on a palette gradient background."*
+            *   *"Remove the white background with flood erase and save as PNG."*
+            *   *"Flatten the skewed whiteboard using perspective correction and export as A4 PDF."*
+            *   *"Stamp a QR code for https://example.com in the bottom right corner."*
+            *   *"Add a 5-color palette swatch strip at the bottom and a matching palette caption bar on top."*
+            *   *"Apply the CRT shader at 60% intensity and a film_matte curve."*
+            *   *"Keep EXIF but strip GPS, set copyright to '© 2026 Dave', and preserve Ultra HDR."*
             *   *"Find the apple in the image and crop to it, and save to webp at 60."*
             *   *"Blur the license plate and strip exif."*
-            *   *"Erase the sign on the left and save as lossless webp."*
-            *   *"Apply the cyberpunk filter just to the car."*
             *   *"Add a retro date stamp ''98 08 13' in the bottom right and apply kodak_portra."*
             *   *"Resize the short edge to 640, keep orientation, save as webp at quality level 73."*
-            *   *"Round the corners 12%, compress under 400KB, save as webp."*
             *   *"Fit to 4:5 with a blurred background and add watermark '© Dave' in the bottom right."*
             *   *"Auto-enhance, sharpen slightly, trim black bars, keep exif."*
-            *   *"Make a circle avatar with a 12px white ring."*
-            *   *"Pixelate the Qwen 0-1000 bounding box [210, 140, 580, 620]."*
-            *   *"Draw a red highlight box around [120, 300, 480, 720] (0-1000 scale) and crop margins."*
              
              
             ---

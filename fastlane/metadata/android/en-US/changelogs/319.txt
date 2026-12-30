@@ -1,0 +1,3 @@
+- The Image Edit share target has been significantly expanded
+
+https://github.com/stardomains3/oxproxion/releases/tag/v2.3.58

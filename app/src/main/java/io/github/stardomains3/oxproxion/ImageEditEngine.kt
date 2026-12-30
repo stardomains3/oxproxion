@@ -2,6 +2,10 @@ package io.github.stardomains3.oxproxion
 
 import android.content.Context
 import android.graphics.Bitmap
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.EncodeHintType
+import com.google.zxing.qrcode.QRCodeWriter
+import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import com.uvstudio.him.photofilterlibrary.FilterType
 import com.uvstudio.him.photofilterlibrary.WatermarkPosition
 import com.uvstudio.him.photofilterlibrary.applyDateStamp
@@ -13,41 +17,60 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
+import android.graphics.ColorSpace
+import android.graphics.Gainmap
+import android.graphics.HardwareRenderer
 import android.graphics.ImageDecoder
+import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PixelFormat
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.RadialGradient
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.RenderEffect
+import android.graphics.RenderNode
+import android.graphics.RuntimeShader
 import android.graphics.Shader
 import android.graphics.Typeface
+import android.graphics.pdf.PdfDocument
+import android.hardware.HardwareBuffer
+import android.media.ImageReader
 import android.net.Uri
+import android.os.Build
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.util.Log
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.scale
 import androidx.core.graphics.toColorInt
+import androidx.core.graphics.withTranslation
 import androidx.documentfile.provider.DocumentFile
 import androidx.exifinterface.media.ExifInterface
+import androidx.palette.graphics.Palette
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.util.ArrayDeque
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
-import androidx.core.graphics.withTranslation
+import androidx.core.graphics.withClip
 
 @Serializable
 data class ImageEditPlan(
@@ -89,7 +112,24 @@ data class ImageEditStep(
     val top: Int? = null,
     val bottom: Int? = null,
     val left: Int? = null,
-    val right: Int? = null
+    val right: Int? = null,
+    val quad: List<Float>? = null,
+    val horizontal: Float? = null,
+    val vertical: Float? = null,
+    val shape: String? = null,
+    @SerialName("offset_x")
+    val offsetX: Int? = null,
+    @SerialName("offset_y")
+    val offsetY: Int? = null,
+    @SerialName("black_point")
+    val blackPoint: Int? = null,
+    @SerialName("white_point")
+    val whitePoint: Int? = null,
+    val gamma: Float? = null,
+    val levels: Int? = null,
+    val threshold: Int? = null,
+    val feather: Boolean? = null,
+    val count: Int? = null
 )
 
 @Serializable
@@ -100,6 +140,16 @@ data class ImageEditOutput(
     val maxSizeKb: Int? = null,
     @SerialName("strip_exif")
     val stripExif: Boolean = true,
+    @SerialName("exif_mode")
+    val exifMode: String? = null,
+    @SerialName("exif_set")
+    val exifSet: Map<String, String>? = null,
+    @SerialName("page_size")
+    val pageSize: String? = null,
+    @SerialName("color_space")
+    val colorSpace: String? = null,
+    @SerialName("preserve_hdr")
+    val preserveHdr: Boolean = false,
     @SerialName("filename_suffix")
     val filenameSuffix: String = "_edited",
     val filename: String? = null
@@ -227,10 +277,15 @@ Schema:
     // Zero or more operations executed in exact order
   ],
   "output": {
-    "format": "same" | "jpeg" | "png" | "webp" | "webp_lossless",
-    "quality": 1-100,             // optional; default 85 (ignored for png and webp_lossless)
+    "format": "same" | "jpeg" | "png" | "webp" | "webp_lossless" | "pdf",
+    "quality": 1-100,             // optional; default 85 (ignored for png, webp_lossless, pdf)
     "max_size_kb": null,          // optional target max file size in KB (e.g. 500 for "under 500KB")
+    "page_size": "fit" | "a4" | "letter", // optional for format="pdf" (default "fit")
     "strip_exif": true | false,   // default true unless user asks to keep/preserve EXIF
+    "exif_mode": "strip" | "keep_all" | "strip_gps" | "custom", // optional granular EXIF control
+    "exif_set": {"artist":"...","copyright":"...","description":"...","user_comment":"...","datetime":"YYYY:MM:DD HH:MM:SS","make":"...","model":"...","software":"..."}, // optional EXIF tag overrides ("" deletes tag)
+    "color_space": "srgb" | "display_p3" | "preserve", // optional output color gamut (default "srgb")
+    "preserve_hdr": false,        // optional; set true to preserve Ultra HDR gainmap on API 34+ JPEG
     "filename_suffix": "_edited", // optional suffix added to base filename
     "filename": null              // optional custom base filename (no extension) if user requests renaming
   },
@@ -289,6 +344,35 @@ Supported step objects:
     - Spotify-style duotone color mapping; optional "bbox" or "region" applies it only to that area.
 29. {"op":"date_stamp","text":"'98 08 13","position":"bottom_right"|"bottom_left"|"top_right"|"top_left"|"center"}
     - Retro 1990s amber camera date stamp.
+30. {"op":"qr_code","text":"https://example.com","position":"bottom_right"|"bottom_left"|"top_right"|"top_left"|"center","bbox":[x1,y1,x2,y2],"bbox_scale":"1000","percent":18,"color":"#000000","background":"#FFFFFF"}
+    - Overlays a scannable QR code (URL, text, Wi-Fi, etc.); "percent" is size relative to shorter edge (8–60, default 18).
+31. {"op":"shader","name":"chromatic_aberration"|"tilt_shift"|"halftone"|"crt"|"bloom"|"wave","intensity":0.5,"radius":12}
+    - GPU AGSL RuntimeShader effect (API 33+, with automatic CPU fallback on API 31–32).
+32. {"op":"perspective","quad":[x1,y1,x2,y2,x3,y3,x4,y4],"bbox_scale":"1000","vertical":0.0,"horizontal":0.0,"background":"#FFFFFF"}
+    - Perspective / keystone correction: provide 4 corners "quad" [TL,TR,BR,BL] to flatten a skewed document/sign/screen, OR "vertical"/"horizontal" (-0.5 to +0.5) for architectural keystone correction.
+33. {"op":"spotlight","bbox":[x1,y1,x2,y2],"bbox_scale":"1000","region":null,"shape":"rounded"|"rect"|"ellipse","opacity":0.65,"radius":0,"color":null,"width":0}
+    - Inverted-box focus: dims ("opacity" 0.1–0.95) and optionally blurs ("radius" > 0) everything OUTSIDE the box/region while keeping the subject crisp and bright; optional outline ring ("color", "width").
+34. {"op":"arrow","bbox":[x1,y1,x2,y2],"bbox_scale":"1000","color":"#FF3B30","width":INT,"opacity":1.0,"text":null}
+    - Draws an arrow from [x1,y1] (tail) pointing to [x2,y2] (head), with optional text label near the tail.
+35. {"op":"callout","text":"STRING","bbox":[x1,y1,x2,y2],"bbox_scale":"1000","position":"top"|"bottom"|"left"|"right","color":"#FFFFFF","background":"#111827","size":INT}
+    - Draws a rounded speech/label callout pill with a pointer aimed at the target "bbox".
+36. {"op":"caption_bar","text":"STRING","position":"bottom"|"top","mode":"append"|"overlay","background":"#111827"|"palette","color":null,"size":INT}
+    - Adds a clean caption banner bar ("append" expands canvas; "overlay" draws semi-transparent bar over image). Omit "color" for auto-contrasting text.
+37. {"op":"drop_shadow","percent":8,"radius":24,"offset_y":16,"opacity":0.45,"background":"#F3F4F6"|"transparent"|"blur"|"palette"|"gradient","width":INT}
+    - Floating card effect: rounds corners ("percent"), adds soft drop shadow ("radius", "offset_y", "opacity"), and centers on a padded canvas ("width" margin px, omit to auto-scale).
+38. {"op":"gamma","value":1.3} (256-entry LUT midtone gamma, 0.2 to 5.0; >1 brightens midtones, <1 darkens)
+39. {"op":"levels","black_point":15,"white_point":240,"gamma":1.0} (256-entry LUT black/white point & gamma stretch)
+40. {"op":"curves","mode":"s_curve"|"fade"|"crush_blacks"|"lift_shadows"|"high_contrast"|"film_matte","strength":0.6} (256-entry LUT tone curve)
+41. {"op":"posterize","levels":6} (256-entry LUT color quantization, 2 to 32 levels)
+42. {"op":"solarize","threshold":128} (256-entry LUT Sabattier solarization, 0 to 255)
+43. {"op":"threshold","threshold":128} (256-entry LUT binary black & white, great for documents/receipts)
+44. {"op":"flood_erase","tolerance":32,"feather":true}
+    - Edge-seeded flood-fill background removal: erases contiguous uniform background from image borders to transparent (alpha = 0). Always prefer "png" or "webp" output.
+45. {"op":"palette_strip","count":5,"position":"bottom"|"right","background":"#FFFFFF"}
+    - Extracts dominant/vibrant/muted colors via Android Palette and appends a labeled color-swatch strip with hex codes.
+
+Color Keyword Tip:
+- Anywhere a "background" or "color" hex is accepted (pad, border, drop_shadow, caption_bar, rounded_corners), you can also pass "palette", "palette_vibrant", "palette_muted", "palette_dark", or "palette_light" to auto-match a color extracted from the image.
 
 
 Bounding Box Rules:
@@ -470,6 +554,13 @@ Rules:
         var bitmap = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
             decoder.isMutableRequired = true
+            when (plan.output.colorSpace?.trim()?.lowercase(Locale.US)) {
+                "display_p3", "p3", "wide_gamut", "wide" ->
+                    decoder.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.DISPLAY_P3))
+                "preserve", "keep", "original" -> { /* keep source color space */ }
+                else ->
+                    decoder.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB))
+            }
             if (firstIsResize) {
                 val target = computeResizeTarget(info.size.width, info.size.height, firstStep)
                 if (target != null &&
@@ -483,6 +574,18 @@ Rules:
                 }
             }
         }
+
+        // Capture source Ultra HDR Gainmap (API 34+) if requested
+        val sourceGainmap: Gainmap? = if (
+            plan.output.preserveHdr &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+            bitmap.hasGainmap()
+        ) {
+            bitmap.gainmap
+        } else {
+            null
+        }
+        val sourceColorSpace: ColorSpace? = bitmap.colorSpace
 
         var introducedTransparency = false
         var tempOut: File? = null
@@ -536,6 +639,26 @@ Rules:
             }
             flushColorMatrix()
 
+            // Apply requested output color space & Ultra HDR gainmap (API 34+)
+            bitmap = applyOutputColorSpace(bitmap, plan.output.colorSpace, sourceColorSpace)
+            if (sourceGainmap != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+                try {
+                    val gmBmp = sourceGainmap.gainmapContents
+                    val targetGmW = (bitmap.width / 2).coerceAtLeast(1)
+                    val targetGmH = (bitmap.height / 2).coerceAtLeast(1)
+                    val finalGm = if (gmBmp.width != targetGmW || gmBmp.height != targetGmH) {
+                        val scaledGm = gmBmp.scale(targetGmW, targetGmH, filter = true)
+                        Gainmap(sourceGainmap, scaledGm)
+                    } else {
+                        sourceGainmap
+                    }
+                    bitmap.gainmap = finalGm
+                    appliedSteps.add("Ultra HDR preserved")
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed to re-attach Ultra HDR gainmap", e)
+                }
+            }
+
             onStatus("Saving to folder...")
 
             val maxSizeKb = plan.output.maxSizeKb?.takeIf { it > 0 }
@@ -552,13 +675,21 @@ Rules:
             )
             tempOut = outTempFile
 
-            val encodeResult = encodeBitmapToFile(
-                bitmap = bitmap,
-                tempOut = outTempFile,
-                formatSpec = formatSpec,
-                requestedQuality = plan.output.quality,
-                maxSizeKb = maxSizeKb
-            )
+            val encodeResult = if (formatSpec.isPdf) {
+                encodeBitmapToPdf(
+                    bitmap = bitmap,
+                    tempOut = outTempFile,
+                    pageSizeSpec = plan.output.pageSize
+                )
+            } else {
+                encodeBitmapToFile(
+                    bitmap = bitmap,
+                    tempOut = outTempFile,
+                    formatSpec = formatSpec,
+                    requestedQuality = plan.output.quality,
+                    maxSizeKb = maxSizeKb
+                )
+            }
             bitmap = encodeResult.finalBitmap
             if (encodeResult.stepLabel != null) {
                 appliedSteps.add(encodeResult.stepLabel)
@@ -574,7 +705,9 @@ Rules:
                 outputFile = outTempFile,
                 formatSpec = formatSpec,
                 sourceHadExif = metadata.hasExif,
-                stripExif = plan.output.stripExif
+                stripExif = plan.output.stripExif,
+                exifMode = plan.output.exifMode,
+                exifSet = plan.output.exifSet
             )
 
             val outputBytes = outTempFile.length()
@@ -649,7 +782,8 @@ Rules:
         val extension: String,
         val label: String,
         val usesQuality: Boolean,
-        val supportsExifWrite: Boolean
+        val supportsExifWrite: Boolean,
+        val isPdf: Boolean = false
     )
 
     private fun resolveOutputFormat(
@@ -672,6 +806,15 @@ Rules:
             else -> req
         }
         return when (normalized) {
+            "pdf" -> FormatSpec(
+                compressFormat = Bitmap.CompressFormat.JPEG,
+                mimeType = "application/pdf",
+                extension = "pdf",
+                label = "PDF",
+                usesQuality = false,
+                supportsExifWrite = false,
+                isPdf = true
+            )
             "png" -> FormatSpec(
                 compressFormat = Bitmap.CompressFormat.PNG,
                 mimeType = "image/png",
@@ -704,6 +847,88 @@ Rules:
                 usesQuality = true,
                 supportsExifWrite = true
             )
+        }
+    }
+
+    /** Exports the edited bitmap into a single-page PDF using Android's native PdfDocument. */
+    private fun encodeBitmapToPdf(
+        bitmap: Bitmap,
+        tempOut: File,
+        pageSizeSpec: String?
+    ): EncodeResult {
+        val w = bitmap.width
+        val h = bitmap.height
+        val isLandscape = w > h
+        val spec = pageSizeSpec?.trim()?.lowercase(Locale.US) ?: "fit"
+
+        val (pageW, pageH, margin, label) = when (spec) {
+            "a4" -> if (isLandscape) FourPdf(842, 595, 24, "PDF (A4)") else FourPdf(595, 842, 24, "PDF (A4)")
+            "letter" -> if (isLandscape) FourPdf(792, 612, 24, "PDF (Letter)") else FourPdf(612, 792, 24, "PDF (Letter)")
+            else -> {
+                // Fit page to image aspect ratio, capped to reasonable PDF point dimensions (max 1440pt)
+                val maxPt = 1440f
+                val scale = if (max(w, h) > maxPt) maxPt / max(w, h).toFloat() else 1f
+                val pw = (w * scale).roundToInt().coerceAtLeast(72)
+                val ph = (h * scale).roundToInt().coerceAtLeast(72)
+                FourPdf(pw, ph, 0, "PDF (Fit)")
+            }
+        }
+
+        val doc = PdfDocument()
+        try {
+            val pageInfo = PdfDocument.PageInfo.Builder(pageW, pageH, 1).create()
+            val page = doc.startPage(pageInfo)
+            val canvas = page.canvas
+            canvas.drawColor(Color.WHITE)
+
+            val availW = (pageW - margin * 2).coerceAtLeast(1).toFloat()
+            val availH = (pageH - margin * 2).coerceAtLeast(1).toFloat()
+            val scale = min(availW / w.toFloat(), availH / h.toFloat())
+            val drawW = w * scale
+            val drawH = h * scale
+            val left = (pageW - drawW) / 2f
+            val top = (pageH - drawH) / 2f
+            val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+            canvas.drawBitmap(bitmap, null, RectF(left, top, left + drawW, top + drawH), paint)
+
+            doc.finishPage(page)
+            FileOutputStream(tempOut).use { fos -> doc.writeTo(fos) }
+        } finally {
+            doc.close()
+        }
+        return EncodeResult(bitmap, null, label)
+    }
+
+    private data class FourPdf(val pageW: Int, val pageH: Int, val margin: Int, val label: String)
+
+    /** Ensures output bitmap uses the requested ColorSpace (sRGB, Display P3, or preserved). */
+    private fun applyOutputColorSpace(
+        bitmap: Bitmap,
+        requested: String?,
+        sourceColorSpace: ColorSpace?
+    ): Bitmap {
+        val targetCs: ColorSpace = when (requested?.trim()?.lowercase(Locale.US)) {
+            "display_p3", "p3", "wide_gamut", "wide" -> ColorSpace.get(ColorSpace.Named.DISPLAY_P3)
+            "preserve", "keep", "original" -> sourceColorSpace ?: return bitmap
+            "srgb" -> ColorSpace.get(ColorSpace.Named.SRGB)
+            else -> return bitmap
+        }
+        if (bitmap.colorSpace == targetCs) return bitmap
+        return try {
+            val out = createBitmap(
+                bitmap.width,
+                bitmap.height,
+                Bitmap.Config.ARGB_8888,
+                bitmap.hasAlpha(),
+                targetCs
+            )
+            val canvas = Canvas(out)
+            canvas.drawBitmap(bitmap, 0f, 0f, null)
+            bitmap.recycle()
+            out
+        } catch (e: Exception) {
+            Log.w(TAG, "ColorSpace conversion failed, keeping current bitmap", e)
+            bitmap
         }
     }
 
@@ -833,44 +1058,103 @@ Rules:
         }
     }
 
+    private val GPS_EXIF_TAGS = setOf(
+        ExifInterface.TAG_GPS_LATITUDE,
+        ExifInterface.TAG_GPS_LATITUDE_REF,
+        ExifInterface.TAG_GPS_LONGITUDE,
+        ExifInterface.TAG_GPS_LONGITUDE_REF,
+        ExifInterface.TAG_GPS_ALTITUDE,
+        ExifInterface.TAG_GPS_ALTITUDE_REF,
+        ExifInterface.TAG_GPS_TIMESTAMP,
+        ExifInterface.TAG_GPS_DATESTAMP
+    )
+
     private fun handleExif(
         sourceFile: File,
         outputFile: File,
         formatSpec: FormatSpec,
         sourceHadExif: Boolean,
-        stripExif: Boolean
+        stripExif: Boolean,
+        exifMode: String? = null,
+        exifSet: Map<String, String>? = null
     ): String {
-        if (stripExif) {
-            // Re-encoding a Bitmap naturally drops all EXIF metadata.
+        val hasCustomSet = !exifSet.isNullOrEmpty()
+        val resolvedMode = exifMode?.trim()?.lowercase(Locale.US) ?: when {
+            !stripExif -> "keep_all"
+            hasCustomSet -> "custom"
+            else -> "strip"
+        }
+
+        if (resolvedMode == "strip" && !hasCustomSet) {
             return if (sourceHadExif) "EXIF stripped" else "No EXIF"
         }
         if (!formatSpec.supportsExifWrite) {
             return "EXIF not supported for ${formatSpec.label}"
         }
-        if (!sourceHadExif) {
-            return "No EXIF to keep"
-        }
+
         return try {
-            val srcExif = ExifInterface(sourceFile.absolutePath)
             val dstExif = ExifInterface(outputFile.absolutePath)
             var copied = 0
-            for (tag in PRESERVED_EXIF_TAGS) {
-                val value = srcExif.getAttribute(tag)
-                if (value != null) {
-                    dstExif.setAttribute(tag, value)
-                    copied++
+            val shouldCopySource = sourceHadExif && (resolvedMode == "keep_all" || resolvedMode == "strip_gps")
+            if (shouldCopySource) {
+                val srcExif = ExifInterface(sourceFile.absolutePath)
+                for (tag in PRESERVED_EXIF_TAGS) {
+                    if (resolvedMode == "strip_gps" && tag in GPS_EXIF_TAGS) continue
+                    val value = srcExif.getAttribute(tag)
+                    if (value != null) {
+                        dstExif.setAttribute(tag, value)
+                        copied++
+                    }
                 }
             }
-            // ImageDecoder already applied pixel rotation, so orientation MUST be NORMAL.
-            dstExif.setAttribute(
-                ExifInterface.TAG_ORIENTATION,
-                ExifInterface.ORIENTATION_NORMAL.toString()
-            )
-            dstExif.saveAttributes()
-            if (copied > 0) "EXIF preserved ($copied tags)" else "No EXIF to keep"
+
+            var edited = 0
+            if (hasCustomSet) {
+                for ([rawKey, rawVal] in exifSet) {
+                    val tag = when (rawKey.trim().lowercase(Locale.US)) {
+                        "artist", "author" -> ExifInterface.TAG_ARTIST
+                        "copyright" -> ExifInterface.TAG_COPYRIGHT
+                        "description", "image_description", "caption" -> ExifInterface.TAG_IMAGE_DESCRIPTION
+                        "user_comment", "comment" -> ExifInterface.TAG_USER_COMMENT
+                        "datetime", "date", "datetime_original" -> ExifInterface.TAG_DATETIME_ORIGINAL
+                        "make" -> ExifInterface.TAG_MAKE
+                        "model" -> ExifInterface.TAG_MODEL
+                        "software" -> ExifInterface.TAG_SOFTWARE
+                        else -> null
+                    } ?: continue
+                    val cleaned = rawVal.trim()
+                    if (cleaned.isEmpty() || cleaned.equals("none", ignoreCase = true)) {
+                        dstExif.setAttribute(tag, null)
+                    } else {
+                        dstExif.setAttribute(tag, cleaned)
+                        if (tag == ExifInterface.TAG_DATETIME_ORIGINAL) {
+                            dstExif.setAttribute(ExifInterface.TAG_DATETIME, cleaned)
+                        }
+                    }
+                    edited++
+                }
+            }
+
+            if (copied > 0 || edited > 0) {
+                // ImageDecoder already applied pixel rotation, so orientation MUST be NORMAL.
+                dstExif.setAttribute(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL.toString()
+                )
+                dstExif.saveAttributes()
+            }
+
+            when {
+                resolvedMode == "strip_gps" && edited > 0 -> "EXIF kept (GPS stripped, $edited edited)"
+                resolvedMode == "strip_gps" -> "EXIF kept ($copied tags, GPS stripped)"
+                copied > 0 && edited > 0 -> "EXIF preserved ($copied) & edited ($edited)"
+                edited > 0 -> "EXIF updated ($edited tags)"
+                copied > 0 -> "EXIF preserved ($copied tags)"
+                else -> "No EXIF to keep"
+            }
         } catch (e: Exception) {
-            Log.w(TAG, "Failed to preserve EXIF", e)
-            "EXIF could not be copied"
+            Log.w(TAG, "Failed to handle EXIF", e)
+            "EXIF could not be written"
         }
     }
 
@@ -1020,6 +1304,22 @@ Rules:
             "filter", "preset", "lut" -> applyLibraryFilter(bitmap, step)
             "duotone" -> applyDuotoneStep(bitmap, step)
             "date_stamp", "datestamp", "retro_date" -> applyDateStampStep(bitmap, step)
+            "qr_code", "qrcode", "qr" -> applyQrCode(bitmap, step)
+            "shader", "agsl", "fx_shader" -> applyShaderStep(bitmap, step)
+            "perspective", "keystone", "rectify", "deskew", "warp" -> applyPerspective(bitmap, step)
+            "spotlight", "focus", "focus_box", "inverted_box" -> applySpotlight(bitmap, step)
+            "arrow", "pointer" -> applyArrow(bitmap, step)
+            "callout", "speech_bubble", "bubble", "annotation" -> applyCallout(bitmap, step)
+            "caption_bar", "banner", "caption_banner", "footer_bar", "header_bar" -> applyCaptionBar(bitmap, step)
+            "drop_shadow", "floating_card", "shadow_card", "card" -> applyDropShadow(bitmap, step)
+            "gamma" -> applyGamma(bitmap, step)
+            "levels" -> applyLevels(bitmap, step)
+            "curves", "tone_curve" -> applyCurves(bitmap, step)
+            "posterize" -> applyPosterize(bitmap, step)
+            "solarize" -> applySolarize(bitmap, step)
+            "threshold", "binarize", "bw_threshold" -> applyThreshold(bitmap, step)
+            "flood_erase", "remove_bg", "remove_background", "magic_erase", "bg_remove" -> applyFloodErase(bitmap, step)
+            "palette_strip", "palette_card", "color_palette", "swatches" -> applyPaletteStrip(bitmap, step)
 
             else -> {
                 Log.w(TAG, "Ignoring unknown edit op: ${step.op}")
@@ -1367,7 +1667,7 @@ Rules:
                 bgSuffix = " (transparent)"
             }
             else -> {
-                val bgColor = parseColorOrDefault(bgSpec, Color.WHITE)
+                val bgColor = resolveColorWithPalette(bitmap, bgSpec, Color.WHITE)
                 canvas.drawColor(bgColor)
                 addedAlpha = Color.alpha(bgColor) < 255
                 bgSuffix = ""
@@ -1394,7 +1694,7 @@ Rules:
         val r = (step.right ?: uniform ?: 16).coerceIn(0, 1000)
         if (t == 0 && b == 0 && l == 0 && r == 0) return StepOutcome(bitmap, null)
 
-        val borderColor = parseColorOrDefault(step.color, Color.WHITE)
+        val borderColor = resolveColorWithPalette(bitmap, step.color, Color.WHITE)
         val outW = (bitmap.width + l + r).coerceAtMost(MAX_OUTPUT_DIMENSION)
         val outH = (bitmap.height + t + b).coerceAtMost(MAX_OUTPUT_DIMENSION)
         val out = createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
@@ -1439,7 +1739,7 @@ Rules:
         val bgColor = if (bgSpec.isNullOrBlank() || bgSpec == "transparent" || bgSpec == "none") {
             null
         } else {
-            parseColorOrDefault(bgSpec, Color.TRANSPARENT)
+            resolveColorWithPalette(bitmap, bgSpec, Color.TRANSPARENT)
         }
 
         val out = createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -1816,7 +2116,7 @@ Rules:
     private fun applyBlurStep(bitmap: Bitmap, step: ImageEditStep): StepOutcome {
         val radius = (step.radius ?: step.value?.toFloat() ?: 8f).roundToInt().coerceIn(1, 60)
         val regionRect = resolveRegionRect(bitmap.width, bitmap.height, step)
-            ?: return StepOutcome(boxBlurBitmap(bitmap, radius), "Blur (${radius}px)")
+            ?: return StepOutcome(renderEffectBlurOrFallback(bitmap, radius.toFloat()), "Blur (${radius}px)")
 
         val out = bitmap.copy(Bitmap.Config.ARGB_8888, true)
         val sub = Bitmap.createBitmap(
@@ -1826,7 +2126,7 @@ Rules:
             regionRect.width(),
             regionRect.height()
         )
-        val blurred = boxBlurBitmap(sub, radius)
+        val blurred = renderEffectBlurOrFallback(sub, radius.toFloat())
         sub.recycle()
         Canvas(out).drawBitmap(blurred, regionRect.left.toFloat(), regionRect.top.toFloat(), null)
         blurred.recycle()
@@ -2016,6 +2316,1137 @@ Rules:
         }
         val stamped = bitmap.applyDateStamp(text, position = pos)
         return StepOutcome(stamped, "Date stamp")
+    }
+
+    // =========================================================================
+    // 1. QR Code Overlay (ZXing core)
+    // =========================================================================
+    private fun applyQrCode(bitmap: Bitmap, step: ImageEditStep): StepOutcome {
+        val payload = step.text?.trim().orEmpty()
+        if (payload.isBlank()) return StepOutcome(bitmap, null)
+
+        val w = bitmap.width
+        val h = bitmap.height
+        val minDim = min(w, h)
+        val fgColor = resolveColorWithPalette(bitmap, step.color, Color.BLACK)
+        val bgColor = resolveColorWithPalette(bitmap, step.background, Color.WHITE)
+
+        val bboxRect = resolveBboxRect(w, h, step.bbox, step.bboxScale)
+        val qrSize = if (bboxRect != null) {
+            min(bboxRect.width(), bboxRect.height()).coerceIn(64, minDim)
+        } else {
+            val pct = (step.percent ?: 18f).coerceIn(6f, 60f) / 100f
+            (minDim * pct).roundToInt().coerceIn(64, minDim)
+        }
+
+        val hints = mapOf(
+            EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M,
+            EncodeHintType.MARGIN to 2,
+            EncodeHintType.CHARACTER_SET to "UTF-8"
+        )
+        val bitMatrix = try {
+            QRCodeWriter().encode(payload, BarcodeFormat.QR_CODE, qrSize, qrSize, hints)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to encode QR code", e)
+            return StepOutcome(bitmap, null)
+        }
+
+        val bw = bitMatrix.width
+        val bh = bitMatrix.height
+        val qrPixels = IntArray(bw * bh)
+        for (y in 0 until bh) {
+            val rowOff = y * bw
+            for (x in 0 until bw) {
+                qrPixels[rowOff + x] = if (bitMatrix[x, y]) fgColor else bgColor
+            }
+        }
+        val qrBmp = createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
+        qrBmp.setPixels(qrPixels, 0, bw, 0, 0, bw, bh)
+
+        val out = bitmap.copy(Bitmap.Config.ARGB_8888, true)
+        val canvas = Canvas(out)
+        val margin = (minDim * 0.03f).roundToInt().coerceIn(12, 96)
+        val pos = step.position?.trim()?.lowercase(Locale.US) ?: "bottom_right"
+
+        val left: Float
+        val top: Float
+        if (bboxRect != null) {
+            left = bboxRect.left + (bboxRect.width() - bw) / 2f
+            top = bboxRect.top + (bboxRect.height() - bh) / 2f
+        } else {
+            left = when {
+                pos.contains("left") -> margin.toFloat()
+                pos.contains("center") && !pos.contains("right") -> (w - bw) / 2f
+                else -> (w - bw - margin).toFloat()
+            }
+            top = when {
+                pos.startsWith("top") -> margin.toFloat()
+                pos == "center" -> (h - bh) / 2f
+                else -> (h - bh - margin).toFloat()
+            }
+        }
+
+        // Subtle rounded backing card for clean contrast
+        val pad = (bw * 0.04f).coerceIn(4f, 16f)
+        val cardRect = RectF(left - pad, top - pad, left + bw + pad, top + bh + pad)
+        val cardPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = bgColor
+            setShadowLayer(pad * 1.2f, 0f, pad * 0.4f, Color.argb(90, 0, 0, 0))
+        }
+        canvas.drawRoundRect(cardRect, pad * 1.5f, pad * 1.5f, cardPaint)
+        canvas.drawBitmap(qrBmp, left, top, null)
+        qrBmp.recycle()
+
+        return StepOutcome(out, "QR code")
+    }
+
+    // =========================================================================
+    // 2. Offscreen HardwareRenderer (RenderEffect API 31+ & AGSL RuntimeShader API 33+)
+    // =========================================================================
+    private fun renderWithRenderEffect(bitmap: Bitmap, effect: RenderEffect): Bitmap? {
+        val w = bitmap.width
+        val h = bitmap.height
+        // Guard against GPU max texture limits on very large bitmaps
+        if (w <= 0 || h <= 0 || max(w, h) > 4096) return null
+
+        var imageReader: ImageReader? = null
+        var renderer: HardwareRenderer? = null
+        return try {
+            imageReader = ImageReader.newInstance(
+                w, h, PixelFormat.RGBA_8888, 1,
+                HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or HardwareBuffer.USAGE_GPU_COLOR_OUTPUT
+            )
+            val renderNode = RenderNode("ImageEditFX").apply {
+                setPosition(0, 0, w, h)
+                setRenderEffect(effect)
+            }
+            val recordingCanvas = renderNode.beginRecording()
+            recordingCanvas.drawBitmap(bitmap, 0f, 0f, null)
+            renderNode.endRecording()
+
+            renderer = HardwareRenderer().apply {
+                setSurface(imageReader.surface)
+                setContentRoot(renderNode)
+                createRenderRequest().setWaitForPresent(true).syncAndDraw()
+            }
+
+            val image = imageReader.acquireNextImage() ?: return null
+            image.use { image ->
+                val hwBuf = image.hardwareBuffer ?: return null
+                hwBuf.use { hwBuf ->
+                    val hwBmp = Bitmap.wrapHardwareBuffer(hwBuf, bitmap.colorSpace) ?: return null
+                    val swBmp = hwBmp.copy(Bitmap.Config.ARGB_8888, true)
+                    hwBmp.recycle()
+                    swBmp
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "HardwareRenderer RenderEffect failed, falling back to CPU", e)
+            null
+        } finally {
+            renderer?.destroy()
+            imageReader?.close()
+        }
+    }
+
+    /** GPU-accelerated blur via RenderEffect (API 31+), falling back to separable box blur. */
+    private fun renderEffectBlurOrFallback(bitmap: Bitmap, radius: Float): Bitmap {
+        val r = radius.coerceIn(1f, 60f)
+        val effect = RenderEffect.createBlurEffect(r, r, Shader.TileMode.CLAMP)
+        return renderWithRenderEffect(bitmap, effect) ?: boxBlurBitmap(bitmap, r.roundToInt())
+    }
+
+    private fun applyShaderStep(bitmap: Bitmap, step: ImageEditStep): StepOutcome {
+        val rawName = (step.name ?: step.mode)?.trim()?.lowercase(Locale.US) ?: "chromatic_aberration"
+        val intensity = (step.intensity ?: step.strength ?: step.value?.toFloat() ?: 0.5f).coerceIn(0.05f, 1.0f)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val gpuResult = applyAgslShaderApi33(bitmap, rawName, intensity, step.radius)
+            if (gpuResult != null) {
+                val pretty = rawName.replace('_', ' ').replaceFirstChar { it.uppercaseChar() }
+                return StepOutcome(gpuResult, "Shader: $pretty")
+            }
+        }
+
+        // Clean CPU fallback for API 31–32 or oversized bitmaps
+        return when (rawName) {
+            "chromatic_aberration", "rgb_shift", "glitch" -> {
+                val shift = (min(bitmap.width, bitmap.height) * 0.012f * intensity).roundToInt().coerceIn(2, 40)
+                val out = applyCpuChromaticAberration(bitmap, shift)
+                StepOutcome(out, "Shader: Chromatic aberration")
+            }
+            "tilt_shift", "miniature" -> {
+                val out = applyCpuTiltShift(bitmap, (step.radius ?: (14f * intensity + 4f)).roundToInt().coerceIn(4, 36))
+                StepOutcome(out, "Shader: Tilt shift")
+            }
+            "crt", "scanlines" -> {
+                val out = applyCpuScanlines(bitmap, intensity)
+                StepOutcome(out, "Shader: CRT")
+            }
+            else -> {
+                val out = applyCpuChromaticAberration(bitmap, (8 * intensity).roundToInt().coerceAtLeast(2))
+                StepOutcome(out, "Shader: $rawName")
+            }
+        }
+    }
+
+    private fun applyAgslShaderApi33(
+        bitmap: Bitmap,
+        name: String,
+        intensity: Float,
+        radiusParam: Float?
+    ): Bitmap? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return null
+        val w = bitmap.width.toFloat()
+        val h = bitmap.height.toFloat()
+
+        val agsl = when (name) {
+            "chromatic_aberration", "rgb_shift", "glitch" -> """
+                uniform shader content;
+                uniform float2 resolution;
+                uniform float strength;
+                half4 main(float2 fragCoord) {
+                    float2 uv = fragCoord / resolution;
+                    float2 dir = uv - float2(0.5, 0.5);
+                    float2 offset = dir * strength * min(resolution.x, resolution.y) * 0.025;
+                    half r = content.eval(fragCoord + offset).r;
+                    half g = content.eval(fragCoord).g;
+                    half b = content.eval(fragCoord - offset).b;
+                    half a = content.eval(fragCoord).a;
+                    return half4(r, g, b, a);
+                }
+            """.trimIndent()
+
+            "crt", "scanlines" -> """
+                uniform shader content;
+                uniform float2 resolution;
+                uniform float strength;
+                half4 main(float2 fragCoord) {
+                    float2 uv = fragCoord / resolution;
+                    float2 centered = uv * 2.0 - 1.0;
+                    float dist = dot(centered, centered);
+                    float2 warped = centered * (1.0 + dist * 0.06 * strength);
+                    float2 sampleCoord = (warped * 0.5 + 0.5) * resolution;
+                    half4 c = content.eval(sampleCoord);
+                    float scan = 1.0 - (0.28 * strength) * (0.5 + 0.5 * sin(fragCoord.y * 1.5));
+                    float vig = 1.0 - dist * 0.25 * strength;
+                    return half4(c.rgb * scan * vig, c.a);
+                }
+            """.trimIndent()
+
+            "halftone", "dots" -> """
+                uniform shader content;
+                uniform float2 resolution;
+                uniform float strength;
+                half4 main(float2 fragCoord) {
+                    float cell = max(4.0, min(resolution.x, resolution.y) * (0.006 + 0.012 * strength));
+                    float2 cellCenter = (floor(fragCoord / cell) + 0.5) * cell;
+                    half4 c = content.eval(cellCenter);
+                    float luma = dot(c.rgb, half3(0.299, 0.587, 0.114));
+                    float d = length(fragCoord - cellCenter) / (cell * 0.55);
+                    float dotMask = smoothstep(luma + 0.08, luma - 0.08, d);
+                    half3 outCol = mix(c.rgb * 0.25, c.rgb * 1.15, dotMask);
+                    return half4(mix(c.rgb, outCol, strength), c.a);
+                }
+            """.trimIndent()
+
+            "wave", "ripple" -> """
+                uniform shader content;
+                uniform float2 resolution;
+                uniform float strength;
+                half4 main(float2 fragCoord) {
+                    float amp = min(resolution.x, resolution.y) * 0.018 * strength;
+                    float freq = 6.28318 * 4.0 / resolution.y;
+                    float2 displaced = float2(fragCoord.x + sin(fragCoord.y * freq) * amp, fragCoord.y);
+                    return content.eval(displaced);
+                }
+            """.trimIndent()
+
+            "bloom", "pixel_glow", "glow" -> """
+                uniform shader content;
+                uniform float2 resolution;
+                uniform float strength;
+                half4 main(float2 fragCoord) {
+                    half4 base = content.eval(fragCoord);
+                    float stepPx = max(2.0, min(resolution.x, resolution.y) * 0.004);
+                    half3 sum = half3(0.0);
+                    for (int dx = -2; dx <= 2; dx++) {
+                        for (int dy = -2; dy <= 2; dy++) {
+                            half3 s = content.eval(fragCoord + float2(float(dx), float(dy)) * stepPx).rgb;
+                            float l = dot(s, half3(0.299, 0.587, 0.114));
+                            sum += s * smoothstep(0.6, 1.0, l);
+                        }
+                    }
+                    half3 bloom = (sum / 25.0) * (1.2 * strength);
+                    return half4(clamp(base.rgb + bloom, 0.0, 1.0), base.a);
+                }
+            """.trimIndent()
+
+            "tilt_shift", "miniature" -> {
+                val blurR = (radiusParam ?: (16f * intensity + 4f)).coerceIn(4f, 40f)
+                return applyCpuTiltShift(bitmap, blurR.roundToInt())
+            }
+
+            else -> return null
+        }
+
+        return try {
+            val shader = RuntimeShader(agsl).apply {
+                setFloatUniform("resolution", w, h)
+                setFloatUniform("strength", intensity)
+            }
+            val effect = RenderEffect.createRuntimeShaderEffect(shader, "content")
+            renderWithRenderEffect(bitmap, effect)
+        } catch (e: Exception) {
+            Log.w(TAG, "AGSL RuntimeShader '$name' failed", e)
+            null
+        }
+    }
+
+    private fun applyCpuChromaticAberration(bitmap: Bitmap, shift: Int): Bitmap {
+        val w = bitmap.width
+        val h = bitmap.height
+        val src = IntArray(w * h)
+        val dst = IntArray(w * h)
+        bitmap.getPixels(src, 0, w, 0, 0, w, h)
+        for (y in 0 until h) {
+            val row = y * w
+            for (x in 0 until w) {
+                val c = src[row + x]
+                val r = (src[row + (x + shift).coerceIn(0, w - 1)] ushr 16) and 0xFF
+                val g = (c ushr 8) and 0xFF
+                val b = src[row + (x - shift).coerceIn(0, w - 1)] and 0xFF
+                dst[row + x] = (c and 0xFF000000.toInt()) or (r shl 16) or (g shl 8) or b
+            }
+        }
+        val out = createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        out.setHasAlpha(bitmap.hasAlpha())
+        out.setPixels(dst, 0, w, 0, 0, w, h)
+        return out
+    }
+
+    private fun applyCpuTiltShift(bitmap: Bitmap, radius: Int): Bitmap {
+        val w = bitmap.width
+        val h = bitmap.height
+        val blurred = renderEffectBlurOrFallback(bitmap, radius.toFloat())
+        val out = bitmap.copy(Bitmap.Config.ARGB_8888, true)
+        val canvas = Canvas(out)
+        val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val blurredLayer = createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val lc = Canvas(blurredLayer)
+        lc.drawBitmap(blurred, 0f, 0f, null)
+        blurred.recycle()
+
+        // Keep center horizontal band sharp, fade to blurred at top & bottom
+        val grad = LinearGradient(
+            0f, 0f, 0f, h.toFloat(),
+            intArrayOf(Color.BLACK, Color.TRANSPARENT, Color.TRANSPARENT, Color.BLACK),
+            floatArrayOf(0f, 0.32f, 0.68f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        maskPaint.shader = grad
+        maskPaint.xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+        lc.drawRect(0f, 0f, w.toFloat(), h.toFloat(), maskPaint)
+        canvas.drawBitmap(blurredLayer, 0f, 0f, null)
+        blurredLayer.recycle()
+        return out
+    }
+
+    private fun applyCpuScanlines(bitmap: Bitmap, intensity: Float): Bitmap {
+        val out = bitmap.copy(Bitmap.Config.ARGB_8888, true)
+        val canvas = Canvas(out)
+        val paint = Paint().apply {
+            color = Color.argb((intensity * 110f).roundToInt().coerceIn(10, 160), 0, 0, 0)
+            strokeWidth = 2f
+        }
+        var y = 0f
+        while (y < out.height) {
+            canvas.drawLine(0f, y, out.width.toFloat(), y, paint)
+            y += 4f
+        }
+        return out
+    }
+
+    // =========================================================================
+    // 3. Perspective / Keystone Correction (Matrix.setPolyToPoly)
+    // =========================================================================
+    private fun applyPerspective(bitmap: Bitmap, step: ImageEditStep): StepOutcome {
+        val w = bitmap.width.toFloat()
+        val h = bitmap.height.toFloat()
+        val bgSpec = (step.background ?: step.color)?.trim()?.lowercase(Locale.US)
+        val bgColor = if (bgSpec == "transparent" || bgSpec == "none") {
+            Color.TRANSPARENT
+        } else {
+            resolveColorWithPalette(bitmap, step.background ?: step.color, Color.WHITE)
+        }
+
+        val quad = step.quad
+        if (quad != null && quad.size >= 8) {
+            val scaleMode = step.bboxScale?.trim()?.lowercase(Locale.US)
+            val maxVal = quad.take(8).maxOrNull() ?: 0f
+            fun sx(v: Float) = when {
+                scaleMode == "normalized" || (scaleMode == null && maxVal <= 1.0f) -> v * w
+                scaleMode == "1000" -> v * w / 1000f
+                else -> v
+            }
+            fun sy(v: Float) = when {
+                scaleMode == "normalized" || (scaleMode == null && maxVal <= 1.0f) -> v * h
+                scaleMode == "1000" -> v * h / 1000f
+                else -> v
+            }
+
+            val src = floatArrayOf(
+                sx(quad[0]), sy(quad[1]), // TL
+                sx(quad[2]), sy(quad[3]), // TR
+                sx(quad[4]), sy(quad[5]), // BR
+                sx(quad[6]), sy(quad[7])  // BL
+            )
+            val topW = hypot((src[2] - src[0]).toDouble(), (src[3] - src[1]).toDouble())
+            val botW = hypot((src[4] - src[6]).toDouble(), (src[5] - src[7]).toDouble())
+            val leftH = hypot((src[6] - src[0]).toDouble(), (src[7] - src[1]).toDouble())
+            val rightH = hypot((src[4] - src[2]).toDouble(), (src[5] - src[3]).toDouble())
+
+            val outW = max(topW, botW).roundToInt().coerceIn(32, MAX_OUTPUT_DIMENSION)
+            val outH = max(leftH, rightH).roundToInt().coerceIn(32, MAX_OUTPUT_DIMENSION)
+            val dst = floatArrayOf(
+                0f, 0f,
+                outW.toFloat(), 0f,
+                outW.toFloat(), outH.toFloat(),
+                0f, outH.toFloat()
+            )
+
+            val matrix = Matrix()
+            if (!matrix.setPolyToPoly(src, 0, dst, 0, 4)) return StepOutcome(bitmap, null)
+
+            val out = createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(out)
+            if (bgColor != Color.TRANSPARENT) canvas.drawColor(bgColor)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            canvas.drawBitmap(bitmap, matrix, paint)
+            return StepOutcome(out, "Perspective rectify (${outW}×${outH})", introducedAlpha = Color.alpha(bgColor) < 255)
+        }
+
+        // Keystone tilt mode (vertical / horizontal -0.5..+0.5)
+        val vTilt = (step.vertical ?: 0f).coerceIn(-0.45f, 0.45f)
+        val hTilt = (step.horizontal ?: 0f).coerceIn(-0.45f, 0.45f)
+        if (abs(vTilt) < 0.005f && abs(hTilt) < 0.005f) return StepOutcome(bitmap, null)
+
+        val src = floatArrayOf(0f, 0f, w, 0f, w, h, 0f, h)
+        val dxTop = if (vTilt > 0f) w * vTilt * 0.5f else 0f
+        val dxBot = if (vTilt < 0f) w * (-vTilt) * 0.5f else 0f
+        val dyLeft = if (hTilt > 0f) h * hTilt * 0.5f else 0f
+        val dyRight = if (hTilt < 0f) h * (-hTilt) * 0.5f else 0f
+
+        val dst = floatArrayOf(
+            dxTop, dyLeft,
+            w - dxTop, dyRight,
+            w - dxBot, h - dyRight,
+            dxBot, h - dyLeft
+        )
+        val matrix = Matrix()
+        if (!matrix.setPolyToPoly(src, 0, dst, 0, 4)) return StepOutcome(bitmap, null)
+
+        val out = createBitmap(bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        if (bgColor != Color.TRANSPARENT) canvas.drawColor(bgColor)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        canvas.drawBitmap(bitmap, matrix, paint)
+        return StepOutcome(out, "Keystone correction", introducedAlpha = Color.alpha(bgColor) < 255)
+    }
+
+    // =========================================================================
+    // 4. Spotlight / Inverted-Box Focus
+    // =========================================================================
+    private fun applySpotlight(bitmap: Bitmap, step: ImageEditStep): StepOutcome {
+        val rect = resolveRegionRect(bitmap.width, bitmap.height, step)
+            ?: return StepOutcome(bitmap, null)
+
+        val w = bitmap.width
+        val h = bitmap.height
+        val rawOpacity = step.opacity ?: step.strength ?: 0.65f
+        val dimOpacity = (if (rawOpacity > 1f) rawOpacity / 100f else rawOpacity).coerceIn(0.05f, 0.95f)
+        val blurRadius = (step.radius ?: 0f).coerceIn(0f, 60f)
+        val shape = step.shape?.trim()?.lowercase(Locale.US) ?: "rounded"
+        val rectF = RectF(rect)
+        val cornerR = (min(rectF.width(), rectF.height()) * 0.08f).coerceIn(8f, 48f)
+
+        val out = if (blurRadius >= 1f) {
+            renderEffectBlurOrFallback(bitmap, blurRadius)
+        } else {
+            bitmap.copy(Bitmap.Config.ARGB_8888, true)
+        }
+        val canvas = Canvas(out)
+
+        // Dim the entire canvas first
+        val dimPaint = Paint().apply {
+            color = Color.argb((dimOpacity * 255f).roundToInt().coerceIn(1, 245), 0, 0, 0)
+        }
+        canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), dimPaint)
+
+        // Clip to spotlight shape and draw crisp original subject inside
+        val clipPath = Path().apply {
+            when (shape) {
+                "ellipse", "circle", "oval" -> addOval(rectF, Path.Direction.CW)
+                "rect", "rectangle", "square" -> addRect(rectF, Path.Direction.CW)
+                else -> addRoundRect(rectF, cornerR, cornerR, Path.Direction.CW)
+            }
+        }
+        canvas.withClip(clipPath) {
+            drawBitmap(bitmap, 0f, 0f, null)
+        }
+
+        // Optional outline highlight ring
+        val ringW = step.width ?: 0
+        if (ringW > 0 || !step.color.isNullOrBlank()) {
+            val strokePx = (if (ringW > 0) ringW.toFloat() else (min(w, h) * 0.005f).coerceIn(2f, 12f))
+            val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = strokePx
+                color = resolveColorWithPalette(bitmap, step.color, Color.WHITE)
+            }
+            canvas.drawPath(clipPath, ringPaint)
+        }
+
+        return StepOutcome(out, "Spotlight focus")
+    }
+
+    // =========================================================================
+    // 5. Arrows, Callouts & Caption Bars
+    // =========================================================================
+    private fun applyArrow(bitmap: Bitmap, step: ImageEditStep): StepOutcome {
+        val bbox = step.bbox ?: return StepOutcome(bitmap, null)
+        if (bbox.size < 4) return StepOutcome(bitmap, null)
+
+        val w = bitmap.width.toFloat()
+        val h = bitmap.height.toFloat()
+        val scaleMode = step.bboxScale?.trim()?.lowercase(Locale.US)
+        val maxVal = bbox.take(4).maxOrNull() ?: 0f
+        fun sx(v: Float) = when {
+            scaleMode == "normalized" || (scaleMode == null && maxVal <= 1.0f) -> v * w
+            scaleMode == "1000" -> v * w / 1000f
+            else -> v
+        }
+        fun sy(v: Float) = when {
+            scaleMode == "normalized" || (scaleMode == null && maxVal <= 1.0f) -> v * h
+            scaleMode == "1000" -> v * h / 1000f
+            else -> v
+        }
+
+        val x1 = sx(bbox[0]).coerceIn(0f, w)
+        val y1 = sy(bbox[1]).coerceIn(0f, h)
+        val x2 = sx(bbox[2]).coerceIn(0f, w)
+        val y2 = sy(bbox[3]).coerceIn(0f, h)
+
+        val out = bitmap.copy(Bitmap.Config.ARGB_8888, true)
+        val canvas = Canvas(out)
+        val minDim = min(w, h)
+        val strokeW = (step.width?.toFloat() ?: (minDim * 0.010f).coerceIn(4f, 24f)).coerceIn(2f, 80f)
+        val rawOpacity = step.opacity ?: 1f
+        val alphaInt = ((if (rawOpacity > 1f) rawOpacity / 100f else rawOpacity).coerceIn(0.1f, 1f) * 255f).roundToInt()
+        val baseColor = resolveColorWithPalette(bitmap, step.color, "#FF3B30".toColorInt())
+        val drawColor = Color.argb(alphaInt, Color.red(baseColor), Color.green(baseColor), Color.blue(baseColor))
+
+        val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = drawColor
+            style = Paint.Style.STROKE
+            strokeWidth = strokeW
+            strokeCap = Paint.Cap.ROUND
+            setShadowLayer(strokeW * 0.6f, 0f, strokeW * 0.25f, Color.argb(120, 0, 0, 0))
+        }
+        val headPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = drawColor
+            style = Paint.Style.FILL
+            setShadowLayer(strokeW * 0.6f, 0f, strokeW * 0.25f, Color.argb(120, 0, 0, 0))
+        }
+
+        val angle = atan2((y2 - y1).toDouble(), (x2 - x1).toDouble())
+        val headLen = strokeW * 3.2f
+        val headAngle = Math.toRadians(28.0)
+
+        // Shorten shaft slightly so it meets the arrowhead base cleanly
+        val shaftEndX = x2 - (headLen * 0.7f * cos(angle)).toFloat()
+        val shaftEndY = y2 - (headLen * 0.7f * sin(angle)).toFloat()
+        canvas.drawLine(x1, y1, shaftEndX, shaftEndY, linePaint)
+
+        val headPath = Path().apply {
+            moveTo(x2, y2)
+            lineTo(
+                (x2 - headLen * cos(angle - headAngle)).toFloat(),
+                (y2 - headLen * sin(angle - headAngle)).toFloat()
+            )
+            lineTo(
+                (x2 - headLen * cos(angle + headAngle)).toFloat(),
+                (y2 - headLen * sin(angle + headAngle)).toFloat()
+            )
+            close()
+        }
+        canvas.drawPath(headPath, headPaint)
+
+        val label = step.text?.trim().orEmpty()
+        if (label.isNotEmpty()) {
+            val textSizePx = step.size?.toFloat() ?: (minDim * 0.036f).coerceIn(16f, 96f)
+            val txtPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                textSize = textSizePx
+                typeface = Typeface.DEFAULT_BOLD
+            }
+            val tw = txtPaint.measureText(label)
+            val fm = txtPaint.fontMetrics
+            val th = fm.descent - fm.ascent
+            val padX = textSizePx * 0.45f
+            val padY = textSizePx * 0.25f
+            val pillLeft = (x1 - tw / 2f - padX).coerceIn(8f, w - tw - padX * 2 - 8f)
+            val pillTop = (y1 - th - padY * 2 - strokeW).coerceIn(8f, h - th - padY * 2 - 8f)
+            val pillRect = RectF(pillLeft, pillTop, pillLeft + tw + padX * 2, pillTop + th + padY * 2)
+            canvas.drawRoundRect(pillRect, th * 0.4f, th * 0.4f, headPaint)
+            canvas.drawText(label, pillRect.left + padX, pillRect.top + padY - fm.ascent, txtPaint)
+        }
+
+        return StepOutcome(out, "Arrow")
+    }
+
+    private fun applyCallout(bitmap: Bitmap, step: ImageEditStep): StepOutcome {
+        val text = step.text?.trim().orEmpty()
+        if (text.isBlank()) return StepOutcome(bitmap, null)
+        val targetRect = resolveRegionRect(bitmap.width, bitmap.height, step)
+            ?: Rect(bitmap.width / 3, bitmap.height / 3, bitmap.width * 2 / 3, bitmap.height * 2 / 3)
+
+        val w = bitmap.width.toFloat()
+        val h = bitmap.height.toFloat()
+        val minDim = min(w, h)
+        val out = bitmap.copy(Bitmap.Config.ARGB_8888, true)
+        val canvas = Canvas(out)
+
+        val bgColor = resolveColorWithPalette(bitmap, step.background, "#111827".toColorInt())
+        val textColor = if (step.color.isNullOrBlank()) contrastingTextColor(bgColor) else resolveColorWithPalette(bitmap, step.color, Color.WHITE)
+        val textSizePx = step.size?.toFloat()?.coerceIn(14f, minDim * 0.15f)
+            ?: (minDim * 0.036f).coerceIn(18f, 96f)
+
+        val txtPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+            color = textColor
+            textSize = textSizePx
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        val tw = txtPaint.measureText(text)
+        val fm = txtPaint.fontMetrics
+        val th = fm.descent - fm.ascent
+        val padX = textSizePx * 0.6f
+        val padY = textSizePx * 0.35f
+        val pillW = (tw + padX * 2).coerceAtMost(w - 24f)
+        val pillH = th + padY * 2
+        val gap = (minDim * 0.03f).coerceIn(12f, 48f)
+
+        val pos = step.position?.trim()?.lowercase(Locale.US) ?: "top"
+        val cx = targetRect.exactCenterX()
+        val cy = targetRect.exactCenterY()
+
+        val pillLeft: Float
+        val pillTop: Float
+        val tipX: Float
+        val tipY: Float
+        when (pos) {
+            "bottom" -> {
+                pillLeft = (cx - pillW / 2f).coerceIn(12f, w - pillW - 12f)
+                pillTop = (targetRect.bottom + gap).coerceIn(12f, h - pillH - 12f)
+                tipX = cx.coerceIn(pillLeft + 16f, pillLeft + pillW - 16f)
+                tipY = targetRect.bottom.toFloat()
+            }
+            "left" -> {
+                pillLeft = (targetRect.left - gap - pillW).coerceIn(12f, w - pillW - 12f)
+                pillTop = (cy - pillH / 2f).coerceIn(12f, h - pillH - 12f)
+                tipX = targetRect.left.toFloat()
+                tipY = cy.coerceIn(pillTop + 12f, pillTop + pillH - 12f)
+            }
+            "right" -> {
+                pillLeft = (targetRect.right + gap).coerceIn(12f, w - pillW - 12f)
+                pillTop = (cy - pillH / 2f).coerceIn(12f, h - pillH - 12f)
+                tipX = targetRect.right.toFloat()
+                tipY = cy.coerceIn(pillTop + 12f, pillTop + pillH - 12f)
+            }
+            else -> { // top
+                pillLeft = (cx - pillW / 2f).coerceIn(12f, w - pillW - 12f)
+                pillTop = (targetRect.top - gap - pillH).coerceIn(12f, h - pillH - 12f)
+                tipX = cx.coerceIn(pillLeft + 16f, pillLeft + pillW - 16f)
+                tipY = targetRect.top.toFloat()
+            }
+        }
+
+        val pillRect = RectF(pillLeft, pillTop, pillLeft + pillW, pillTop + pillH)
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = bgColor
+            style = Paint.Style.FILL
+            setShadowLayer(textSizePx * 0.3f, 0f, textSizePx * 0.12f, Color.argb(110, 0, 0, 0))
+        }
+
+        // Pointer triangle
+        val tail = Path().apply {
+            val baseHalf = (textSizePx * 0.35f).coerceIn(8f, 24f)
+            when (pos) {
+                "bottom" -> {
+                    moveTo(tipX, tipY)
+                    lineTo(tipX - baseHalf, pillRect.top + 2f)
+                    lineTo(tipX + baseHalf, pillRect.top + 2f)
+                }
+                "left" -> {
+                    moveTo(tipX, tipY)
+                    lineTo(pillRect.right - 2f, tipY - baseHalf)
+                    lineTo(pillRect.right - 2f, tipY + baseHalf)
+                }
+                "right" -> {
+                    moveTo(tipX, tipY)
+                    lineTo(pillRect.left + 2f, tipY - baseHalf)
+                    lineTo(pillRect.left + 2f, tipY + baseHalf)
+                }
+                else -> {
+                    moveTo(tipX, tipY)
+                    lineTo(tipX - baseHalf, pillRect.bottom - 2f)
+                    lineTo(tipX + baseHalf, pillRect.bottom - 2f)
+                }
+            }
+            close()
+        }
+        canvas.drawPath(tail, bgPaint)
+        canvas.drawRoundRect(pillRect, pillH * 0.35f, pillH * 0.35f, bgPaint)
+        canvas.drawText(text, pillRect.left + padX, pillRect.top + padY - fm.ascent, txtPaint)
+
+        return StepOutcome(out, "Callout")
+    }
+
+    private fun applyCaptionBar(bitmap: Bitmap, step: ImageEditStep): StepOutcome {
+        val text = step.text?.trim().orEmpty()
+        if (text.isBlank()) return StepOutcome(bitmap, null)
+
+        val w = bitmap.width
+        val h = bitmap.height
+        val minDim = min(w, h).toFloat()
+        val position = step.position?.trim()?.lowercase(Locale.US) ?: "bottom"
+        val isTop = position.startsWith("top")
+        val mode = step.mode?.trim()?.lowercase(Locale.US) ?: "append"
+        val isOverlay = mode == "overlay"
+
+        val baseBg = resolveColorWithPalette(bitmap, step.background, "#111827".toColorInt())
+        val barColor = if (isOverlay) {
+            Color.argb(204, Color.red(baseBg), Color.green(baseBg), Color.blue(baseBg))
+        } else {
+            baseBg
+        }
+        val textColor = if (step.color.isNullOrBlank()) {
+            contrastingTextColor(baseBg)
+        } else {
+            resolveColorWithPalette(bitmap, step.color, Color.WHITE)
+        }
+
+        var textSizePx = step.size?.toFloat()?.coerceIn(14f, minDim * 0.2f)
+            ?: (minDim * 0.042f).coerceIn(20f, 120f)
+        val txtPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+            color = textColor
+            textSize = textSizePx
+            typeface = Typeface.DEFAULT_BOLD
+            textAlign = Paint.Align.CENTER
+        }
+
+        val lines = text.split('\n').map { it.trim() }.filter { it.isNotEmpty() }
+        if (lines.isEmpty()) return StepOutcome(bitmap, null)
+        val maxLineW = lines.maxOf { txtPaint.measureText(it) }
+        if (maxLineW > w * 0.90f && maxLineW > 0f) {
+            textSizePx *= (w * 0.90f) / maxLineW
+            txtPaint.textSize = textSizePx
+        }
+
+        val fm = txtPaint.fontMetrics
+        val lineH = (fm.descent - fm.ascent) * 1.2f
+        val padY = (textSizePx * 0.6f).coerceIn(14f, 64f)
+        val barH = (lineH * lines.size + padY * 2).roundToInt().coerceAtLeast(36)
+
+        val outH = if (isOverlay) h else (h + barH).coerceAtMost(MAX_OUTPUT_DIMENSION)
+        val out = createBitmap(w, outH, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+
+        val imgTop = if (!isOverlay && isTop) barH.toFloat() else 0f
+        canvas.drawBitmap(bitmap, 0f, imgTop, null)
+
+        val barTop = if (isTop) 0f else (outH - barH).toFloat()
+        val barPaint = Paint().apply { color = barColor }
+        canvas.drawRect(0f, barTop, w.toFloat(), barTop + barH, barPaint)
+
+        val startY = barTop + padY - fm.ascent
+        lines.forEachIndexed { idx, line ->
+            canvas.drawText(line, w / 2f, startY + idx * lineH, txtPaint)
+        }
+
+        return StepOutcome(out, "Caption bar")
+    }
+
+    // =========================================================================
+    // 6. Drop Shadow / Floating Card
+    // =========================================================================
+    private fun applyDropShadow(bitmap: Bitmap, step: ImageEditStep): StepOutcome {
+        val w = bitmap.width
+        val h = bitmap.height
+        val minDim = min(w, h).toFloat()
+
+        val cornerPct = (step.percent ?: 6f).coerceIn(0f, 30f)
+        val cornerR = minDim * (cornerPct / 100f)
+        val shadowRadius = (step.radius ?: (minDim * 0.035f).coerceIn(12f, 64f)).coerceIn(4f, 100f)
+        val offsetX = step.offsetX?.toFloat() ?: 0f
+        val offsetY = step.offsetY?.toFloat() ?: (shadowRadius * 0.55f)
+        val rawOpacity = step.opacity ?: 0.42f
+        val shadowAlpha = ((if (rawOpacity > 1f) rawOpacity / 100f else rawOpacity).coerceIn(0.05f, 0.9f) * 255f).roundToInt()
+
+        val pad = step.width ?: (shadowRadius * 2.2f + abs(offsetY)).roundToInt().coerceIn(24, 300)
+        val outW = (w + pad * 2).coerceAtMost(MAX_OUTPUT_DIMENSION)
+        val outH = (h + pad * 2).coerceAtMost(MAX_OUTPUT_DIMENSION)
+
+        val out = createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        val bgSpec = (step.background ?: "#F3F4F6").trim().lowercase(Locale.US)
+        var addedAlpha = false
+
+        when (bgSpec) {
+            "transparent", "none" -> {
+                out.setHasAlpha(true)
+                addedAlpha = true
+            }
+            "blur", "blurred" -> {
+                val blurred = renderEffectBlurOrFallback(bitmap, (minDim * 0.03f).coerceIn(12f, 40f))
+                val filterPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+                canvas.drawBitmap(blurred, null, Rect(0, 0, outW, outH), filterPaint)
+                blurred.recycle()
+            }
+            "gradient" -> {
+                val pal = Palette.from(bitmap).generate()
+                val c1 = pal.getLightMutedColor(pal.getDominantColor("#E2E8F0".toColorInt()))
+                val c2 = pal.getDarkMutedColor(pal.getVibrantColor("#CBD5E1".toColorInt()))
+                val gradPaint = Paint().apply {
+                    shader = LinearGradient(0f, 0f, outW.toFloat(), outH.toFloat(), c1, c2, Shader.TileMode.CLAMP)
+                }
+                canvas.drawRect(0f, 0f, outW.toFloat(), outH.toFloat(), gradPaint)
+            }
+            else -> {
+                val bgColor = resolveColorWithPalette(bitmap, bgSpec, "#F3F4F6".toColorInt())
+                canvas.drawColor(bgColor)
+                addedAlpha = Color.alpha(bgColor) < 255
+            }
+        }
+
+        // Draw soft blurred shadow using a rounded rect mask
+        val cardLeft = (outW - w) / 2f
+        val cardTop = (outH - h) / 2f
+        val shadowMask = createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+        val sc = Canvas(shadowMask)
+        val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(shadowAlpha, 0, 0, 0)
+        }
+        sc.drawRoundRect(
+            RectF(cardLeft + offsetX, cardTop + offsetY, cardLeft + w + offsetX, cardTop + h + offsetY),
+            cornerR, cornerR, maskPaint
+        )
+        val blurredShadow = renderEffectBlurOrFallback(shadowMask, shadowRadius)
+        shadowMask.recycle()
+        canvas.drawBitmap(blurredShadow, 0f, 0f, null)
+        blurredShadow.recycle()
+
+        // Draw rounded image card on top
+        val cardPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+            shader = BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
+                setLocalMatrix(Matrix().apply { setTranslate(cardLeft, cardTop) })
+            }
+        }
+        canvas.drawRoundRect(RectF(cardLeft, cardTop, cardLeft + w, cardTop + h), cornerR, cornerR, cardPaint)
+
+        return StepOutcome(out, "Floating card shadow", introducedAlpha = addedAlpha)
+    }
+
+    // =========================================================================
+    // 7. 256-Entry LUT Ops (gamma, levels, curves, posterize, solarize, threshold)
+    // =========================================================================
+    private fun applyRgbLut(bitmap: Bitmap, lut: IntArray, label: String): StepOutcome {
+        val w = bitmap.width
+        val h = bitmap.height
+        val count = w * h
+        val pixels = IntArray(count)
+        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+        for (i in 0 until count) {
+            val p = pixels[i]
+            val a = p and 0xFF000000.toInt()
+            if (a == 0) continue
+            val r = lut[(p ushr 16) and 0xFF]
+            val g = lut[(p ushr 8) and 0xFF]
+            val b = lut[p and 0xFF]
+            pixels[i] = a or (r shl 16) or (g shl 8) or b
+        }
+        val out = createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        out.setHasAlpha(bitmap.hasAlpha())
+        out.setPixels(pixels, 0, w, 0, 0, w, h)
+        return StepOutcome(out, label)
+    }
+
+    private fun applyGamma(bitmap: Bitmap, step: ImageEditStep): StepOutcome {
+        val g = (step.gamma ?: step.value?.toFloat() ?: 1.0f).coerceIn(0.2f, 5.0f)
+        if (abs(g - 1.0f) < 0.01f) return StepOutcome(bitmap, null)
+        val inv = 1.0 / g.toDouble()
+        val lut = IntArray(256) { v -> ((v / 255.0).pow(inv) * 255.0).roundToInt().coerceIn(0, 255) }
+        return applyRgbLut(bitmap, lut, "Gamma ${String.format(Locale.US, "%.2f", g)}")
+    }
+
+    private fun applyLevels(bitmap: Bitmap, step: ImageEditStep): StepOutcome {
+        val black = (step.blackPoint ?: 0).coerceIn(0, 250)
+        val white = (step.whitePoint ?: 255).coerceIn(black + 5, 255)
+        val g = (step.gamma ?: step.value?.toFloat() ?: 1.0f).coerceIn(0.2f, 5.0f)
+        val inv = 1.0 / g.toDouble()
+        val range = (white - black).toDouble()
+        val lut = IntArray(256) { v ->
+            val norm = ((v - black) / range).coerceIn(0.0, 1.0)
+            (norm.pow(inv) * 255.0).roundToInt().coerceIn(0, 255)
+        }
+        return applyRgbLut(bitmap, lut, "Levels ($black–$white)")
+    }
+
+    private fun applyCurves(bitmap: Bitmap, step: ImageEditStep): StepOutcome {
+        val mode = (step.mode ?: step.name)?.trim()?.lowercase(Locale.US) ?: "s_curve"
+        val s = (step.strength ?: step.intensity ?: step.value?.toFloat() ?: 0.6f).coerceIn(0.1f, 1.0f)
+        val lut = IntArray(256) { v ->
+            val x = v / 255.0
+            val y = when (mode) {
+                "fade", "film_matte", "matte" -> 0.12 * s + x * (1.0 - 0.18 * s)
+                "crush_blacks" -> (x - 0.08 * s).coerceAtLeast(0.0) / (1.0 - 0.08 * s)
+                "lift_shadows" -> x + s * 0.22 * (1.0 - x) * (1.0 - x)
+                "high_contrast" -> {
+                    val c = 1.0 + s * 1.4
+                    ((x - 0.5) * c + 0.5).coerceIn(0.0, 1.0)
+                }
+                else -> { // s_curve
+                    val smooth = x * x * (3.0 - 2.0 * x)
+                    x * (1.0 - s) + smooth * s
+                }
+            }
+            (y * 255.0).roundToInt().coerceIn(0, 255)
+        }
+        val pretty = mode.replace('_', ' ').replaceFirstChar { it.uppercaseChar() }
+        return applyRgbLut(bitmap, lut, "Curves: $pretty")
+    }
+
+    private fun applyPosterize(bitmap: Bitmap, step: ImageEditStep): StepOutcome {
+        val levels = (step.levels ?: step.value?.roundToInt() ?: 6).coerceIn(2, 32)
+        val stepSize = 255.0 / (levels - 1).toDouble()
+        val lut = IntArray(256) { v ->
+            val idx = ((v / 255.0) * (levels - 1)).roundToInt()
+            (idx * stepSize).roundToInt().coerceIn(0, 255)
+        }
+        return applyRgbLut(bitmap, lut, "Posterize ($levels levels)")
+    }
+
+    private fun applySolarize(bitmap: Bitmap, step: ImageEditStep): StepOutcome {
+        val thresh = (step.threshold ?: step.value?.roundToInt() ?: 128).coerceIn(0, 255)
+        val lut = IntArray(256) { v -> if (v >= thresh) 255 - v else v }
+        return applyRgbLut(bitmap, lut, "Solarize")
+    }
+
+    private fun applyThreshold(bitmap: Bitmap, step: ImageEditStep): StepOutcome {
+        val thresh = (step.threshold ?: step.value?.roundToInt() ?: 128).coerceIn(0, 255)
+        val w = bitmap.width
+        val h = bitmap.height
+        val count = w * h
+        val pixels = IntArray(count)
+        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+        for (i in 0 until count) {
+            val p = pixels[i]
+            val a = p and 0xFF000000.toInt()
+            if (a == 0) continue
+            val r = (p ushr 16) and 0xFF
+            val g = (p ushr 8) and 0xFF
+            val b = p and 0xFF
+            val luma = (r * 54 + g * 183 + b * 19) ushr 8
+            val outV = if (luma >= thresh) 255 else 0
+            pixels[i] = a or (outV shl 16) or (outV shl 8) or outV
+        }
+        val out = createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        out.setHasAlpha(bitmap.hasAlpha())
+        out.setPixels(pixels, 0, w, 0, 0, w, h)
+        return StepOutcome(out, "Threshold ($thresh)")
+    }
+
+    // =========================================================================
+    // 8. Edge-Seeded Flood-Fill Erase (Background Removal)
+    // =========================================================================
+    private fun applyFloodErase(bitmap: Bitmap, step: ImageEditStep): StepOutcome {
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w < 4 || h < 4) return StepOutcome(bitmap, null)
+
+        val tol = (step.tolerance ?: 32).coerceIn(1, 160)
+        val tolSq = tol * tol * 3
+        val feather = step.feather ?: true
+        val pixels = IntArray(w * h)
+        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+
+        val visited = BooleanArray(w * h)
+        val erased = BooleanArray(w * h)
+        val queue = ArrayDeque<Int>(w * 2 + h * 2)
+
+        fun colorDistSq(c1: Int, c2: Int): Int {
+            val dr = ((c1 ushr 16) and 0xFF) - ((c2 ushr 16) and 0xFF)
+            val dg = ((c1 ushr 8) and 0xFF) - ((c2 ushr 8) and 0xFF)
+            val db = (c1 and 0xFF) - (c2 and 0xFF)
+            return dr * dr + dg * dg + db * db
+        }
+
+        // Seed from all 4 edges (using each corner/edge pixel as local background reference)
+        val refColor = pixels[0]
+        fun trySeed(idx: Int) {
+            if (!visited[idx] && colorDistSq(pixels[idx], refColor) <= tolSq * 2) {
+                visited[idx] = true
+                queue.addLast(idx)
+            }
+        }
+        for (x in 0 until w) {
+            trySeed(x)
+            trySeed((h - 1) * w + x)
+        }
+        for (y in 1 until h - 1) {
+            trySeed(y * w)
+            trySeed(y * w + (w - 1))
+        }
+
+        while (queue.isNotEmpty()) {
+            val idx = queue.removeFirst()
+            erased[idx] = true
+            val px = idx % w
+            val py = idx / w
+            val cur = pixels[idx]
+
+            fun visitNeighbor(nx: Int, ny: Int) {
+                if (nx !in 0..<w || ny < 0 || ny >= h) return
+                val nIdx = ny * w + nx
+                if (visited[nIdx]) return
+                val nc = pixels[nIdx]
+                if (colorDistSq(nc, refColor) <= tolSq || colorDistSq(nc, cur) <= tolSq / 2) {
+                    visited[nIdx] = true
+                    queue.addLast(nIdx)
+                }
+            }
+            visitNeighbor(px - 1, py)
+            visitNeighbor(px + 1, py)
+            visitNeighbor(px, py - 1)
+            visitNeighbor(px, py + 1)
+        }
+
+        for (i in pixels.indices) {
+            if (erased[i]) {
+                pixels[i] = 0
+            } else if (feather) {
+                val px = i % w
+                val py = i / w
+                var erasedNeighbors = 0
+                if (px > 0 && erased[i - 1]) erasedNeighbors++
+                if (px < w - 1 && erased[i + 1]) erasedNeighbors++
+                if (py > 0 && erased[i - w]) erasedNeighbors++
+                if (py < h - 1 && erased[i + w]) erasedNeighbors++
+                if (erasedNeighbors > 0) {
+                    val a = (pixels[i] ushr 24) and 0xFF
+                    val newA = (a * (1f - erasedNeighbors * 0.18f)).roundToInt().coerceIn(0, 255)
+                    pixels[i] = (newA shl 24) or (pixels[i] and 0x00FFFFFF)
+                }
+            }
+        }
+
+        val out = createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        out.setHasAlpha(true)
+        out.setPixels(pixels, 0, w, 0, 0, w, h)
+        return StepOutcome(out, "Flood-fill bg erase", introducedAlpha = true)
+    }
+
+    // =========================================================================
+    // 9. AndroidX Palette (Swatch Strip + Auto-Matching Color Keywords)
+    // =========================================================================
+    private fun applyPaletteStrip(bitmap: Bitmap, step: ImageEditStep): StepOutcome {
+        val count = (step.count ?: 5).coerceIn(3, 8)
+        val pos = step.position?.trim()?.lowercase(Locale.US) ?: "bottom"
+        val isRight = pos == "right"
+        val bgColor = resolveColorWithPalette(bitmap, step.background, Color.WHITE)
+
+        val palette = Palette.from(bitmap).maximumColorCount(16).generate()
+        val ordered = listOfNotNull(
+            palette.vibrantSwatch,
+            palette.lightVibrantSwatch,
+            palette.darkVibrantSwatch,
+            palette.mutedSwatch,
+            palette.lightMutedSwatch,
+            palette.darkMutedSwatch,
+            palette.dominantSwatch
+        ).distinctBy { it.rgb }.toMutableList()
+
+        if (ordered.size < count) {
+            for (sw in palette.swatches.sortedByDescending { it.population }) {
+                if (ordered.none { it.rgb == sw.rgb }) ordered.add(sw)
+                if (ordered.size >= count) break
+            }
+        }
+        val swatches = ordered.take(count)
+        if (swatches.isEmpty()) return StepOutcome(bitmap, null)
+
+        val w = bitmap.width
+        val h = bitmap.height
+        val stripThick = (min(w, h) * 0.16f).roundToInt().coerceIn(72, 240)
+        val outW = if (isRight) (w + stripThick).coerceAtMost(MAX_OUTPUT_DIMENSION) else w
+        val outH = if (isRight) h else (h + stripThick).coerceAtMost(MAX_OUTPUT_DIMENSION)
+
+        val out = createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        canvas.drawColor(bgColor)
+        canvas.drawBitmap(bitmap, 0f, 0f, null)
+
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+            typeface = Typeface.MONOSPACE
+            textAlign = Paint.Align.CENTER
+            textSize = (stripThick * 0.18f).coerceIn(12f, 32f)
+        }
+        val fm = textPaint.fontMetrics
+
+        swatches.forEachIndexed { idx, sw ->
+            val rect = if (isRight) {
+                val cellH = h.toFloat() / swatches.size
+                RectF(w.toFloat(), idx * cellH, outW.toFloat(), (idx + 1) * cellH)
+            } else {
+                val cellW = w.toFloat() / swatches.size
+                RectF(idx * cellW, h.toFloat(), (idx + 1) * cellW, outH.toFloat())
+            }
+            paint.color = sw.rgb
+            canvas.drawRect(rect, paint)
+
+            val hex = String.format(Locale.US, "#%06X", sw.rgb and 0xFFFFFF)
+            textPaint.color = contrastingTextColor(sw.rgb)
+            val tx = rect.centerX()
+            val ty = rect.centerY() - (fm.ascent + fm.descent) / 2f
+            canvas.drawText(hex, tx, ty, textPaint)
+        }
+
+        return StepOutcome(out, "Palette strip (${swatches.size} colors)")
+    }
+
+    /** Resolves hex color OR Palette keywords ("palette", "palette_vibrant", "palette_muted", "palette_dark", "palette_light"). */
+    private fun resolveColorWithPalette(bitmap: Bitmap, raw: String?, defaultColor: Int): Int {
+        val s = raw?.trim()?.lowercase(Locale.US) ?: return defaultColor
+        if (s == "palette" || s == "auto" || s.startsWith("palette_")) {
+            val pal = Palette.from(bitmap).generate()
+            return when (s) {
+                "palette_vibrant" -> pal.getVibrantColor(pal.getDominantColor(defaultColor))
+                "palette_muted" -> pal.getMutedColor(pal.getDominantColor(defaultColor))
+                "palette_dark" -> pal.getDarkMutedColor(pal.getDarkVibrantColor(pal.getDominantColor(defaultColor)))
+                "palette_light" -> pal.getLightMutedColor(pal.getLightVibrantColor(pal.getDominantColor(defaultColor)))
+                else -> pal.getDominantColor(pal.getVibrantColor(defaultColor))
+            }
+        }
+        return parseColorOrDefault(raw, defaultColor)
+    }
+
+    private fun contrastingTextColor(bgColor: Int): Int {
+        val r = Color.red(bgColor)
+        val g = Color.green(bgColor)
+        val b = Color.blue(bgColor)
+        val luma = 0.2126 * r + 0.7152 * g + 0.0722 * b
+        return if (luma > 145.0) Color.BLACK else Color.WHITE
     }
 
 
