@@ -1,0 +1,2 @@
+- Fixed help screen not displaying properly
+- Tap the LAN or cloud icon in the share target screen, and a bubble displays your currently set model info.

@@ -10,7 +10,6 @@ import android.graphics.Color
 import android.graphics.ImageDecoder
 import android.graphics.Matrix
 import android.graphics.Typeface
-import androidx.exifinterface.media.ExifInterface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -26,15 +25,19 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.PopupWindow
 import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.content.res.ResourcesCompat
+import androidx.core.graphics.drawable.toDrawable
+import androidx.core.graphics.scale
 import androidx.core.graphics.toColorInt
 import androidx.core.view.updateLayoutParams
 import androidx.core.widget.NestedScrollView
 import androidx.core.widget.doAfterTextChanged
+import androidx.exifinterface.media.ExifInterface
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.bottomsheet.BottomSheetBehavior
@@ -53,7 +56,6 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import kotlin.math.max
-import androidx.core.graphics.scale
 
 /**
  * Share target ("Image Query") for a single shared image.
@@ -75,6 +77,9 @@ class ImageQueryActivity : AppCompatActivity() {
 
     private lateinit var vm: ChatViewModel
     private lateinit var prefs: SharedPreferencesHelper
+    private var infoPopup: PopupWindow? = null
+    private var dismissPopupRunnable: Runnable? = null
+
     private lateinit var markwon: Markwon
     private var sheetDialog: BottomSheetDialog? = null
     private var activeJob: Job? = null
@@ -208,6 +213,9 @@ class ImageQueryActivity : AppCompatActivity() {
         btnClose = view.findViewById(R.id.btnClose)
 
         updateProviderModeIcon(prefs.getUtilityProviderAiTools())
+        providerModeIcon.setOnClickListener {
+            showProviderInfoBubble(it)
+        }
 
         sheetTitleText.typeface = typeface ?: Typeface.DEFAULT
         sheetTitleText.textSize = 18f * fontScale / 100f
@@ -529,6 +537,76 @@ class ImageQueryActivity : AppCompatActivity() {
         } else {
             "Using Cloud (OpenRouter) utility model"
         }
+    }
+    private fun showProviderInfoBubble(anchor: View) {
+        // If already showing, dismiss it (acts as a toggle on re-tap)
+        infoPopup?.let {
+            dismissProviderInfoBubble()
+            return
+        }
+
+        val provider = prefs.getUtilityProviderAiTools()
+        val isLan = provider == SharedPreferencesHelper.UTILITY_PROVIDER_LAN
+
+        val apiId = if (isLan) {
+            prefs.getUtilityModelLan().trim().ifBlank {
+                vm.activeChatModel.value?.takeIf { it.isNotBlank() } ?: "Not configured"
+            }
+        } else {
+            prefs.getUtilityModelOrDefault()
+        }
+
+        val displayName = vm.getModelDisplayName(apiId)
+        val reasoningText = if (prefs.getUtilityReasoningAiTools()) "On" else "Off"
+
+        val popupView = layoutInflater.inflate(R.layout.popup_provider_info, null)
+        val infoText = popupView.findViewById<TextView>(R.id.popupInfoText)
+        infoText.typeface = typeface ?: Typeface.DEFAULT
+        infoText.text = "Model: $displayName\n\nModel API identifier: $apiId\n\nReason: $reasoningText"
+
+
+        val popup = PopupWindow(
+            popupView,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            true // focusable = true lets tap-outside dismiss it automatically
+        ).apply {
+            isOutsideTouchable = true
+            setBackgroundDrawable(Color.TRANSPARENT.toDrawable())
+            elevation = 8f * resources.displayMetrics.density
+            animationStyle = android.R.style.Animation_Dialog // subtle fade/scale
+        }
+
+        // Measure so we can right-align the bubble under the top-right icon
+        popupView.measure(
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+        )
+        val xOffset = anchor.width - popupView.measuredWidth
+        val yOffset = (6 * resources.displayMetrics.density).toInt()
+
+        popup.setOnDismissListener {
+            dismissPopupRunnable?.let { anchor.removeCallbacks(it) }
+            dismissPopupRunnable = null
+            infoPopup = null
+        }
+
+        infoPopup = popup
+        popup.showAsDropDown(anchor, xOffset, yOffset)
+
+        // Auto-dismiss after 4 seconds
+        val runnable = Runnable { dismissProviderInfoBubble() }
+        dismissPopupRunnable = runnable
+        anchor.postDelayed(runnable, 4000L)
+    }
+
+    private fun dismissProviderInfoBubble() {
+        dismissPopupRunnable?.let {
+            if (::providerModeIcon.isInitialized) providerModeIcon.removeCallbacks(it)
+        }
+        dismissPopupRunnable = null
+        infoPopup?.dismiss()
+        infoPopup = null
     }
 
     private fun cleanAiOutput(rawText: String?): String? {

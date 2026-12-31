@@ -57,13 +57,13 @@
 
             <ImageView
                 android:id="@+id/providerModeIcon"
-                android:layout_width="20dp"
-                android:layout_height="20dp"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:padding="6dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:layout_gravity="end|center_vertical"
-                android:layout_marginEnd="4dp"
-                android:contentDescription="Utility model mode"
-             />
+                android:contentDescription="Utility model mode" />
+
         </FrameLayout>
 
         <!-- Shared text preview (truncated, hidden once user picks an action) -->
