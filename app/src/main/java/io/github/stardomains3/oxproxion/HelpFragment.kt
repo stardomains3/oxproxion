@@ -7,7 +7,6 @@ import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
 import android.text.Spannable
-import android.text.SpannableString
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.TextPaint
@@ -16,13 +15,19 @@ import android.text.style.ClickableSpan
 import android.text.style.ImageSpan
 import android.text.style.URLSpan
 import android.text.util.Linkify
+import android.util.TypedValue
 import android.view.View
+import android.view.ViewGroup
+import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.core.content.res.ResourcesCompat
+import androidx.core.net.toUri
+import androidx.core.widget.NestedScrollView
 import androidx.fragment.app.Fragment
 import com.google.android.material.appbar.MaterialToolbar
 import io.noties.markwon.AbstractMarkwonPlugin
@@ -34,7 +39,6 @@ import io.noties.markwon.html.HtmlPlugin
 import io.noties.markwon.image.coil.CoilImagesPlugin
 import io.noties.markwon.linkify.LinkifyPlugin
 import kotlin.math.roundToInt
-import androidx.core.net.toUri
 
 class HelpFragment : Fragment(R.layout.fragment_help) {
     private lateinit var folderPickerLauncher: ActivityResultLauncher<Uri?>
@@ -104,7 +108,7 @@ class HelpFragment : Fragment(R.layout.fragment_help) {
             "backtoapp" to R.drawable.backtoapp
         )
 
-        val iconSpans: Map<String, ImageSpan> = icons.mapValues { (_, resId) ->
+        val iconSpans: Map<String, ImageSpan> = icons.mapValues { [_, resId] ->
             val drawable = ContextCompat.getDrawable(requireContext(), resId)!!.mutate().apply {
                 setBounds(0, 0, dp24, dp24)
             }
@@ -403,8 +407,8 @@ class HelpFragment : Fragment(R.layout.fragment_help) {
             
             ## Utility Model Settings
             
-             *   Set the specific model and route (OpenRouter or LAN) for specific utility functions; AI Tools/Image Query/Image Edit share target functions, chat title generation, and spell/grammar checks(prompt correction and context menu "Fix with oxproxion".)
-             *   Enable reasoning or not here too(reasoning not shown for these functions.)
+             *   Set the specific model and route (OpenRouter or LAN) for specific utility functions; AI Tools/Image Query/Image Edit share target functions, chat title generation, and spell/grammar checks(prompt correction and context menu "Fix with oxproxion". For Image Query/Image Edit to work the model must be a vision capable model.)
+             *   Enable reasoning or not here too (reasoning content not shown for these functions.)
         
             ## Advanced Reasoning Settings
             
@@ -656,10 +660,29 @@ class HelpFragment : Fragment(R.layout.fragment_help) {
             
         """.trimIndent()
 
-        markwon.setMarkdown(helpContentTextView, markdownContent)
+        // Add a "Back to Contents" link directly under every ## and ### heading.
+        val markdownWithBackLinks = markdownContent.replace(
+            Regex("(?m)^[ \\t]*(#{2,3}[ \\t]+.+?)[ \\t]*$")
+        ) { match ->
+            "${match.groupValues[1]}\n\n[↑ Back to Contents](#back-to-toc)"
+        }
+        markwon.setMarkdown(helpContentTextView, markdownWithBackLinks)
+
+        // Build a native Android table of contents above the help text with links to
+        // all ## and ### sections. Each row scrolls directly to the rendered heading.
+        val sections = Regex("(?m)^[ \\t]*(#{2,3})[ \\t]+(.+?)[ \\t]*$")
+            .findAll(markdownContent)
+            .map { it.groupValues[2].trim() to it.groupValues[1].length }
+            .toList()
+        val tocContainerView = addNativeTableOfContents(
+            helpContentTextView,
+            sections,
+            typeface
+        )
+
         val text = helpContentTextView.text
         val spannable1 = SpannableStringBuilder(text)
-        iconSpans.forEach { (name, span) ->
+        iconSpans.forEach { [name, span] ->
             val placeholder = "{{$name}}"
             var start = 0
             while (true) {
@@ -702,10 +725,167 @@ class HelpFragment : Fragment(R.layout.fragment_help) {
                 spannable.setSpan(clickableSpan, start, end, flags)
             }
         }
+        // Handle the "Back to Contents" links inserted under each heading.
+        val backLinkSpans = spannable.getSpans(0, spannable.length, URLSpan::class.java)
+        for (urlSpan in backLinkSpans) {
+            if (urlSpan.url == "#back-to-toc") {
+                val start = spannable.getSpanStart(urlSpan)
+                val end = spannable.getSpanEnd(urlSpan)
+                val flags = spannable.getSpanFlags(urlSpan)
+                spannable.removeSpan(urlSpan)
+                spannable.setSpan(object : ClickableSpan() {
+                    override fun onClick(widget: View) {
+                        tocContainerView?.let { scrollToView(helpContentTextView, it) }
+                    }
+
+                    override fun updateDrawState(ds: TextPaint) {
+                        super.updateDrawState(ds)
+                        ds.color = ContextCompat.getColor(requireContext(), android.R.color.holo_blue_dark)
+                        ds.isUnderlineText = true
+                    }
+                }, start, end, flags)
+            }
+        }
+
         helpContentTextView.text = spannable
+        helpContentTextView.movementMethod = LinkMovementMethod.getInstance()
         helpContentTextView.isClickable = true
 
     }
+    private fun addNativeTableOfContents(
+        contentTextView: TextView,
+        sections: List<Pair<String, Int>>,
+        typeface: Typeface?
+    ): LinearLayout? {
+        val originalParent = contentTextView.parent as? ViewGroup ?: return null
+        val context = contentTextView.context
+        val density = resources.displayMetrics.density
+        fun dp(value: Int) = (value * density).roundToInt()
+
+        val tocContainer = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(8), dp(16), dp(16))
+        }
+
+        val header = TextView(context).apply {
+            text = "Contents"
+            textSize = 20f
+            setTypeface(typeface, Typeface.BOLD)
+            setPadding(0, 0, 0, dp(8))
+        }
+        tocContainer.addView(header)
+
+        val outValue = TypedValue()
+        context.theme.resolveAttribute(android.R.attr.selectableItemBackground, outValue, true)
+
+        sections.forEach { [title, level] ->
+            val isSubsection = level >= 3
+            val item = TextView(context).apply {
+                text = if (isSubsection) "•  $title" else title
+                textSize = if (isSubsection) 15f else 16f
+                setTypeface(typeface, if (isSubsection) Typeface.NORMAL else Typeface.BOLD)
+                setTextColor(ContextCompat.getColor(context, android.R.color.holo_blue_dark))
+                setBackgroundResource(outValue.resourceId)
+                val startPadding = if (isSubsection) dp(28) else dp(8)
+                setPadding(startPadding, dp(8), dp(8), dp(8))
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    scrollToHeading(contentTextView, title)
+                }
+            }
+            tocContainer.addView(item)
+        }
+
+        val index = originalParent.indexOfChild(contentTextView)
+        if (originalParent is LinearLayout) {
+            originalParent.addView(
+                tocContainer,
+                index,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            )
+        } else {
+            // If the TextView is a direct child of a ScrollView, wrap both in a vertical LinearLayout.
+            val originalParams = contentTextView.layoutParams
+            originalParent.removeView(contentTextView)
+            val wrapper = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(tocContainer)
+                addView(contentTextView)
+            }
+            originalParent.addView(wrapper, index, originalParams)
+        }
+        return tocContainer
+    }
+
+    private fun scrollToView(anchorView: View, targetView: View) {
+        anchorView.post {
+            var scroller: View? = anchorView.parent as? View
+            while (scroller != null &&
+                scroller !is ScrollView &&
+                scroller !is NestedScrollView
+            ) {
+                scroller = scroller.parent as? View
+            }
+            val scrollView = scroller ?: return@post
+
+            var targetY = 0
+            var current: View = targetView
+            while (current.parent is View && current.parent !== scrollView) {
+                targetY += current.top
+                current = current.parent as View
+            }
+            targetY += current.top
+
+            when (scrollView) {
+                is NestedScrollView -> scrollView.smoothScrollTo(0, targetY.coerceAtLeast(0))
+                is ScrollView -> scrollView.smoothScrollTo(0, targetY.coerceAtLeast(0))
+            }
+        }
+    }
+
+    private fun scrollToHeading(contentTextView: TextView, headingTitle: String) {
+        val fullText = contentTextView.text ?: return
+        var offset = fullText.indexOf(headingTitle)
+        // Prefer an occurrence at the start of a line (the heading itself, not a mention).
+        while (offset > 0 && fullText[offset - 1] != '\n') {
+            offset = fullText.indexOf(headingTitle, offset + 1)
+        }
+        if (offset < 0) return
+
+        contentTextView.post {
+            val layout = contentTextView.layout ?: return@post
+            val line = layout.getLineForOffset(offset)
+            var targetY = contentTextView.paddingTop + layout.getLineTop(line)
+
+            var scrollParent: View? = contentTextView.parent as? View
+            while (scrollParent != null &&
+                scrollParent !is ScrollView &&
+                scrollParent !is NestedScrollView
+            ) {
+                scrollParent = scrollParent.parent as? View
+            }
+
+            val scroller = scrollParent ?: return@post
+            var current: View = contentTextView
+            while (current.parent is View && current.parent !== scroller) {
+                targetY += current.top
+                current = current.parent as View
+            }
+            targetY += current.top
+            val topPadding = (16 * resources.displayMetrics.density).roundToInt()
+            val destination = (targetY - topPadding).coerceAtLeast(0)
+
+            when (scroller) {
+                is NestedScrollView -> scroller.smoothScrollTo(0, destination)
+                is ScrollView -> scroller.smoothScrollTo(0, destination)
+            }
+        }
+    }
+
     // Add this helper function (e.g., in your Activity/Fragment or a Utils class)
     private fun getAppVersionName(context: Context): String {
         return try {

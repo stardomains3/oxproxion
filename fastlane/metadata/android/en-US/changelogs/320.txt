@@ -1,0 +1,1 @@
+- Enhanced Help with clickable table of contents links.
