@@ -1,0 +1,1 @@
+- Fix for Image Edit and Image Query buttons squishing when the prompt gets long.

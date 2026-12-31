@@ -223,7 +223,9 @@ class ImageQueryActivity : AppCompatActivity() {
                     InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or
                     InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
         promptEditText.setHorizontallyScrolling(false)
-        promptEditText.maxLines = 8
+        // Single scroll surface (promptScrollView): let the prompt grow and scroll the
+        // preview off-screen instead of nesting a scrolling EditText inside the ScrollView.
+        promptEditText.maxLines = Int.MAX_VALUE
 
         // Load thumbnail preview off the main thread from the cached copy
         lifecycleScope.launch {

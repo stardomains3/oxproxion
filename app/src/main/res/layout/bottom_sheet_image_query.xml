@@ -52,61 +52,74 @@
                 android:layout_marginEnd="4dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:contentDescription="Utility model mode"
-               />
+                />
         </FrameLayout>
 
         <!-- Prompt input state -->
-        <LinearLayout
+        <io.github.stardomains3.oxproxion.PinnedFooterLinearLayout
             android:id="@+id/promptContainer"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical">
+            android:layout_height="wrap_content">
 
-            <!-- Shared image thumbnail preview -->
-            <com.google.android.material.card.MaterialCardView
-                android:id="@+id/imagePreviewCard"
-                android:layout_width="72dp"
-                android:layout_height="72dp"
-                android:layout_gravity="center_horizontal"
-                android:layout_marginBottom="12dp"
-                app:cardBackgroundColor="?attr/colorSurface"
-                app:cardCornerRadius="12dp"
-                app:cardElevation="0dp">
-
-                <ImageView
-                    android:id="@+id/imagePreview"
-                    android:layout_width="match_parent"
-                    android:layout_height="match_parent"
-                    android:contentDescription="Shared image preview"
-                    android:scaleType="centerCrop" />
-            </com.google.android.material.card.MaterialCardView>
-
-            <!-- Prompt input field -->
-            <com.google.android.material.textfield.TextInputLayout
-                android:id="@+id/promptInputLayout"
-                style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox"
+            <androidx.core.widget.NestedScrollView
+                android:id="@+id/promptScrollView"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:hint="What do you want to ask about this image?"
-                app:boxBackgroundColor="?attr/colorSurface"
-                app:boxCornerRadiusBottomEnd="16dp"
-                app:boxCornerRadiusBottomStart="16dp"
-                app:boxCornerRadiusTopEnd="16dp"
-                app:boxCornerRadiusTopStart="16dp"
-                app:boxStrokeColor="@color/chestnut">
+                android:fadeScrollbars="true"
+                android:scrollbars="vertical">
 
-                <com.google.android.material.textfield.TextInputEditText
-                    android:id="@+id/promptEditText"
+                <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:gravity="top|start"
-                    android:imeOptions="actionSend"
-                    android:inputType="textCapSentences|textMultiLine"
-                    android:maxLines="5"
-                    android:minLines="2"
-                    android:textColor="?android:attr/textColorPrimary"
-                    android:textSize="16sp" />
-            </com.google.android.material.textfield.TextInputLayout>
+                    android:orientation="vertical">
+
+                    <!-- Shared image thumbnail preview -->
+                    <com.google.android.material.card.MaterialCardView
+                        android:id="@+id/imagePreviewCard"
+                        android:layout_width="72dp"
+                        android:layout_height="72dp"
+                        android:layout_gravity="center_horizontal"
+                        android:layout_marginBottom="12dp"
+                        app:cardBackgroundColor="?attr/colorSurface"
+                        app:cardCornerRadius="12dp"
+                        app:cardElevation="0dp">
+
+                        <ImageView
+                            android:id="@+id/imagePreview"
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent"
+                            android:contentDescription="Shared image preview"
+                            android:scaleType="centerCrop" />
+                    </com.google.android.material.card.MaterialCardView>
+
+                    <!-- Prompt input field -->
+                    <com.google.android.material.textfield.TextInputLayout
+                        android:id="@+id/promptInputLayout"
+                        style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:hint="What do you want to ask about this image?"
+                        app:boxBackgroundColor="?attr/colorSurface"
+                        app:boxCornerRadiusBottomEnd="16dp"
+                        app:boxCornerRadiusBottomStart="16dp"
+                        app:boxCornerRadiusTopEnd="16dp"
+                        app:boxCornerRadiusTopStart="16dp"
+                        app:boxStrokeColor="@color/chestnut">
+
+                        <com.google.android.material.textfield.TextInputEditText
+                            android:id="@+id/promptEditText"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="top|start"
+                            android:imeOptions="actionNone"
+                            android:inputType="textCapSentences|textMultiLine"
+                            android:minLines="2"
+                            android:textColor="?android:attr/textColorPrimary"
+                            android:textSize="16sp" />
+                    </com.google.android.material.textfield.TextInputLayout>
+
+                </LinearLayout>
+            </androidx.core.widget.NestedScrollView>
 
             <!-- Cancel / Send buttons -->
             <LinearLayout
@@ -141,7 +154,7 @@
                     app:strokeColor="@color/chestnut"
                     app:strokeWidth="1dp" />
             </LinearLayout>
-        </LinearLayout>
+        </io.github.stardomains3.oxproxion.PinnedFooterLinearLayout>
 
         <!-- Loading state -->
         <LinearLayout
@@ -184,11 +197,10 @@
         </LinearLayout>
 
         <!-- Result / Error state -->
-        <LinearLayout
+        <io.github.stardomains3.oxproxion.PinnedFooterLinearLayout
             android:id="@+id/resultContainer"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="vertical"
             android:visibility="gone">
 
             <androidx.core.widget.NestedScrollView
@@ -243,7 +255,7 @@
                     app:strokeColor="@color/chestnut"
                     app:strokeWidth="1dp" />
             </LinearLayout>
-        </LinearLayout>
+        </io.github.stardomains3.oxproxion.PinnedFooterLinearLayout>
 
     </LinearLayout>
 </com.google.android.material.card.MaterialCardView>

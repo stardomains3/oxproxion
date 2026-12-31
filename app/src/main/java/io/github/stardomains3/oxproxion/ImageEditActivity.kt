@@ -233,7 +233,9 @@ class ImageEditActivity : AppCompatActivity() {
                     InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or
                     InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
         promptEditText.setHorizontallyScrolling(false)
-        promptEditText.maxLines = 10
+        // Single scroll surface (promptScrollView): let the prompt grow and scroll the
+        // metadata off-screen instead of nesting a scrolling EditText inside the ScrollView.
+        promptEditText.maxLines = Int.MAX_VALUE
 
 
         // Copy shared image + extract thumbnail/metadata immediately on IO thread (non-blocking UI)

@@ -55,84 +55,97 @@
         </FrameLayout>
 
         <!-- Prompt input state -->
-        <LinearLayout
+        <io.github.stardomains3.oxproxion.PinnedFooterLinearLayout
             android:id="@+id/promptContainer"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical">
+            android:layout_height="wrap_content">
 
-            <!-- Thumbnail + metadata summary card -->
-            <com.google.android.material.card.MaterialCardView
-                android:id="@+id/metadataCard"
+            <androidx.core.widget.NestedScrollView
+                android:id="@+id/promptScrollView"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginBottom="12dp"
-                app:cardBackgroundColor="?attr/colorSurface"
-                app:cardCornerRadius="16dp"
-                app:cardElevation="0dp">
+                android:fadeScrollbars="true"
+                android:scrollbars="vertical">
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:padding="10dp">
+                    android:orientation="vertical">
 
+                    <!-- Thumbnail + metadata summary card -->
                     <com.google.android.material.card.MaterialCardView
-                        android:id="@+id/imagePreviewCard"
-                        android:layout_width="76dp"
-                        android:layout_height="76dp"
-                        app:cardBackgroundColor="?attr/colorSurfaceVariant"
-                        app:cardCornerRadius="12dp"
+                        android:id="@+id/metadataCard"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginBottom="12dp"
+                        app:cardBackgroundColor="?attr/colorSurface"
+                        app:cardCornerRadius="16dp"
                         app:cardElevation="0dp">
 
-                        <ImageView
-                            android:id="@+id/imagePreview"
+                        <LinearLayout
                             android:layout_width="match_parent"
-                            android:layout_height="match_parent"
-                            android:contentDescription="Shared image preview"
-                            android:scaleType="centerCrop" />
+                            android:layout_height="wrap_content"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal"
+                            android:padding="10dp">
+
+                            <com.google.android.material.card.MaterialCardView
+                                android:id="@+id/imagePreviewCard"
+                                android:layout_width="76dp"
+                                android:layout_height="76dp"
+                                app:cardBackgroundColor="?attr/colorSurfaceVariant"
+                                app:cardCornerRadius="12dp"
+                                app:cardElevation="0dp">
+
+                                <ImageView
+                                    android:id="@+id/imagePreview"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="match_parent"
+                                    android:contentDescription="Shared image preview"
+                                    android:scaleType="centerCrop" />
+                            </com.google.android.material.card.MaterialCardView>
+
+                            <TextView
+                                android:id="@+id/metadataText"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="12dp"
+                                android:layout_weight="1"
+                                android:lineSpacingExtra="2dp"
+                                android:text="Reading image details..."
+                                android:textColor="?android:attr/textColorSecondary"
+                                android:textSize="13sp" />
+                        </LinearLayout>
                     </com.google.android.material.card.MaterialCardView>
 
-                    <TextView
-                        android:id="@+id/metadataText"
-                        android:layout_width="0dp"
+                    <!-- Edit instruction input field -->
+                    <com.google.android.material.textfield.TextInputLayout
+                        android:id="@+id/promptInputLayout"
+                        style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginStart="12dp"
-                        android:layout_weight="1"
-                        android:lineSpacingExtra="2dp"
-                        android:text="Reading image details..."
-                        android:textColor="?android:attr/textColorSecondary"
-                        android:textSize="13sp" />
+                        android:hint="What do you want to do with this image?"
+                        app:boxBackgroundColor="?attr/colorSurface"
+                        app:boxCornerRadiusBottomEnd="16dp"
+                        app:boxCornerRadiusBottomStart="16dp"
+                        app:boxCornerRadiusTopEnd="16dp"
+                        app:boxCornerRadiusTopStart="16dp"
+                        app:boxStrokeColor="@color/chestnut">
+
+                        <com.google.android.material.textfield.TextInputEditText
+                            android:id="@+id/promptEditText"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="top|start"
+                            android:imeOptions="actionNone"
+                            android:inputType="textCapSentences|textMultiLine"
+                            android:minLines="2"
+                            android:textColor="?android:attr/textColorPrimary"
+                            android:textSize="16sp" />
+                    </com.google.android.material.textfield.TextInputLayout>
+
                 </LinearLayout>
-            </com.google.android.material.card.MaterialCardView>
-
-            <!-- Edit instruction input field -->
-            <com.google.android.material.textfield.TextInputLayout
-                android:id="@+id/promptInputLayout"
-                style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:hint="What do you want to do with this image?"
-                app:boxBackgroundColor="?attr/colorSurface"
-                app:boxCornerRadiusBottomEnd="16dp"
-                app:boxCornerRadiusBottomStart="16dp"
-                app:boxCornerRadiusTopEnd="16dp"
-                app:boxCornerRadiusTopStart="16dp"
-                app:boxStrokeColor="@color/chestnut">
-
-                <com.google.android.material.textfield.TextInputEditText
-                    android:id="@+id/promptEditText"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:gravity="top|start"
-                    android:imeOptions="actionSend"
-                    android:inputType="textCapSentences|textMultiLine"
-                    android:maxLines="5"
-                    android:minLines="2"
-                    android:textColor="?android:attr/textColorPrimary"
-                    android:textSize="16sp" />
-            </com.google.android.material.textfield.TextInputLayout>
+            </androidx.core.widget.NestedScrollView>
 
             <!-- Cancel / Apply buttons -->
             <LinearLayout
@@ -167,7 +180,7 @@
                     app:strokeColor="@color/chestnut"
                     app:strokeWidth="1dp" />
             </LinearLayout>
-        </LinearLayout>
+        </io.github.stardomains3.oxproxion.PinnedFooterLinearLayout>
 
         <!-- Loading state -->
         <LinearLayout
@@ -210,11 +223,10 @@
         </LinearLayout>
 
         <!-- Result / Done / Error state -->
-        <LinearLayout
+        <io.github.stardomains3.oxproxion.PinnedFooterLinearLayout
             android:id="@+id/resultContainer"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="vertical"
             android:visibility="gone">
 
             <!-- Edited image preview (shown on Done, hidden on Error) -->
@@ -258,64 +270,71 @@
                     android:textSize="15sp" />
             </androidx.core.widget.NestedScrollView>
 
-            <!-- View / Open Folder row (hidden on error) -->
+            <!-- Result actions footer (measured first so buttons stay visible) -->
             <LinearLayout
-                android:id="@+id/doneActionsRow"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="16dp"
-                android:orientation="horizontal">
+                android:orientation="vertical">
+
+                <!-- View / Open Folder row (hidden on error) -->
+                <LinearLayout
+                    android:id="@+id/doneActionsRow"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="16dp"
+                    android:orientation="horizontal">
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnViewImage"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="View"
+                        android:textColor="?android:attr/textColorPrimary"
+                        app:backgroundTint="?attr/colorSurface"
+                        app:strokeColor="@color/chestnut"
+                        app:strokeWidth="1dp" />
+
+                    <View
+                        android:layout_width="12dp"
+                        android:layout_height="0dp" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnOpenFolder"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="Open Folder"
+                        android:textColor="?android:attr/textColorPrimary"
+                        app:backgroundTint="?attr/colorSurface"
+                        app:strokeColor="@color/chestnut"
+                        app:strokeWidth="1dp" />
+                </LinearLayout>
 
                 <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnViewImage"
-                    android:layout_width="0dp"
+                    android:id="@+id/btnRetry"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="View"
+                    android:layout_marginTop="12dp"
+                    android:text="Try Again"
                     android:textColor="?android:attr/textColorPrimary"
+                    android:visibility="gone"
                     app:backgroundTint="?attr/colorSurface"
                     app:strokeColor="@color/chestnut"
                     app:strokeWidth="1dp" />
 
-                <View
-                    android:layout_width="12dp"
-                    android:layout_height="0dp" />
-
                 <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnOpenFolder"
-                    android:layout_width="0dp"
+                    android:id="@+id/btnClose"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="Open Folder"
+                    android:layout_marginTop="10dp"
+                    android:text="Close"
                     android:textColor="?android:attr/textColorPrimary"
                     app:backgroundTint="?attr/colorSurface"
                     app:strokeColor="@color/chestnut"
                     app:strokeWidth="1dp" />
             </LinearLayout>
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnRetry"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                android:text="Try Again"
-                android:textColor="?android:attr/textColorPrimary"
-                android:visibility="gone"
-                app:backgroundTint="?attr/colorSurface"
-                app:strokeColor="@color/chestnut"
-                app:strokeWidth="1dp" />
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnClose"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
-                android:text="Close"
-                android:textColor="?android:attr/textColorPrimary"
-                app:backgroundTint="?attr/colorSurface"
-                app:strokeColor="@color/chestnut"
-                app:strokeWidth="1dp" />
-        </LinearLayout>
+        </io.github.stardomains3.oxproxion.PinnedFooterLinearLayout>
 
     </LinearLayout>
 </com.google.android.material.card.MaterialCardView>
