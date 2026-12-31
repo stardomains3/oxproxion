@@ -256,7 +256,7 @@
             android:theme="@style/Theme.Oxproxion.ShareSheet"
             android:taskAffinity=":share"
             android:excludeFromRecents="true"
-            android:noHistory="true"
+            android:noHistory="false"
             android:exported="true"
             android:windowSoftInputMode="stateVisible|adjustResize">
             <intent-filter android:label="Image Edit">

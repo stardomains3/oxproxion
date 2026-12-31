@@ -435,9 +435,17 @@ class HelpFragment : Fragment(R.layout.fragment_help) {
              *   You are solely responsible for the commands executed on your devices.
              *   Recommended for advanced users only.
              
-              ## Image Edit (Share Target):
+             ## Image Edit (Share Target):
 
-            Share any image to **"Image Edit"** to edit, convert, compress, filter, redact, erase, or strip metadata using plain English — right from the app you're in. A transparent bottom sheet shows the image's format, dimensions, file size, and EXIF status. A compact upright preview (max 1024px) along with the metadata and your request is sent to your configured vision-capable **AI Tools** utility model, which can visually inspect the image to locate objects or regions and returns a structured edit plan. All edits are then executed **natively on-device** against the original full-resolution file (requires a vision-capable utility model in Settings).
+Share any image to **"Image Edit"** to edit, convert, compress, filter, redact, erase, or strip metadata using plain English — right from the app you're in. A transparent bottom sheet shows the image's format, dimensions, file size, and EXIF status. A compact upright preview (max 1024px) along with the metadata and your request is sent to your configured vision-capable **AI Tools** utility model, which can visually inspect the image to locate objects or regions and returns a structured edit plan. All edits are then executed **natively on-device** against the original full-resolution file (requires a vision-capable utility model in Settings).
+
+### Optional reference image:
+
+Tap the **+** button to the left of the sheet title to attach a reference image from your device; the picker shows images only. Once selected, the preview card labels and displays the **Target Image** (the shared image that will be edited) and the **Reference Image** below it. Tap **+** again at any time before applying to replace the reference image with another one. The reference is cleared when the share sheet is closed.
+
+When attached, the reference image is sent to the vision model along with the target image, so **your AI Tools vision model must support multiple images in a single request**. Describe how you want the target edited—for example, *"Give this the same kind of caption banner and overall style as the reference."* The reference helps the AI better understand the look you want, such as the color palette, mood, contrast, framing, composition, border treatment, or banner style and placement, without you having to describe every detail in text.
+
+**Limitation:** the AI receives the reference for visual guidance only and **cannot cut out or copy exact pixels, stickers, emojis, people, or artwork from it** into your target. It can approximate the reference's look using Image Edit's supported native operations (such as caption bars, text watermarks, borders, padding, color/tone adjustments, blur, filters, and shaders), and it only applies the resulting edit plan to your **Target Image**. Reference attachments are not saved into your output.
 
             **What You Can Do (and chain together in one prompt):**
             *   **Resize** (`resize`): `short_edge`, `long_edge`, `width`, `height`, `max_dimension`, `percent` (e.g. *"reduce size by 50%"*), or `exact` pixels

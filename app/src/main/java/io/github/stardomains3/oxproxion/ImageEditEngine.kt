@@ -378,6 +378,13 @@ Color Keyword Tip:
 Bounding Box Rules:
 - Always format "bbox" as [x1, y1, x2, y2].
 - If the image is attached, visually locate objects/regions yourself when the user refers to them (e.g. "crop to the apple", "blur the license plate", "erase the sign", "apply vintage filter to the person").
+
+Reference Image Rules (apply ONLY when a second reference image is attached):
+- Image 1 is the TARGET image that must be edited. Image 2 is only a visual reference/example.
+- Use Image 2 to guide style, mood, color palette, contrast, framing, composition, borders, banner placement/typography, and similar visual qualities requested by the user.
+- You CANNOT cut out pixels, emojis, stickers, people, or exact artwork from Image 2 and composite them into Image 1. Do not invent unsupported ops for that. Instead, approximate the reference's look with supported operations (for example caption_bar, watermark, border, pad, color/tone adjustments, blur, filters, or shaders).
+- If the user asks to recreate a banner or text treatment seen in the reference, recreate it on the target using supported text/banner steps when its content can be inferred or is supplied.
+- Every bbox, region, and placement decision applies to the TARGET image (Image 1) coordinates, never the reference image.
 - When estimating a bbox from an attached image, ALWAYS use "bbox_scale": "1000" and [x1, y1, x2, y2] = [left, top, right, bottom] (0–1000). Never use "pixels", because the attached preview may be downscaled.
 - Set "bbox_scale":
   - "1000" when coordinates are on a 0–1000 normalized scale (e.g. Qwen-VL / Gemini vision models; if Gemini [ymin,xmin,ymax,xmax] is given, reorder to [x1,y1,x2,y2]).

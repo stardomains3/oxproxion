@@ -5981,7 +5981,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     val index = indexOfMessage(list, thinkingMessage)
                     val finalMessage = FlexibleMessage(
                         role = "assistant",
-                        content = JsonPrimitive("🖼️ Image generated."),
+                        content = JsonPrimitive(""),
                         imageUri = savedUri
                     )
                     if (index != -1) {
@@ -10422,14 +10422,16 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      * Routes according to the configured AI Tools utility provider (LAN vs Cloud)
      * with streaming disabled and no tools.
      * When [imageDataUri] is provided, attaches the image as a multimodal user content
-     * part (requires a vision-capable utility model).
+     * part (requires a vision-capable utility model). Optional [referenceImageDataUri]
+     * is attached after the target image as visual/style reference guidance.
      */
     suspend fun runShareTextAction(
         input: String,
         systemPrompt: String,
         maxTokens: Int = 2048,
         temperature: Double = 0.2,
-        imageDataUri: String? = null
+        imageDataUri: String? = null,
+        referenceImageDataUri: String? = null
     ): String? {
         if (input.isBlank()) return null
 
@@ -10451,25 +10453,45 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val modelToUse = target.modelId
         val targetUrl = target.url
         val apiKeyToUse = target.apiKey
-        if (imageDataUri != null && !isVisionModel(modelToUse)) {
+        if ((imageDataUri != null || referenceImageDataUri != null) && !isVisionModel(modelToUse)) {
             val source = if (isLan) "LAN" else "OpenRouter"
             throw IllegalStateException(
                 "The configured AI Tools utility model ($source: $modelToUse) does not support images. Choose a vision-capable model in Settings → AI Behavior."
             )
         }
 
-        val userContent: JsonElement = if (imageDataUri != null) {
+        val userContent: JsonElement = if (imageDataUri != null || referenceImageDataUri != null) {
             buildJsonArray {
                 add(buildJsonObject {
                     put("type", "text")
                     put("text", input)
                 })
-                add(buildJsonObject {
-                    put("type", "image_url")
-                    putJsonObject("image_url") {
-                        put("url", imageDataUri)
-                    }
-                })
+                if (referenceImageDataUri != null && imageDataUri != null) {
+                    add(buildJsonObject {
+                        put("type", "text")
+                        put("text", "Target image (edit this image):")
+                    })
+                }
+                imageDataUri?.let { dataUri ->
+                    add(buildJsonObject {
+                        put("type", "image_url")
+                        putJsonObject("image_url") {
+                            put("url", dataUri)
+                        }
+                    })
+                }
+                referenceImageDataUri?.let { dataUri ->
+                    add(buildJsonObject {
+                        put("type", "text")
+                        put("text", "Reference image (visual/style guidance only; do not treat as the target):")
+                    })
+                    add(buildJsonObject {
+                        put("type", "image_url")
+                        putJsonObject("image_url") {
+                            put("url", dataUri)
+                        }
+                    })
+                }
             }
         } else {
             JsonPrimitive(input)
@@ -10509,7 +10531,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val client = if (isLan) lanHttpClient else httpClient
 
         return withContext(Dispatchers.IO) {
-            val timeoutMs = if (imageDataUri != null) 90_000L else 60_000L
+            val timeoutMs = when {
+                referenceImageDataUri != null -> 120_000L
+                imageDataUri != null -> 90_000L
+                else -> 60_000L
+            }
             suspend fun doPost(markConnected: () -> Unit) =
                 withTimeout(timeoutMs.milliseconds) {
                     client.post(targetUrl) {

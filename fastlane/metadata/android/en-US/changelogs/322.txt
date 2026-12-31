@@ -1,0 +1,3 @@
+- Added ability to include a reference image when doing the Image Edit share target function.
+
+https://github.com/stardomains3/oxproxion/releases/tag/v2.4.1

@@ -30,6 +30,7 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.content.res.ResourcesCompat
@@ -57,6 +58,7 @@ import java.io.File
 import java.io.FileOutputStream
 import kotlin.math.max
 import kotlin.math.roundToInt
+import androidx.core.view.isVisible
 
 /**
  * Share target ("Image Edit") for a single shared image.
@@ -86,13 +88,20 @@ class ImageEditActivity : AppCompatActivity() {
     private var typeface: Typeface? = null
     private var cachedImageFile: File? = null
     private var cachedImageMime: String? = null
+    private var referenceImageFile: File? = null
+    private var referencePreviewBitmap: Bitmap? = null
+    private var referenceLoadJob: Job? = null
     private var metadata: ImageMetadata? = null
     private var lastResult: ImageEditResult? = null
     private var displayedResultBitmap: Bitmap? = null
 
     // Views inside the bottom sheet
     private lateinit var shareSheetCard: MaterialCardView
+    private lateinit var btnAddReference: MaterialButton
     private lateinit var sheetTitleText: TextView
+    private lateinit var targetImageLabel: TextView
+    private lateinit var referencePreviewContainer: LinearLayout
+    private lateinit var referenceImagePreview: ImageView
     private lateinit var providerModeIcon: ImageView
     private lateinit var promptContainer: LinearLayout
     private lateinit var imagePreviewCard: MaterialCardView
@@ -114,6 +123,12 @@ class ImageEditActivity : AppCompatActivity() {
     private lateinit var btnOpenFolder: MaterialButton
     private lateinit var btnRetry: MaterialButton
     private lateinit var btnClose: MaterialButton
+
+    private val referenceImagePicker = registerForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri != null) loadReferenceImage(uri)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -158,8 +173,12 @@ class ImageEditActivity : AppCompatActivity() {
     }
 
     private fun copySharedImageToTempFile(source: Uri): File? {
+        return copyImageToTempFile(source, "image_edit_src", cachedImageMime)
+    }
+
+    private fun copyImageToTempFile(source: Uri, prefix: String, fallbackMime: String?): File? {
         return try {
-            val mime = (cachedImageMime ?: "image/jpeg").lowercase()
+            val mime = (contentResolver.getType(source) ?: fallbackMime ?: "image/jpeg").lowercase()
             val ext = when {
                 mime.contains("png") -> "png"
                 mime.contains("webp") -> "webp"
@@ -169,7 +188,7 @@ class ImageEditActivity : AppCompatActivity() {
                 mime.contains("avif") -> "avif"
                 else -> "jpg"
             }
-            val outFile = File(cacheDir, "image_edit_src_${System.currentTimeMillis()}.$ext")
+            val outFile = File(cacheDir, "${prefix}_${System.currentTimeMillis()}.$ext")
             contentResolver.openInputStream(source)?.use { input ->
                 FileOutputStream(outFile).use { output -> input.copyTo(output) }
             } ?: return null
@@ -180,7 +199,7 @@ class ImageEditActivity : AppCompatActivity() {
             }
             outFile
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to copy shared image to cache", e)
+            Log.e(TAG, "Failed to copy image to cache", e)
             null
         }
     }
@@ -191,7 +210,11 @@ class ImageEditActivity : AppCompatActivity() {
         dialog.setContentView(view)
 
         shareSheetCard = view.findViewById(R.id.shareSheetCard)
+        btnAddReference = view.findViewById(R.id.btnAddReference)
         sheetTitleText = view.findViewById(R.id.sheetTitleText)
+        targetImageLabel = view.findViewById(R.id.targetImageLabel)
+        referencePreviewContainer = view.findViewById(R.id.referencePreviewContainer)
+        referenceImagePreview = view.findViewById(R.id.referenceImagePreview)
         providerModeIcon = view.findViewById(R.id.providerModeIcon)
         promptContainer = view.findViewById(R.id.promptContainer)
         imagePreviewCard = view.findViewById(R.id.imagePreviewCard)
@@ -285,6 +308,10 @@ class ImageEditActivity : AppCompatActivity() {
 
         btnCancelPrompt.setOnClickListener { dismissAndFinish() }
         btnApplyEdit.setOnClickListener { submitPrompt() }
+        btnAddReference.setOnClickListener {
+            hideKeyboard(promptEditText)
+            referenceImagePicker.launch("image/*")
+        }
         view.findViewById<MaterialButton>(R.id.btnCancelLoading).setOnClickListener { dismissAndFinish() }
 
         btnViewImage.setOnClickListener {
@@ -301,6 +328,7 @@ class ImageEditActivity : AppCompatActivity() {
         btnRetry.setOnClickListener {
             resultContainer.visibility = View.GONE
             promptContainer.visibility = View.VISIBLE
+            btnAddReference.visibility = View.VISIBLE
             sheetTitleText.text = "Image Edit"
             expandSheet()
             promptEditText.requestFocus()
@@ -340,6 +368,49 @@ class ImageEditActivity : AppCompatActivity() {
 
         sheetDialog = dialog
         dialog.show()
+    }
+
+    private fun loadReferenceImage(source: Uri) {
+        referenceLoadJob?.cancel()
+        referenceLoadJob = lifecycleScope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                val file = copyImageToTempFile(
+                    source = source,
+                    prefix = "image_edit_ref",
+                    fallbackMime = contentResolver.getType(source)
+                ) ?: return@withContext null
+                val thumb = decodePreviewBitmap(file)
+                if (thumb == null) {
+                    file.delete()
+                    null
+                } else {
+                    file to thumb
+                }
+            }
+
+            if (loaded == null) {
+                Toast.makeText(
+                    this@ImageEditActivity,
+                    "Could not read that reference image. Please try another.",
+                    Toast.LENGTH_SHORT
+                ).show()
+                return@launch
+            }
+
+            val [newFile, newThumb] = loaded
+            val oldFile = referenceImageFile
+            val oldThumb = referencePreviewBitmap
+            referenceImageFile = newFile
+            referencePreviewBitmap = newThumb
+            referenceImagePreview.setImageBitmap(newThumb)
+            referencePreviewContainer.visibility = View.VISIBLE
+            targetImageLabel.visibility = View.VISIBLE
+            btnAddReference.contentDescription = "Replace reference image"
+            expandSheet()
+
+            oldFile?.delete()
+            if (oldThumb != null && !oldThumb.isRecycled) oldThumb.recycle()
+        }
     }
 
     private fun buildMetadataDisplay(meta: ImageMetadata): String = buildString {
@@ -432,6 +503,7 @@ class ImageEditActivity : AppCompatActivity() {
 
         promptContainer.visibility = View.GONE
         resultContainer.visibility = View.GONE
+        btnAddReference.visibility = View.GONE
         loadingContainer.visibility = View.VISIBLE
         progressBar.visibility = View.VISIBLE
         statusText.text = "Planning edits..."
@@ -441,6 +513,7 @@ class ImageEditActivity : AppCompatActivity() {
             try {
                 // Ensure the initial background copy + metadata probe has completed
                 loadJob?.join()
+                referenceLoadJob?.join()
 
                 val sourceFile = cachedImageFile
                 val meta = metadata
@@ -449,16 +522,23 @@ class ImageEditActivity : AppCompatActivity() {
                     return@launch
                 }
 
+                val referenceFile = referenceImageFile?.takeIf { it.exists() }
+                val [visionDataUri, referenceDataUri] = withContext(Dispatchers.IO) {
+                    encodeImageForVision(sourceFile, maxDim = 1024) to
+                            referenceFile?.let { encodeImageForVision(it, maxDim = 1024) }
+                }
+
                 val aiInput = buildString {
                     appendLine("IMAGE INFO:")
                     appendLine(meta.toPromptContext())
                     appendLine()
+                    if (referenceDataUri != null) {
+                        appendLine("ATTACHMENTS:")
+                        appendLine("Image 1 is the TARGET image to edit. Image 2 is the REFERENCE image for visual/style guidance only.")
+                        appendLine()
+                    }
                     appendLine("USER REQUEST:")
                     append(instruction)
-                }
-
-                val visionDataUri = withContext(Dispatchers.IO) {
-                    encodeImageForVision(sourceFile, maxDim = 1024)
                 }
 
                 val rawPlan = vm.runShareTextAction(
@@ -466,7 +546,8 @@ class ImageEditActivity : AppCompatActivity() {
                     systemPrompt = ImageEditEngine.SYSTEM_PROMPT,
                     maxTokens = 8192,
                     temperature = 0.0,
-                    imageDataUri = visionDataUri
+                    imageDataUri = visionDataUri,
+                    referenceImageDataUri = referenceDataUri
                 )
 
                 if (rawPlan.isNullOrBlank()) {
@@ -590,6 +671,7 @@ class ImageEditActivity : AppCompatActivity() {
         editedPreviewCard.visibility = View.GONE
         doneActionsRow.visibility = View.GONE
         btnRetry.visibility = if (allowRetry && cachedImageFile != null) View.VISIBLE else View.GONE
+        btnAddReference.visibility = if (btnRetry.isVisible) View.VISIBLE else View.GONE
 
         resultText.text = message
         resultText.setTextColor("#FF6B6B".toColorInt())
@@ -895,6 +977,7 @@ class ImageEditActivity : AppCompatActivity() {
     override fun onDestroy() {
         loadJob?.cancel()
         activeJob?.cancel()
+        referenceLoadJob?.cancel()
         sheetDialog?.setOnDismissListener(null)
         sheetDialog?.dismiss()
         sheetDialog = null
@@ -904,6 +987,10 @@ class ImageEditActivity : AppCompatActivity() {
         lastResult = null
         cachedImageFile?.delete()
         cachedImageFile = null
+        referenceImageFile?.delete()
+        referenceImageFile = null
+        referencePreviewBitmap?.let { if (!it.isRecycled) it.recycle() }
+        referencePreviewBitmap = null
 
         super.onDestroy()
     }
