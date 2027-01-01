@@ -50,7 +50,7 @@ import java.io.File
 import kotlin.time.Duration.Companion.milliseconds
 
 class ChatAdapter(
-    private val scope: CoroutineScope, // <--- 1. REQUIRED: Pass viewLifecycleOwner.lifecycleScope here
+    scope: CoroutineScope, // <--- 1. REQUIRED: Pass viewLifecycleOwner.lifecycleScope here
     private val markwon: Markwon,
     private val onSpeakText: (String, Int) -> Unit,
     private val onSynthesizeToWavFile: (String, Int) -> Unit,
@@ -100,6 +100,7 @@ class ChatAdapter(
         val textSizePx: Float,
         val textColor: Int,
         val maxWidthPx: Int,
+        val rawText: String,
         val content: Spanned
     )
 
@@ -223,16 +224,7 @@ class ChatAdapter(
         textView: TextView
     ): Spanned {
         val style = LatexPreprocessor.styleFor(textView)
-
-        renderCache[message.localId]?.let { cached ->
-            if (cached.textSizePx == style.textSizePx &&
-                cached.textColor == style.textColor &&
-                cached.maxWidthPx == style.maxWidthPx
-            ) {
-                return cached.content
-            }
-        }
-
+        // Compute the source text FIRST so the cache can verify it matches.
         val text =
             if (message.role == "assistant" &&
                 message.toolCalls != null &&
@@ -247,6 +239,15 @@ class ChatAdapter(
             } else {
                 getMessageText(message.content)
             }
+        renderCache[message.localId]?.let { cached ->
+            if (cached.rawText == text &&
+                cached.textSizePx == style.textSizePx &&
+                cached.textColor == style.textColor &&
+                cached.maxWidthPx == style.maxWidthPx
+            ) {
+                return cached.content
+            }
+        }
 
         val rendered = renderMarkdown(text, textView)
 
@@ -254,6 +255,7 @@ class ChatAdapter(
             textSizePx = style.textSizePx,
             textColor = style.textColor,
             maxWidthPx = style.maxWidthPx,
+            rawText = text,
             content = rendered
         )
 
@@ -304,15 +306,18 @@ class ChatAdapter(
     }
 
     fun finalizeStreaming() {
-        scope.launch(Dispatchers.Main) {
-            delay(100.milliseconds)
-
+        updateChannel.tryReceive().getOrNull()?.let { latest ->
             if (messages.isNotEmpty()) {
-                // The full bind performs and caches the final Markdown/LaTeX render.
-                notifyItemChanged(messages.lastIndex)
+                messages[messages.size - 1] = latest
             }
         }
+        if (messages.isNotEmpty()) {
+            renderCache.remove(messages.last().localId)
+            notifyItemChanged(messages.lastIndex)
+        }
     }
+
+
 
     fun setMessages(newMessages: List<FlexibleMessage>) {
         if (isUserApplyingEdit) {
@@ -324,6 +329,7 @@ class ChatAdapter(
         }
 
         if (newMessages.isEmpty()) {
+            while (updateChannel.tryReceive().isSuccess) {}
             messages.clear()
             collapsedStates.clear()
             notifyDataSetChanged()
@@ -342,6 +348,9 @@ class ChatAdapter(
             messages.dropLast(1) == newMessages.dropLast(1)) {
             val last = newMessages.last()
             if (!last.toolCalls.isNullOrEmpty()) {
+                // Discard any buffered pre-tool-call chunk so it can't wake up
+                // 50 ms later and overwrite this tool-call bubble.
+                while (updateChannel.tryReceive().isSuccess) {}
                 val lastIndex = messages.lastIndex
                 renderCache.remove(messages[lastIndex].localId)
                 messages[lastIndex] = last
@@ -354,10 +363,13 @@ class ChatAdapter(
 
 
         // Fallback: Full refresh
+        // Drop any buffered streaming chunk so it can't re-apply over the new list.
+        while (updateChannel.tryReceive().isSuccess) {}
         messages.clear()
         messages.addAll(newMessages)
         notifyDataSetChanged()
     }
+
 
     /** Full rebind without streaming detection (used by ReaderFragment snapshot stepping). */
     fun replaceAllMessages(newMessages: List<FlexibleMessage>) {

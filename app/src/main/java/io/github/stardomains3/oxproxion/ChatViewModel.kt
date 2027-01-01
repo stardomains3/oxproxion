@@ -1224,7 +1224,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             activeChatApiKey = sharedPreferencesHelper.getLanApiKey() // "" when blank
         }
 
-        val thinkingMessage = THINKING_MESSAGE
+        val thinkingMessage = createThinkingMessage()
         val messagesForApiRequest = mutableListOf<FlexibleMessage>()
 
         if (systemMessage != null) {
@@ -1440,7 +1440,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val modelId = _activeChatModel.value ?: return
 
         // Add thinking message to UI
-        val thinkingMessage = THINKING_MESSAGE
+        val thinkingMessage = createThinkingMessage()
         val uiMessages = _chatMessages.value?.toMutableList() ?: mutableListOf()
         uiMessages.add(thinkingMessage)
         val gen = chatGeneration
@@ -1513,7 +1513,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val modelId = _activeChatModel.value ?: return
         val lanEndpoint = sharedPreferencesHelper.getLanEndpoint() ?: return
 
-        val thinkingMessage = THINKING_MESSAGE
+        val thinkingMessage = createThinkingMessage()
         val uiMessages = _chatMessages.value?.toMutableList() ?: mutableListOf()
         uiMessages.add(thinkingMessage)
         val gen = chatGeneration
@@ -1650,7 +1650,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         val uiMessages = _chatMessages.value?.toMutableList() ?: mutableListOf()
-        uiMessages.add(THINKING_MESSAGE)
+        val thinkingMessage = createThinkingMessage()
+        uiMessages.add(thinkingMessage)
         val gen = chatGeneration
         _chatMessages.value = uiMessages
 
@@ -1693,20 +1694,20 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
                 if (isImageGenerationModel(modelForRequest)) {
 
-                    handleImageGeneration(modelForRequest, messagesForApiRequest, THINKING_MESSAGE, gen)
+                    handleImageGeneration(modelForRequest, messagesForApiRequest, thinkingMessage, gen)
                 } else if (activeModelIsLan()) {
                     if (_isStreamingEnabled.value == true) {
                         handleStreamedResponseLAN(
                             modelForRequest,
                             messagesForApiRequest,
-                            THINKING_MESSAGE,
+                            thinkingMessage,
                             gen
                         )
                     } else {
                         handleNonStreamedResponseLAN(
                             modelForRequest,
                             messagesForApiRequest,
-                            THINKING_MESSAGE,
+                            thinkingMessage,
                             gen
                         )
                     }
@@ -1716,20 +1717,20 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         handleStreamedResponse(
                             modelForRequest,
                             messagesForApiRequest,
-                            THINKING_MESSAGE,
+                            thinkingMessage,
                             gen
                         )
                     } else {
                         handleNonStreamedResponse(
                             modelForRequest,
                             messagesForApiRequest,
-                            THINKING_MESSAGE,
+                            thinkingMessage,
                             gen
                         )
                     }
                 }
             } catch (e: Throwable) {
-                handleError(e, THINKING_MESSAGE, gen)
+                handleError(e, thinkingMessage, gen)
             } finally {
                 if (networkJob === currentCoroutineContext()[Job] && gen == chatGeneration) {
                     _isAwaitingResponse.value = false
@@ -9599,6 +9600,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             else -> emptyList()
         }
     }
+    private fun createThinkingMessage() = FlexibleMessage(
+        role = "assistant",
+        content = JsonPrimitive("working...")
+    )
 
     private fun extractReasoning(message: MessageResponse): String {
         return message.reasoning_details
