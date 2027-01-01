@@ -25,7 +25,7 @@ import android.widget.RadioGroup
 import androidx.core.content.ContextCompat
 
 
-class NetworkSettingsFragment : Fragment(R.layout.fragment_settings_network) {
+class NetworkSettingsFragment : Fragment(R.layout.fragment_settings_network), UnsavedChangesGuard {
     // keep references as fields so refreshButtons() can reach them
     private lateinit var orClearButton: MaterialButton
     private lateinit var proxySaveButton: MaterialButton
@@ -358,11 +358,20 @@ class NetworkSettingsFragment : Fragment(R.layout.fragment_settings_network) {
             leaveAction()
             return
         }
+        showUnsavedChangesDialog(leaveAction)
+    }
 
-        val dialog =MaterialAlertDialogBuilder(requireContext())
+    // ---- UnsavedChangesGuard implementation ----
+
+    override fun hasUnsavedChanges(): Boolean = hasUnsavedProxyChanges()
+
+    override fun showUnsavedChangesDialog(onDiscard: () -> Unit) {
+        if (!isAdded) return
+
+        val dialog = MaterialAlertDialogBuilder(requireContext())
             .setTitle("Discard changes?")
             .setMessage("You have unsaved proxy settings. Are you sure you want to leave?")
-            .setPositiveButton("Discard") { _, _ -> leaveAction() }
+            .setPositiveButton("Discard") { _, _ -> onDiscard() }
             .setNegativeButton("Keep Editing", null)
             .create()
             .apply {

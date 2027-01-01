@@ -8392,7 +8392,24 @@ $cleanContent
     }
 
     private fun showOverlay() {
-        overlayView?.visibility = View.VISIBLE
+        overlayView?.let { overlay ->
+            val root = view as? FrameLayout
+            val lp = overlay.layoutParams as FrameLayout.LayoutParams
+            // Start the dim overlay below the top bar when it's visible so the top bar
+            // stays undimmed and tappable; otherwise cover the full screen as before.
+            val topOffset = if (root != null && topBarLayout.isVisible) {
+                val rootLoc = IntArray(2).also { root.getLocationOnScreen(it) }
+                val barLoc = IntArray(2).also { topBarLayout.getLocationOnScreen(it) }
+                (barLoc[1] - rootLoc[1] + topBarLayout.height).coerceAtLeast(0)
+            } else {
+                0
+            }
+            if (lp.topMargin != topOffset) {
+                lp.topMargin = topOffset
+                overlay.layoutParams = lp
+            }
+            overlay.visibility = View.VISIBLE
+        }
     }
 
 

@@ -30,9 +30,31 @@ import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 
-class LanSettingsFragment : Fragment(R.layout.fragment_settings_lan) {
+class LanSettingsFragment : Fragment(R.layout.fragment_settings_lan), UnsavedChangesGuard {
 
     private val viewModel: ChatViewModel by activityViewModels()
+
+    // ---- UnsavedChangesGuard state ----
+    // View references exposed so the guard can read current field values
+    // even though the screens are wired up locally in onViewCreated().
+    private var guardUrl: TextInputEditText? = null
+    private var guardApiKey: TextInputEditText? = null
+    private var guardAdminKey: TextInputEditText? = null
+    private var guardTlsSwitch: MaterialSwitch? = null
+    private var guardRadioGroup: RadioGroup? = null
+    private var guardWgSwitch: MaterialSwitch? = null
+    private var guardWgTunnel: TextInputEditText? = null
+
+    // Snapshot of saved values, taken when the screen loads
+    private var initialUrl = ""
+    private var initialApiKey = ""
+    private var initialTls = false
+    private var initialRadioId = -1
+    private var initialAdminKey = ""
+    private var initialWgEnabled = false
+    private var initialWgTunnel = ""
+    private var initialClientCertAlias = ""
+    private var selectedClientCertAlias = ""
 
     // Registered at property initialization so view recreation never throws
     private val wgPermissionLauncher = registerForActivityResult(
@@ -76,6 +98,15 @@ class LanSettingsFragment : Fragment(R.layout.fragment_settings_lan) {
         val btnSelectClientCert = view.findViewById<MaterialButton>(R.id.button_select_client_cert)
         val btnClearClientCert = view.findViewById<MaterialButton>(R.id.button_clear_client_cert)
 
+        // ---- Expose views to the UnsavedChangesGuard ----
+        guardUrl = editTextUrl
+        guardApiKey = editTextApiKey
+        guardAdminKey = editTextAdminKey
+        guardTlsSwitch = tlsSwitch
+        guardRadioGroup = radioGroup
+        guardWgSwitch = wgAutoSwitch
+        guardWgTunnel = wgTunnelNameInput
+
         // ---- Single source of truth for provider <-> radio mapping ----
         val providerToRadio = mapOf(
             SharedPreferencesHelper.LAN_PROVIDER_OLLAMA to R.id.radio_ollama,
@@ -89,14 +120,14 @@ class LanSettingsFragment : Fragment(R.layout.fragment_settings_lan) {
         )
         val radioToProvider = providerToRadio.entries.associate { [provider, id] -> id to provider }
 
-        // ---- Load current values ----
-        val initialUrl = prefs.getLanEndpoint().orEmpty().trim()
-        val initialApiKey = prefs.getLanApiKey().trim()
-        val initialTls = prefs.getAllowInsecureLanTls()
-        val initialRadioId = providerToRadio[prefs.getLanProvider()] ?: R.id.radio_ollama
-        val initialAdminKey = prefs.getLanAdminKey().trim()
-        val initialWgEnabled = prefs.getWgAutoEnabled()
-        val initialWgTunnel = prefs.getWgTunnelName().trim()
+        // ---- Load current values (into fields so the guard can compare) ----
+        initialUrl = prefs.getLanEndpoint().orEmpty().trim()
+        initialApiKey = prefs.getLanApiKey().trim()
+        initialTls = prefs.getAllowInsecureLanTls()
+        initialRadioId = providerToRadio[prefs.getLanProvider()] ?: R.id.radio_ollama
+        initialAdminKey = prefs.getLanAdminKey().trim()
+        initialWgEnabled = prefs.getWgAutoEnabled()
+        initialWgTunnel = prefs.getWgTunnelName().trim()
 
         editTextUrl.setText(initialUrl)
         editTextApiKey.setText(initialApiKey)
@@ -107,8 +138,8 @@ class LanSettingsFragment : Fragment(R.layout.fragment_settings_lan) {
         wgTunnelNameInput.setText(initialWgTunnel)
         wgConfigContainer.isVisible = initialWgEnabled
 
-        val initialClientCertAlias = prefs.getLanClientCertAlias()
-        var selectedClientCertAlias = initialClientCertAlias
+        initialClientCertAlias = prefs.getLanClientCertAlias()
+        selectedClientCertAlias = initialClientCertAlias
 
         fun updateClientCertUi() {
             val hasCert = selectedClientCertAlias.isNotBlank()
@@ -139,18 +170,6 @@ class LanSettingsFragment : Fragment(R.layout.fragment_settings_lan) {
         }
 
         updateAdminKeyVisibility(radioGroup.checkedRadioButtonId)
-
-        // ---- Unsaved changes tracking ----
-        fun hasUnsavedChanges(): Boolean {
-            return editTextAdminKey.text?.toString()?.trim().orEmpty() != initialAdminKey ||
-                    editTextUrl.text?.toString()?.trim().orEmpty() != initialUrl ||
-                    editTextApiKey.text?.toString()?.trim().orEmpty() != initialApiKey ||
-                    tlsSwitch.isChecked != initialTls ||
-                    radioGroup.checkedRadioButtonId != initialRadioId ||
-                    wgAutoSwitch.isChecked != initialWgEnabled ||
-                    wgTunnelNameInput.text?.toString()?.trim().orEmpty() != initialWgTunnel ||
-                    selectedClientCertAlias != initialClientCertAlias
-        }
 
         val defaultSaveStrokeColor = btnSave.strokeColor
         val chestnutStrokeColor = ColorStateList.valueOf(
@@ -412,18 +431,7 @@ class LanSettingsFragment : Fragment(R.layout.fragment_settings_lan) {
                 parentFragmentManager.popBackStack()
                 return
             }
-
-            val dialog = MaterialAlertDialogBuilder(requireContext())
-                .setTitle("Discard changes?")
-                .setMessage("You have unsaved LAN settings. Are you sure you want to leave?")
-                .setPositiveButton("Discard") { _, _ ->
-                    parentFragmentManager.popBackStack()
-                }
-                .setNegativeButton("Keep Editing", null)
-                .create()
-
-            dialog.show()
-            dialog.window?.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg_warn)
+            showUnsavedChangesDialog { parentFragmentManager.popBackStack() }
         }
 
         toolbar.setNavigationOnClickListener { handleBackNavigation() }
@@ -438,6 +446,55 @@ class LanSettingsFragment : Fragment(R.layout.fragment_settings_lan) {
         )
 
         updateSaveButtonState()
+    }
+
+    override fun onDestroyView() {
+        super.onDestroyView()
+        // Drop view references so the guard never reads a destroyed view
+        guardUrl = null
+        guardApiKey = null
+        guardAdminKey = null
+        guardTlsSwitch = null
+        guardRadioGroup = null
+        guardWgSwitch = null
+        guardWgTunnel = null
+    }
+
+    // ---- UnsavedChangesGuard implementation ----
+
+    override fun hasUnsavedChanges(): Boolean {
+        val urlInput = guardUrl ?: return false
+        val apiKeyInput = guardApiKey ?: return false
+        val adminKeyInput = guardAdminKey ?: return false
+        val tls = guardTlsSwitch ?: return false
+        val radios = guardRadioGroup ?: return false
+        val wg = guardWgSwitch ?: return false
+        val wgTunnelInput = guardWgTunnel ?: return false
+
+        return adminKeyInput.text?.toString()?.trim().orEmpty() != initialAdminKey ||
+                urlInput.text?.toString()?.trim().orEmpty() != initialUrl ||
+                apiKeyInput.text?.toString()?.trim().orEmpty() != initialApiKey ||
+                tls.isChecked != initialTls ||
+                radios.checkedRadioButtonId != initialRadioId ||
+                wg.isChecked != initialWgEnabled ||
+                wgTunnelInput.text?.toString()?.trim().orEmpty() != initialWgTunnel ||
+                selectedClientCertAlias != initialClientCertAlias
+    }
+
+    override fun showUnsavedChangesDialog(onDiscard: () -> Unit) {
+        if (!isAdded) return
+
+        val dialog = MaterialAlertDialogBuilder(requireContext())
+            .setTitle("Discard changes?")
+            .setMessage("You have unsaved LAN settings. Are you sure you want to leave?")
+            .setPositiveButton("Discard") { _, _ ->
+                onDiscard()
+            }
+            .setNegativeButton("Keep Editing", null)
+            .create()
+
+        dialog.show()
+        dialog.window?.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg_warn)
     }
 }
 

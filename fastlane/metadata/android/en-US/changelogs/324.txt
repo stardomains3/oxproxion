@@ -1,0 +1,2 @@
+- Fix for if a user taps Reader button in notification and other screens were on chat, it will close them first.
+- When showing the menu, items in the top bar are available to press.

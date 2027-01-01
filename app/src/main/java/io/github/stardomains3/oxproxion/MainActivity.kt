@@ -316,13 +316,21 @@ class MainActivity : AppCompatActivity() {
         }
 
         if (intent.getBooleanExtra("from_notification", false)) {
-            val chatFragment = supportFragmentManager.findFragmentById(R.id.fragment_container) as? ChatFragment
             if (intent.getBooleanExtra("open_reader_mode", false)) {
-                chatFragment?.enterReaderModeFromNotification()
+                val topFragment = supportFragmentManager.findFragmentById(R.id.fragment_container)
+                if (topFragment is UnsavedChangesGuard && topFragment.hasUnsavedChanges()) {
+                    topFragment.showUnsavedChangesDialog(
+                        onDiscard = { popToChatAndOpenReader() }
+                    )
+                } else {
+                    popToChatAndOpenReader()
+                }
             } else {
+                val chatFragment = supportFragmentManager.findFragmentById(R.id.fragment_container) as? ChatFragment
                 chatFragment?.onOpenedFromNotification()
             }
         }
+
         handlePresetIntent(intent)
 
         if (intent.action == Intent.ACTION_SEND && "text/plain" == intent.type && !intent.getBooleanExtra("autosend", false)) {
@@ -370,6 +378,18 @@ class MainActivity : AppCompatActivity() {
             val fragment = supportFragmentManager.findFragmentById(R.id.fragment_container) as? ChatFragment
             fragment?.startSpeechRecognitionSafely()
         }
+    }
+
+    private fun popToChatAndOpenReader() {
+        if (supportFragmentManager.backStackEntryCount > 0) {
+            supportFragmentManager.popBackStackImmediate(
+                null,
+                androidx.fragment.app.FragmentManager.POP_BACK_STACK_INCLUSIVE
+            )
+        }
+        val chatFragment = supportFragmentManager.findFragmentByTag("ChatFragment") as? ChatFragment
+            ?: supportFragmentManager.findFragmentById(R.id.fragment_container) as? ChatFragment
+        chatFragment?.enterReaderModeFromNotification()
     }
 
     private fun findDigitalAssistantPreset(): Preset? {
