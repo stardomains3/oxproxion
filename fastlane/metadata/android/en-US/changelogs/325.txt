@@ -1,0 +1,2 @@
+- Streaming optimizations to reduce processor load.
+- Edit file tool is fixed for a file truncation issue.

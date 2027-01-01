@@ -23,6 +23,7 @@ import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.AlarmClock
 import android.provider.CalendarContract
 import android.provider.DocumentsContract
@@ -86,6 +87,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -682,7 +684,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }*/
-        migrateOpenRouterModels()
         allOpenRouterModels = sharedPreferencesHelper.getOpenRouterModels()
         _activeChatModel.value = sharedPreferencesHelper.getPreferenceModelnew()
         _isStreamingEnabled.value = sharedPreferencesHelper.getStreamingPreference()
@@ -723,12 +724,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-// 2. Background writer coroutine
+// 2. Background writer coroutine (debounced so streaming doesn't thrash disk)
         viewModelScope.launch(Dispatchers.IO) {
-            draftUpdates.collect { messages ->
+            draftUpdates.collectLatest { messages ->
                 if (messages.isEmpty()) {
                     runCatching { draftFile.delete() }
                 } else {
+                    delay(1000L)
                     writeDraft(messages)
                 }
             }
@@ -4326,11 +4328,17 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 val finalMimeType = mimeType ?: targetFile.type ?: "text/plain"
 
                 // 4. Overwrite Content
-                // "w" mode truncates the file before writing
-                context.contentResolver.openOutputStream(targetFile.uri, "w")?.use { outputStream ->
+                // Use "wt" first, then "rwt" (never bare "w", which doesn't truncate on Android 10+)
+                val outStream = try {
+                    context.contentResolver.openOutputStream(targetFile.uri, "wt")
+                } catch (_: Exception) {
+                    context.contentResolver.openOutputStream(targetFile.uri, "rwt")
+                } ?: return@withContext "Error: Could not open file for writing."
+
+                outStream.use { outputStream ->
                     outputStream.write(newContent.toByteArray(Charsets.UTF_8))
                     outputStream.flush()
-                } ?: return@withContext "Error: Could not open file for writing."
+                }
 
                 "File '$filepath' successfully updated."
 
@@ -5039,9 +5047,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
 
                         val channel = httpResponse.body<ByteReadChannel>()
-                        var accumulatedResponse = ""
-                        var accumulatedReasoning = ""
+                        val accumulatedResponse = StringBuilder()
+                        val accumulatedReasoning = StringBuilder()
                         var hasUsedReasoningDetails = false
+                        var lastUiUpdateMs = 0L
 
                         var finish_reason: String? = null
                         var lastChoice: StreamedChoice? = null
@@ -5079,30 +5088,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                     var reasoningChanged = false
 
                                     if (!delta?.content.isNullOrEmpty()) {
-                                        val isFirstContentChunk = accumulatedResponse.isEmpty()
-                                        accumulatedResponse += delta.content
+                                        accumulatedResponse.append(delta.content)
                                         contentChanged = true
-
-                                        if (isFirstContentChunk) {
-                                            withContext(Dispatchers.Main) {
-                                                updateMessagesForGen(gen) { list ->
-                                                    //  val index = list.indexOf(thinkingMessage)
-                                                    val index =
-                                                        indexOfMessage(list, thinkingMessage)
-
-                                                    if (index != -1) {
-                                                        list[index] = FlexibleMessage(
-                                                            role = "assistant",
-                                                            content = JsonPrimitive(
-                                                                accumulatedResponse
-                                                            ),
-                                                            reasoning = accumulatedReasoning
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                            continue
-                                        }
                                     }
 
                                     if (delta?.reasoning_details?.isNotEmpty() == true) {
@@ -5114,30 +5101,37 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                                 else -> null
                                             }
                                             if (chunk != null) {
-                                                accumulatedReasoning += chunk   // ← no fences, ever
+                                                accumulatedReasoning.append(chunk)   // ← no fences, ever
                                                 reasoningChanged = true
                                             }
                                         }
                                     } else if (!hasUsedReasoningDetails && !delta?.reasoning.isNullOrEmpty()) {
-                                        accumulatedReasoning += delta.reasoning   // ← no fences
+                                        accumulatedReasoning.append(delta.reasoning)   // ← no fences
                                         reasoningChanged = true
                                     }
                                     // NEW: vLLM-style reasoning_content
                                     else if (!hasUsedReasoningDetails && !delta?.reasoningContent.isNullOrEmpty()) {
-                                        accumulatedReasoning += delta.reasoningContent
+                                        accumulatedReasoning.append(delta.reasoningContent)
                                         reasoningChanged = true
                                     }
 
 
                                     if (contentChanged || reasoningChanged) {
-                                        withContext(Dispatchers.Main) {
-                                            updateMessagesForGen(gen) { list ->
-                                                if (list.isNotEmpty()) {
-                                                    val last = list.last()
-                                                    list[list.size - 1] = last.copy(
-                                                        content = JsonPrimitive(accumulatedResponse),
-                                                        reasoning = accumulatedReasoning
-                                                    )
+                                        val now = SystemClock.uptimeMillis()
+                                        if (now - lastUiUpdateMs >= 50L) {
+                                            lastUiUpdateMs = now
+                                            val responseSnapshot = accumulatedResponse.toString()
+                                            val reasoningSnapshot = accumulatedReasoning.toString()
+                                            withContext(Dispatchers.Main) {
+                                                updateMessagesForGen(gen) { list ->
+                                                    if (list.isNotEmpty()) {
+                                                        val idx = indexOfMessage(list, thinkingMessage)
+                                                            .takeIf { it != -1 } ?: list.lastIndex
+                                                        list[idx] = list[idx].copy(
+                                                            content = JsonPrimitive(responseSnapshot),
+                                                            reasoning = reasoningSnapshot
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
@@ -5227,6 +5221,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                             }
                         }
 
+                        val finalResponseText = accumulatedResponse.toString()
+                        val finalReasoningText = accumulatedReasoning.toString()
                         val hadToolCalls = toolCallBuffer.isNotEmpty()
                         val citationsMarkdown = if (sharedPreferencesHelper.getShowCitations()) {
                             formatCitations(accumulatedAnnotations)
@@ -5235,9 +5231,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         if (hadToolCalls && !toolCallsHandledForTurn && _isToolsEnabled.value == true) {
                             val assistantMessage = FlexibleMessage(
                                 role = "assistant",
-                                content = JsonPrimitive(accumulatedResponse + citationsMarkdown),
+                                content = JsonPrimitive(finalResponseText + citationsMarkdown),
                                 toolCalls = toolCallBuffer,
-                                reasoning = accumulatedReasoning,   // ← ADD
+                                reasoning = finalReasoningText,   // ← ADD
                                 imageUri = downloadedUris.firstOrNull()
                             )
                             withContext(Dispatchers.Main) {
@@ -5254,11 +5250,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                     if (list.isNotEmpty()) {
                                         val last = list.last()
                                         val finalContent = when {
-                                            (accumulatedResponse + citationsMarkdown).isNotBlank() ->
-                                                accumulatedResponse + citationsMarkdown
+                                            (finalResponseText + citationsMarkdown).isNotBlank() ->
+                                                finalResponseText + citationsMarkdown
                                             hadToolCalls && _isToolsEnabled.value != true ->
                                                 "Model attempted to call tool(s) (${toolCallBuffer.joinToString { it.function.name }}), but tools are turned off."
-                                            accumulatedReasoning.isNotBlank() ->
+                                            finalReasoningText.isNotBlank() ->
                                                 "*(Model returned reasoning only, with no final response.)*"
                                             else ->
                                                 "No response received."
@@ -5266,7 +5262,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
                                         list[list.size - 1] = last.copy(
                                             content = JsonPrimitive(finalContent),
-                                            reasoning = accumulatedReasoning,
+                                            reasoning = finalReasoningText,
                                             imageUri = downloadedUris.firstOrNull()
                                         )
                                     }
@@ -5277,10 +5273,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         if (gen == chatGeneration && ForegroundService.isRunningForeground && sharedPreferencesHelper.getNotiPreference()) {
                             val apiIdentifier = activeChatModel.value ?: "Unknown Model"
                             val displayName = getModelDisplayName(apiIdentifier)
-                            val truncatedResponse = if (accumulatedResponse.length > 3900) {
-                                accumulatedResponse.take(3900) + "..."
+                            val truncatedResponse = if (finalResponseText.length > 3900) {
+                                finalResponseText.take(3900) + "..."
                             } else {
-                                accumulatedResponse
+                                finalResponseText
                             }
                             sharedPreferencesHelper.saveLastAiResponseForChannel(
                                 2,
@@ -5413,9 +5409,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     }
 
                     val channel = httpResponse.body<ByteReadChannel>()
-                    var accumulatedResponse = ""
-                    var accumulatedReasoning = ""
+                    val accumulatedResponse = StringBuilder()
+                    val accumulatedReasoning = StringBuilder()
                     var hasUsedReasoningDetails = false
+                    var lastUiUpdateMs = 0L
 
                     var finish_reason: String? = null
                     val toolCallBuffer = mutableListOf<ToolCall>()
@@ -5458,27 +5455,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                 // === TEXT ACCUMULATION ===
                                 var contentChanged = false
                                 if (!delta?.content.isNullOrEmpty()) {
-                                    val isFirstContentChunk = accumulatedResponse.isEmpty()
-                                    accumulatedResponse += delta.content
+                                    accumulatedResponse.append(delta.content)
                                     contentChanged = true
-
-                                    if (isFirstContentChunk) {
-                                        withContext(Dispatchers.Main) {
-                                            updateMessagesForGen(gen) { list ->
-                                                // val index = list.indexOf(thinkingMessage)
-                                                val index = indexOfMessage(list, thinkingMessage)
-
-                                                if (index != -1) {
-                                                    list[index] = FlexibleMessage(
-                                                        role = "assistant",
-                                                        content = JsonPrimitive(accumulatedResponse),
-                                                        reasoning = accumulatedReasoning
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        continue
-                                    }
                                 }
 
                                 // === REASONING ACCUMULATION ===
@@ -5492,26 +5470,33 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                             else -> null
                                         }
                                         if (chunk != null) {
-                                            accumulatedReasoning += chunk   // ← no fences, ever
+                                            accumulatedReasoning.append(chunk)   // ← no fences, ever
                                             reasoningChanged = true
                                         }
                                     }
                                 } else if (!hasUsedReasoningDetails && !delta?.reasoning.isNullOrEmpty()) {
-                                    accumulatedReasoning += delta.reasoning   // ← no fences
+                                    accumulatedReasoning.append(delta.reasoning)   // ← no fences
                                     reasoningChanged = true
                                 }
 
 
                                 // === REAL-TIME UI UPDATE ===
                                 if (contentChanged || reasoningChanged) {
-                                    withContext(Dispatchers.Main) {
-                                        updateMessagesForGen(gen) { list ->
-                                            if (list.isNotEmpty()) {
-                                                val last = list.last()
-                                                list[list.size - 1] = last.copy(
-                                                    content = JsonPrimitive(accumulatedResponse),
-                                                    reasoning = accumulatedReasoning
-                                                )
+                                    val now = SystemClock.uptimeMillis()
+                                    if (now - lastUiUpdateMs >= 50L) {
+                                        lastUiUpdateMs = now
+                                        val responseSnapshot = accumulatedResponse.toString()
+                                        val reasoningSnapshot = accumulatedReasoning.toString()
+                                        withContext(Dispatchers.Main) {
+                                            updateMessagesForGen(gen) { list ->
+                                                if (list.isNotEmpty()) {
+                                                    val idx = indexOfMessage(list, thinkingMessage)
+                                                        .takeIf { it != -1 } ?: list.lastIndex
+                                                    list[idx] = list[idx].copy(
+                                                        content = JsonPrimitive(responseSnapshot),
+                                                        reasoning = reasoningSnapshot
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -5626,13 +5611,15 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                     // --- 6. Final UI Update ---
+                    val finalResponseText = accumulatedResponse.toString()
+                    val finalReasoningText = accumulatedReasoning.toString()
                     val hadToolCalls = toolCallBuffer.isNotEmpty()
                     if (hadToolCalls && !toolCallsHandledForTurn && _isToolsEnabled.value == true) {
                         val assistantMessage = FlexibleMessage(
                             role = "assistant",
-                            content = JsonPrimitive(accumulatedResponse + citationsMarkdown),
+                            content = JsonPrimitive(finalResponseText + citationsMarkdown),
                             toolCalls = toolCallBuffer,
-                            reasoning = accumulatedReasoning,   // ← ADD
+                            reasoning = finalReasoningText,   // ← ADD
                             imageUri = downloadedUris.firstOrNull()
                         )
                         withContext(Dispatchers.Main) {
@@ -5645,11 +5632,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         handleToolCalls(toolCallBuffer, thinkingMessage, gen)
                     } else {
                         val finalContent = when {
-                            (accumulatedResponse + citationsMarkdown).isNotBlank() ->
-                                accumulatedResponse + citationsMarkdown
+                            (finalResponseText + citationsMarkdown).isNotBlank() ->
+                                finalResponseText + citationsMarkdown
                             hadToolCalls && _isToolsEnabled.value != true ->
                                 "Model attempted to call tool(s) (${toolCallBuffer.joinToString { it.function.name }}), but tools are turned off."
-                            accumulatedReasoning.isNotBlank() ->
+                            finalReasoningText.isNotBlank() ->
                                 "*(Model returned reasoning only, with no final response.)*"
                             else ->
                                 "No response received."
@@ -5661,7 +5648,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                     val last = list.last()
                                     list[list.size - 1] = last.copy(
                                         content = JsonPrimitive(finalContent),
-                                        reasoning = accumulatedReasoning,
+                                        reasoning = finalReasoningText,
                                         imageUri = downloadedUris.firstOrNull()
                                     )
                                 }
@@ -5673,10 +5660,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     if (gen == chatGeneration && ForegroundService.isRunningForeground && sharedPreferencesHelper.getNotiPreference()) {
                         val apiIdentifier = activeChatModel.value ?: "Unknown Model"
                         val displayName = getModelDisplayName(apiIdentifier)
-                        val truncatedResponse = if (accumulatedResponse.length > 3900) {
-                            accumulatedResponse.take(3900) + "..."
+                        val truncatedResponse = if (finalResponseText.length > 3900) {
+                            finalResponseText.take(3900) + "..."
                         } else {
-                            accumulatedResponse
+                            finalResponseText
                         }
                         sharedPreferencesHelper.saveLastAiResponseForChannel(2, truncatedResponse)
                         ForegroundService.updateNotificationStatus(
@@ -6341,14 +6328,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         // Update the UI with the detailed message (similar to handleError)
         val errorMessage = FlexibleMessage(role = "assistant", content = JsonPrimitive(detailedMsg))
         updateMessagesForGen(gen) { list ->
-            if (thinkingMessage != null) {
-                // val index = list.indexOf(thinkingMessage)
-                val index = indexOfMessage(list, thinkingMessage)
-
-                if (index != -1) list[index] = errorMessage
-            } else {
-                list.add(errorMessage)
-            }
+            val index = thinkingMessage?.let { indexOfMessage(list, it) } ?: -1
+            if (index != -1) list[index] = errorMessage
+            else list.add(errorMessage)
         }
         if (gen == chatGeneration && ForegroundService.isRunningForeground && sharedPreferencesHelper.getNotiPreference()) {
             val apiIdentifier = activeChatModel.value ?: "Unknown Model"
@@ -6380,14 +6362,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     val finalErrorMessage =
                         FlexibleMessage(role = "assistant", content = JsonPrimitive(errorText))
                     updateMessagesForGen(gen) { list ->
-                        if (thinkingMessage != null) {
-                            // val index = list.indexOf(thinkingMessage)
-                            val index = indexOfMessage(list, thinkingMessage)
-
-                            if (index != -1) list[index] = finalErrorMessage
-                        } else {
-                            list.add(finalErrorMessage)
-                        }
+                        val index = thinkingMessage?.let { indexOfMessage(list, it) } ?: -1
+                        if (index != -1) list[index] = finalErrorMessage
+                        else list.add(finalErrorMessage)
                     }
                 }
                 errorText // Return initial message for immediate display
@@ -6421,15 +6398,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     val finalErrorMessage =
                         FlexibleMessage(role = "assistant", content = JsonPrimitive(errorText))
                     updateMessagesForGen(gen) { list ->
-                        if (thinkingMessage != null) {
-                            //  val index = list.indexOf(thinkingMessage)
-                            val index = indexOfMessage(list, thinkingMessage)
-
-
-                            if (index != -1) list[index] = finalErrorMessage
-                        } else {
-                            list.add(finalErrorMessage)
-                        }
+                        val index = thinkingMessage?.let { indexOfMessage(list, it) } ?: -1
+                        if (index != -1) list[index] = finalErrorMessage
+                        else list.add(finalErrorMessage)
                     }
                 }
                 errorText // Return initial message for immediate display
@@ -6451,14 +6422,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             val errorMessage =
                 FlexibleMessage(role = "assistant", content = JsonPrimitive(errorMsg))
             updateMessagesForGen(gen) { list ->
-                if (thinkingMessage != null) {
-                    //  val index = list.indexOf(thinkingMessage)
-                    val index = indexOfMessage(list, thinkingMessage)
-
-                    if (index != -1) list[index] = errorMessage
-                } else {
-                    list.add(errorMessage)
-                }
+                val index = thinkingMessage?.let { indexOfMessage(list, it) } ?: -1
+                if (index != -1) list[index] = errorMessage
+                else list.add(errorMessage)
             }
         }
     }
@@ -7892,16 +7858,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             fetchOpenRouterModels()
         } else {
             applySort()
-        }
-    }
-
-    private fun migrateOpenRouterModels() {
-        val savedModels = sharedPreferencesHelper.getOpenRouterModels()
-        if (savedModels.isNotEmpty() && !savedModels.first().isReasoningCapable) {  // Check if migration needed
-            // Re-fetch or update based on supported_parameters (assuming you have the raw data)
-            // For simplicity, mark as migrated and refetch
-            sharedPreferencesHelper.clearOpenRouterModels()  // Clear old data
-            fetchOpenRouterModels()  // Refetch with new field
         }
     }
 
