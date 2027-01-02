@@ -19,6 +19,7 @@ import androidx.fragment.app.viewModels
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import androidx.recyclerview.widget.SimpleItemAnimator
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.launch
 import androidx.core.graphics.drawable.toDrawable
@@ -32,6 +33,8 @@ class SavedChatsFragment : Fragment() {
     private val savedChatsViewModel: SavedChatsViewModel by viewModels()
     private lateinit var savedChatsAdapter: SavedChatsAdapter
     private lateinit var searchView: SearchView  // NEW: Reference to SearchView
+    private var savedChatsRecyclerView: RecyclerView? = null
+    private var lastQuery: String = ""
     private var allSessions: List<ChatSession> = emptyList()  // NEW: Store the full list for filtering
 
     private val exportChatsLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -67,7 +70,7 @@ class SavedChatsFragment : Fragment() {
                             throw Exception("Failed to read file content.")
                         }
                     } catch (e: Exception) {
-                       // Log.e("Import", "Import failed", e)
+                        // Log.e("Import", "Import failed", e)
                         Toast.makeText(requireContext(), "Import failed. Check file format.", Toast.LENGTH_SHORT).show()
                     }
                 }
@@ -86,6 +89,7 @@ class SavedChatsFragment : Fragment() {
         super.onViewCreated(view, savedInstanceState)
 
         val recyclerView = view.findViewById<RecyclerView>(R.id.savedChatsRecyclerView)
+        savedChatsRecyclerView = recyclerView
         val toolbar = view.findViewById<com.google.android.material.appbar.MaterialToolbar>(R.id.toolbar)
 
         toolbar.setNavigationOnClickListener {
@@ -122,6 +126,9 @@ class SavedChatsFragment : Fragment() {
 
             searchView.setOnQueryTextListener(object : SearchView.OnQueryTextListener {
                 override fun onQueryTextSubmit(query: String?): Boolean {
+                    searchView.clearFocus()
+                    searchJob?.cancel()
+                    filterSessions(query ?: "")
                     return true
                 }
 
@@ -152,6 +159,7 @@ class SavedChatsFragment : Fragment() {
 
         recyclerView.adapter = savedChatsAdapter
         recyclerView.layoutManager = LinearLayoutManager(requireContext())
+        (recyclerView.itemAnimator as? SimpleItemAnimator)?.supportsChangeAnimations = false
 
         // UPDATED: Observe allSessions and apply current search filter
         savedChatsViewModel.allSessions.observe(viewLifecycleOwner) { sessions ->
@@ -160,15 +168,32 @@ class SavedChatsFragment : Fragment() {
         }
     }
 
+    override fun onDestroyView() {
+        super.onDestroyView()
+        savedChatsRecyclerView = null
+    }
+
     // NEW: Function to filter sessions based on search query
     private fun filterSessions(query: String) {
         viewLifecycleOwner.lifecycleScope.launch {
             val filteredSessions = if (query.isEmpty()) {
                 allSessions  // Show all sessions
             } else {
-                savedChatsViewModel.searchSessions(query)  // NEW: Use optimized search
+                val embedResult = viewModel.embedQueryText(query)
+                savedChatsViewModel.hybridSearchSessions(
+                    query = query,
+                    queryEmbedding = embedResult?.first,
+                    currentEmbeddingModel = embedResult?.second
+                )
             }
-            savedChatsAdapter.submitList(filteredSessions)
+            val queryChanged = query != lastQuery
+            lastQuery = query
+            savedChatsAdapter.submitList(filteredSessions) {
+                if (queryChanged) {
+                    (savedChatsRecyclerView?.layoutManager as? LinearLayoutManager)
+                        ?.scrollToPositionWithOffset(0, 0)
+                }
+            }
         }
     }
 

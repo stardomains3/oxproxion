@@ -25,47 +25,17 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content">
 
+
+
                 <TextView
                     android:id="@+id/prompt_title"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_alignParentStart="true"
-                    android:layout_toStartOf="@+id/expand_icon"
                     android:text="Title"
                     android:textColor="?android:attr/textColorPrimary"
                     android:textSize="18sp"
                     android:textStyle="bold"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:foreground="?attr/selectableItemBackgroundBorderless" />
-
-                <ImageView
-                    android:id="@+id/menu_button"
-                    android:layout_width="36dp"
-                    android:layout_height="36dp"
-                    android:layout_toStartOf="@+id/expand_icon"
-                    android:layout_centerVertical="true"
-                    android:layout_marginEnd="18dp"
-                    android:background="@drawable/br_circle"
-                    android:contentDescription="Edit"
-                    android:padding="8dp"
-                    android:src="@drawable/ic_editnote"
-                    app:tint="?android:attr/textColorSecondary"
-                    android:foreground="?attr/selectableItemBackgroundBorderless" />
-
-                <ImageView
-                    android:id="@+id/expand_icon"
-                    android:layout_width="36dp"
-                    android:layout_height="36dp"
-                    android:layout_centerVertical="true"
-                    android:layout_marginEnd="18dp"
-                    android:layout_toStartOf="@+id/copy_button"
-                    android:background="@drawable/br_circle"
-                    android:contentDescription="Expand/collapse"
-                    android:padding="8dp"
-                    android:rotation="0"
-                    android:src="@drawable/ic_arrow_downward"
-                    app:tint="?android:attr/textColorSecondary"
                     android:clickable="true"
                     android:focusable="true"
                     android:foreground="?attr/selectableItemBackgroundBorderless" />
@@ -76,7 +46,7 @@
                     android:layout_height="36dp"
                     android:layout_alignParentEnd="true"
                     android:layout_centerVertical="true"
-                    android:layout_marginEnd="12dp"
+
                     android:background="@drawable/br_circle"
                     android:contentDescription="Copy prompt"
                     android:padding="8dp"
@@ -95,6 +65,53 @@
                 android:textColor="?android:attr/textColorSecondary"
                 android:textSize="14sp"
                 android:visibility="gone" />
+
+            <RelativeLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp">
+                <ImageView
+                    android:id="@+id/send_button"
+                    android:layout_width="36dp"
+                    android:layout_height="36dp"
+                    android:layout_alignParentStart="true"
+                    android:layout_centerVertical="true"
+                    android:layout_marginEnd="8dp"
+                    android:background="@drawable/br_circle"
+                    android:contentDescription="Send prompt"
+                    android:padding="8dp"
+                    android:src="@drawable/ic_send"
+                    app:tint="?android:attr/textColorSecondary"
+                    android:foreground="?attr/selectableItemBackgroundBorderless" />
+                <ImageView
+                    android:id="@+id/expand_icon"
+                    android:layout_width="36dp"
+                    android:layout_height="36dp"
+                    android:layout_centerInParent="true"
+                    android:background="@drawable/br_circle"
+                    android:contentDescription="Expand/collapse"
+                    android:padding="8dp"
+                    android:rotation="0"
+                    android:src="@drawable/ic_arrow_downward"
+                    app:tint="?android:attr/textColorSecondary"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:foreground="?attr/selectableItemBackgroundBorderless" />
+
+                <ImageView
+                    android:id="@+id/menu_button"
+                    android:layout_width="36dp"
+                    android:layout_height="36dp"
+                    android:layout_alignParentEnd="true"
+                    android:layout_centerVertical="true"
+                    android:background="@drawable/br_circle"
+                    android:contentDescription="Edit"
+                    android:padding="8dp"
+                    android:src="@drawable/ic_editnote"
+                    app:tint="?android:attr/textColorSecondary"
+                    android:foreground="?attr/selectableItemBackgroundBorderless" />
+
+            </RelativeLayout>
 
         </LinearLayout>
     </androidx.cardview.widget.CardView>

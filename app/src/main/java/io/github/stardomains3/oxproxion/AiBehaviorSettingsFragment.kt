@@ -5,6 +5,8 @@ import android.view.View
 import android.widget.ImageButton
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.activityViewModels
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.button.MaterialButtonToggleGroup
@@ -19,6 +21,8 @@ class AiBehaviorSettingsFragment : Fragment(R.layout.fragment_settings_ai_behavi
     private val viewModel: ChatViewModel by activityViewModels()
     private var utilityModelInputRef: TextInputEditText? = null
     private var utilityModelLanInputRef: TextInputEditText? = null
+    private var embeddingModelLanInputRef: TextInputEditText? = null
+    private var embeddingModelCloudInputRef: TextInputEditText? = null
     private var prefsRef: SharedPreferencesHelper? = null
 
     override fun onPause() {
@@ -26,6 +30,8 @@ class AiBehaviorSettingsFragment : Fragment(R.layout.fragment_settings_ai_behavi
         prefsRef?.let { prefs ->
             utilityModelInputRef?.let { prefs.saveUtilityModel(it.text?.toString() ?: "") }
             utilityModelLanInputRef?.let { prefs.saveUtilityModelLan(it.text?.toString() ?: "") }
+            embeddingModelLanInputRef?.let { prefs.saveEmbeddingModelLan(it.text?.toString() ?: "") }
+            embeddingModelCloudInputRef?.let { prefs.saveEmbeddingModelCloud(it.text?.toString() ?: "") }
         }
     }
 
@@ -54,6 +60,17 @@ class AiBehaviorSettingsFragment : Fragment(R.layout.fragment_settings_ai_behavi
             view.findViewById<MaterialSwitch>(R.id.utilitySpellReasoningSwitch)
         val utilityAiToolsReasoningSwitch =
             view.findViewById<MaterialSwitch>(R.id.utilityAiToolsReasoningSwitch)
+        val embeddingInfoButton = view.findViewById<ImageButton>(R.id.embeddingInfoButton)
+        val embeddingProviderToggle =
+            view.findViewById<MaterialButtonToggleGroup>(R.id.embeddingProviderToggle)
+        val embeddingModelLanInput = view.findViewById<TextInputEditText>(R.id.embeddingModelLanInput)
+        val embeddingModelCloudInput = view.findViewById<TextInputEditText>(R.id.embeddingModelCloudInput)
+        embeddingModelLanInputRef = embeddingModelLanInput
+        embeddingModelCloudInputRef = embeddingModelCloudInput
+        val embedOnSaveSwitch = view.findViewById<MaterialSwitch>(R.id.embedOnSaveSwitch)
+        val embedSavedChatsButton = view.findViewById<MaterialButton>(R.id.embedSavedChatsButton)
+        val redoEmbeddingsButton = view.findViewById<MaterialButton>(R.id.redoEmbeddingsButton)
+        val deleteEmbeddingsButton = view.findViewById<MaterialButton>(R.id.deleteEmbeddingsButton)
         val inferenceParamsButton = view.findViewById<MaterialButton>(R.id.inferenceParamsButton)
         val systemMessageButton = view.findViewById<MaterialButton>(R.id.systemMessageButton)
         val presetsButton = view.findViewById<MaterialButton>(R.id.presetsButton)
@@ -86,6 +103,8 @@ class AiBehaviorSettingsFragment : Fragment(R.layout.fragment_settings_ai_behavi
         // Load current utility model values (blank shows hints)
         utilityModelInput.setText(prefs.getUtilityModel())
         utilityModelLanInput.setText(prefs.getUtilityModelLan())
+        embeddingModelLanInput.setText(prefs.getEmbeddingModelLan())
+        embeddingModelCloudInput.setText(prefs.getEmbeddingModelCloud())
 
         // Save on focus loss (no save button needed; onPause() also saves on back/leave)
         utilityModelInput.setOnFocusChangeListener { _, hasFocus ->
@@ -98,10 +117,22 @@ class AiBehaviorSettingsFragment : Fragment(R.layout.fragment_settings_ai_behavi
                 prefs.saveUtilityModelLan(utilityModelLanInput.text?.toString() ?: "")
             }
         }
+        embeddingModelLanInput.setOnFocusChangeListener { _, hasFocus ->
+            if (!hasFocus) {
+                prefs.saveEmbeddingModelLan(embeddingModelLanInput.text?.toString() ?: "")
+            }
+        }
+        embeddingModelCloudInput.setOnFocusChangeListener { _, hasFocus ->
+            if (!hasFocus) {
+                prefs.saveEmbeddingModelCloud(embeddingModelCloudInput.text?.toString() ?: "")
+            }
+        }
         // Also save when leaving the screen via toolbar
         toolbar.setOnFocusChangeListener { _, _ ->
             prefs.saveUtilityModel(utilityModelInput.text?.toString() ?: "")
             prefs.saveUtilityModelLan(utilityModelLanInput.text?.toString() ?: "")
+            prefs.saveEmbeddingModelLan(embeddingModelLanInput.text?.toString() ?: "")
+            prefs.saveEmbeddingModelCloud(embeddingModelCloudInput.text?.toString() ?: "")
         }
 
         // Load & wire per-function provider toggles (LAN vs Cloud)
@@ -155,6 +186,209 @@ class AiBehaviorSettingsFragment : Fragment(R.layout.fragment_settings_ai_behavi
         utilityAiToolsReasoningSwitch.isChecked = prefs.getUtilityReasoningAiTools()
         utilityAiToolsReasoningSwitch.setOnCheckedChangeListener { _, isChecked ->
             prefs.saveUtilityReasoningAiTools(isChecked)
+        }
+
+        // Load & wire Chat Embeddings provider toggle (defaults to LAN; warns strongly on Cloud)
+        var ignoreEmbeddingToggleEvent = false
+        embeddingProviderToggle.check(
+            if (prefs.getEmbeddingProvider() == SharedPreferencesHelper.UTILITY_PROVIDER_CLOUD)
+                R.id.embeddingCloudButton else R.id.embeddingLanButton
+        )
+        embeddingProviderToggle.addOnButtonCheckedListener { group, checkedId, isChecked ->
+            if (!isChecked || ignoreEmbeddingToggleEvent) return@addOnButtonCheckedListener
+            if (checkedId == R.id.embeddingCloudButton) {
+                MaterialAlertDialogBuilder(requireContext())
+                    .setTitle("Privacy Warning: Cloud Embeddings")
+                    .setMessage(
+                        "WARNING: When set to Cloud, ALL of your saved chats will be sent to a cloud provider AI model to generate embeddings and can be seen by that provider.\n\n" +
+                                "If your saved chats contain sensitive or private information, keep this set to LAN (local)."
+                    )
+                    .setPositiveButton("Use Cloud") { _, _ ->
+                        prefs.saveEmbeddingProvider(SharedPreferencesHelper.UTILITY_PROVIDER_CLOUD)
+                    }
+                    .setNegativeButton("Cancel") { _, _ ->
+                        ignoreEmbeddingToggleEvent = true
+                        group.check(R.id.embeddingLanButton)
+                        ignoreEmbeddingToggleEvent = false
+                    }
+                    .setOnCancelListener {
+                        ignoreEmbeddingToggleEvent = true
+                        group.check(R.id.embeddingLanButton)
+                        ignoreEmbeddingToggleEvent = false
+                    }
+                    .create()
+                    .also { dialog ->
+                        dialog.show()
+                        dialog.window?.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg_red)
+                    }
+            } else {
+                prefs.saveEmbeddingProvider(SharedPreferencesHelper.UTILITY_PROVIDER_LAN)
+            }
+        }
+
+        embedOnSaveSwitch.isChecked = prefs.getEmbedOnSave()
+        embedOnSaveSwitch.setOnCheckedChangeListener { _, isChecked ->
+            prefs.saveEmbedOnSave(isChecked)
+        }
+
+        embeddingInfoButton.setOnClickListener {
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle("Chat Embeddings")
+                .setMessage(
+                    "Chat embeddings enable meaning-based (semantic) search across your saved chats. " +
+                            "Instead of only matching exact words, you can search by topic or idea.\n\n" +
+                            "• LAN (Local): Sends your chats only to your local LAN server.\n" +
+                            "• Cloud: Sends your chats to the configured cloud provider's embedding model.\n\n" +
+                            "Embed on each save:\n" +
+                            "Automatically embeds a chat whenever you save it. Turn this off if your local server " +
+                            "cannot keep both a chat model and an embedding model loaded at the same time—you can " +
+                            "use \"Embed Saved Chats\" instead to batch-embed them all at once.\n\n" +
+                            "Privacy Warning:\n" +
+                            "If set to Cloud, ALL of your saved chats that you embed will be sent to a cloud provider " +
+                            "AI model and can be seen by that provider."
+                )
+                .setPositiveButton("Got it", null)
+                .create()
+                .also { dialog ->
+                    dialog.show()
+                    dialog.window?.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg)
+                }
+        }
+
+        embedSavedChatsButton.setOnClickListener {
+            prefs.saveEmbeddingModelLan(embeddingModelLanInput.text?.toString() ?: "")
+            prefs.saveEmbeddingModelCloud(embeddingModelCloudInput.text?.toString() ?: "")
+
+            val activeModel = viewModel.getActiveEmbeddingModel()
+            if (activeModel == null) {
+                android.widget.Toast.makeText(
+                    requireContext(),
+                    "Please enter an embedding model ID first.",
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+                return@setOnClickListener
+            }
+
+            fun runBatchEmbed(forceReembed: Boolean) {
+                embedSavedChatsButton.isEnabled = false
+                embedSavedChatsButton.text = "Embedding chats..."
+                viewModel.embedAllSavedChats(
+                    forceReembed = forceReembed,
+                    onProgress = { done, total ->
+                        if (isAdded) {
+                            embedSavedChatsButton.text = "Embedding $done/$total..."
+                        }
+                    },
+                    onComplete = { embedded, failed, error ->
+                        if (!isAdded) return@embedAllSavedChats
+                        embedSavedChatsButton.isEnabled = true
+                        embedSavedChatsButton.text = "Embed Saved Chats"
+                        val msg = when {
+                            error != null -> error
+                            embedded == 0 && failed == 0 -> "All saved chats are already embedded."
+                            failed == 0 -> "Embedded $embedded chat(s)."
+                            else -> "Embedded $embedded chat(s), $failed failed."
+                        }
+                        android.widget.Toast.makeText(requireContext(), msg, android.widget.Toast.LENGTH_LONG).show()
+                    }
+                )
+            }
+
+            viewLifecycleOwner.lifecycleScope.launch {
+                val mismatched = viewModel.getMismatchedEmbeddingModels()
+                if (mismatched.isNotEmpty()) {
+                    MaterialAlertDialogBuilder(requireContext())
+                        .setTitle("Embedding Model Changed")
+                        .setMessage(
+                            "Some saved chats were embedded with a different model (${mismatched.joinToString(", ")}). " +
+                                    "Embeddings from different models cannot be compared.\n\n" +
+                                    "Re-embed all saved chats using \"$activeModel\"?"
+                        )
+                        .setPositiveButton("Re-embed All") { _, _ -> runBatchEmbed(forceReembed = true) }
+                        .setNegativeButton("Cancel", null)
+                        .create()
+                        .also { dialog ->
+                            dialog.show()
+                            dialog.window?.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg)
+                        }
+                } else {
+                    runBatchEmbed(forceReembed = false)
+                }
+            }
+        }
+
+        redoEmbeddingsButton.setOnClickListener {
+            prefs.saveEmbeddingModelLan(embeddingModelLanInput.text?.toString() ?: "")
+            prefs.saveEmbeddingModelCloud(embeddingModelCloudInput.text?.toString() ?: "")
+
+            val activeModel = viewModel.getActiveEmbeddingModel()
+            if (activeModel == null) {
+                android.widget.Toast.makeText(
+                    requireContext(),
+                    "Please enter an embedding model ID first.",
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+                return@setOnClickListener
+            }
+
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle("Redo All Embeddings")
+                .setMessage("This will delete all existing chat embeddings and re-embed every saved chat using \"$activeModel\".")
+                .setPositiveButton("Redo All") { _, _ ->
+                    embedSavedChatsButton.isEnabled = false
+                    redoEmbeddingsButton.isEnabled = false
+                    deleteEmbeddingsButton.isEnabled = false
+                    redoEmbeddingsButton.text = "Embedding..."
+                    viewModel.embedAllSavedChats(
+                        forceReembed = true,
+                        onProgress = { done, total ->
+                            if (isAdded) redoEmbeddingsButton.text = "$done/$total"
+                        },
+                        onComplete = { embedded, failed, error ->
+                            if (!isAdded) return@embedAllSavedChats
+                            embedSavedChatsButton.isEnabled = true
+                            redoEmbeddingsButton.isEnabled = true
+                            deleteEmbeddingsButton.isEnabled = true
+                            redoEmbeddingsButton.text = "Redo Embeddings"
+                            val msg = when {
+                                error != null -> error
+                                failed == 0 -> "Re-embedded $embedded chat(s)."
+                                else -> "Re-embedded $embedded chat(s), $failed failed."
+                            }
+                            android.widget.Toast.makeText(requireContext(), msg, android.widget.Toast.LENGTH_LONG).show()
+                        }
+                    )
+                }
+                .setNegativeButton("Cancel", null)
+                .create()
+                .also { dialog ->
+                    dialog.show()
+                    dialog.window?.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg)
+                }
+        }
+
+        deleteEmbeddingsButton.setOnClickListener {
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle("Delete Embeddings")
+                .setMessage("Delete all stored chat embeddings? Your saved chats will not be deleted, and search will fall back to standard keyword matching.")
+                .setPositiveButton("Delete") { _, _ ->
+                    viewLifecycleOwner.lifecycleScope.launch {
+                        viewModel.deleteAllEmbeddings()
+                        if (isAdded) {
+                            android.widget.Toast.makeText(
+                                requireContext(),
+                                "All embeddings deleted.",
+                                android.widget.Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    }
+                }
+                .setNegativeButton("Cancel", null)
+                .create()
+                .also { dialog ->
+                    dialog.show()
+                    dialog.window?.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg_red)
+                }
         }
         // ---- Load current state ----
         val memoryCount = prefs.getChatMemoryCount()
@@ -370,7 +604,8 @@ class AiBehaviorSettingsFragment : Fragment(R.layout.fragment_settings_ai_behavi
             R.id.toolApprovalSwitch,
             R.id.utilityTitleReasoningSwitch,
             R.id.utilitySpellReasoningSwitch,
-            R.id.utilityAiToolsReasoningSwitch
+            R.id.utilityAiToolsReasoningSwitch,
+            R.id.embedOnSaveSwitch
         )
     }
 }

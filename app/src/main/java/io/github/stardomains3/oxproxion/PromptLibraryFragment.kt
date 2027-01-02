@@ -26,7 +26,6 @@ import com.google.android.material.floatingactionbutton.FloatingActionButton
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import java.util.Collections
-import kotlin.collections.remove
 
 class PromptLibraryFragment : Fragment() {
 
@@ -47,7 +46,7 @@ class PromptLibraryFragment : Fragment() {
                             outputStream.write(json.toByteArray())
                         }
                         Toast.makeText(requireContext(), "Prompts exported successfully", Toast.LENGTH_SHORT).show()
-                    } catch (e: Exception) {
+                    } catch (_: Exception) {
                         Toast.makeText(requireContext(), "Error exporting prompts", Toast.LENGTH_SHORT).show()
                     }
                 }
@@ -79,7 +78,7 @@ class PromptLibraryFragment : Fragment() {
                         } else {
                             throw Exception("Failed to read file content.")
                         }
-                    } catch (e: Exception) {
+                    } catch (_: Exception) {
                         Toast.makeText(requireContext(), "Import failed. Check file format.", Toast.LENGTH_SHORT).show()
                     }
                 }
@@ -162,6 +161,15 @@ class PromptLibraryFragment : Fragment() {
             onItemClick = { prompt ->
                 // Send to ChatFragment - set fragment result and clear back stack
                 parentFragmentManager.setFragmentResult("prompt_request", Bundle().apply {
+                    putString("prompt", prompt.prompt)
+                })
+
+                // Clear all fragments and go back to ChatFragment
+                clearAllFragmentsAndGoToChat()
+            },
+            onSendClick = { prompt ->
+                // Send button - ChatFragment will auto-send the message
+                parentFragmentManager.setFragmentResult("prompt_long_press_request", Bundle().apply {
                     putString("prompt", prompt.prompt)
                 })
 
@@ -285,8 +293,7 @@ class PromptLibraryFragment : Fragment() {
         val windowMetrics = requireActivity().windowManager.currentWindowMetrics
         val screenHeight = windowMetrics.bounds.height()
         val spaceBelow = screenHeight - anchorY - anchorHeight
-        val spaceAbove = anchorY
-        val showAbove = spaceBelow < popupHeight && spaceAbove >= popupHeight
+        val showAbove = popupHeight in (spaceBelow + 1)..anchorY
 
         if (showAbove) {
             popupWindow.showAsDropDown(anchorView, 0, -anchorHeight - popupHeight)
@@ -336,6 +343,7 @@ class PromptLibraryFragment : Fragment() {
         }
         promptAdapter.notifyDataSetChanged()
     }
+
 
     private fun showDeleteConfirmationDialog(prompt: Prompt) {
         val dialog = MaterialAlertDialogBuilder(requireContext())

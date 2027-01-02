@@ -59,4 +59,23 @@ interface ChatDao {
         val messagesWithSessionId = messages.map { it.copy(sessionId = sessionId) }
         insertMessages(messagesWithSessionId)
     }
+
+    // --- Chat Embeddings ---
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertEmbedding(embedding: ChatEmbedding)
+
+    @Query("SELECT * FROM chat_embeddings")
+    suspend fun getAllEmbeddings(): List<ChatEmbedding>
+
+    @Query("SELECT * FROM chat_embeddings WHERE sessionId = :sessionId")
+    suspend fun getEmbeddingForSession(sessionId: Long): ChatEmbedding?
+
+    @Query("SELECT id FROM chat_sessions WHERE id NOT IN (SELECT sessionId FROM chat_embeddings)")
+    suspend fun getUnembeddedSessionIds(): List<Long>
+
+    @Query("SELECT DISTINCT embeddingModel FROM chat_embeddings")
+    suspend fun getDistinctEmbeddingModels(): List<String>
+
+    @Query("DELETE FROM chat_embeddings")
+    suspend fun deleteAllEmbeddings()
 }

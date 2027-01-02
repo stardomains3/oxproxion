@@ -69,4 +69,12 @@ class SavedChatsViewModel(application: Application) : AndroidViewModel(applicati
     suspend fun searchSessions(query: String): List<ChatSession> {
         return repository.searchSessions(query)
     }
+
+    suspend fun hybridSearchSessions(
+        query: String,
+        queryEmbedding: FloatArray?,
+        currentEmbeddingModel: String?
+    ): List<ChatSession> {
+        return repository.hybridSearchSessions(query, queryEmbedding, currentEmbeddingModel)
+    }
 }

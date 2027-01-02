@@ -77,7 +77,6 @@ import io.ktor.utils.io.readLine
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.BufferOverflow
@@ -164,6 +163,7 @@ import javax.net.ssl.X509TrustManager
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.coroutines.resume
 import kotlin.time.Duration.Companion.milliseconds
+import androidx.core.graphics.createBitmap
 
 @Serializable
 data class OpenRouterResponse(val data: List<ModelData>)
@@ -625,10 +625,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         private const val MAX_PATCH_FILE_BYTES = 5 * 1024 * 1024 // 5 MB safety cap
         const val USER_INTERRUPTED_TEXT = "User interrupted."
         //  private const val TIMEOUT_MS = 300_000L
-        val THINKING_MESSAGE = FlexibleMessage(
-            role = "assistant",
-            content = JsonPrimitive("working...")
-        )
+        /* val THINKING_MESSAGE = FlexibleMessage(
+             role = "assistant",
+             content = JsonPrimitive("working...")
+         )*/
 
         // Bump this whenever LlmModel gains a field that requires re-fetching the
         // cached OpenRouter catalogue (e.g. isPureImageModel). Users with an older
@@ -730,7 +730,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 if (messages.isEmpty()) {
                     runCatching { draftFile.delete() }
                 } else {
-                    delay(1000L)
+                    delay(1000L.milliseconds)
                     writeDraft(messages)
                 }
             }
@@ -866,6 +866,184 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             }
             // Set currentSessionId to the final ID (new or existing; sessionId is always non-null here)
             this@ChatViewModel.currentSessionId = sessionId
+
+            // Optional: automatically embed on save if the user enabled the setting
+            if (sharedPreferencesHelper.getEmbedOnSave()) {
+                val messagesForEmbed = repository.getMessagesForSession(sessionId)
+                launch(Dispatchers.IO) {
+                    try {
+                        embedSingleSession(sessionId, title, messagesForEmbed)
+                    } catch (e: Exception) {
+                        Log.w("Embeddings", "Auto-embed on save failed for session $sessionId", e)
+                    }
+                }
+            }
+        }
+    }
+
+    // --- Chat Embeddings (Semantic Search) ---
+
+    fun getActiveEmbeddingModel(): String? {
+        val provider = sharedPreferencesHelper.getEmbeddingProvider()
+        val model = if (provider == SharedPreferencesHelper.UTILITY_PROVIDER_LAN) {
+            sharedPreferencesHelper.getEmbeddingModelLan()
+        } else {
+            sharedPreferencesHelper.getEmbeddingModelCloud()
+        }
+        return model.takeIf { it.isNotBlank() }
+    }
+
+    private fun resolveEmbeddingsUrl(isLan: Boolean): String? {
+        if (!isLan) return "https://openrouter.ai/api/v1/embeddings"
+        val raw = sharedPreferencesHelper.getLanEndpoint()?.trim()?.trimEnd('/') ?: return null
+        if (raw.isBlank()) return null
+        return when {
+            raw.endsWith("/chat/completions") -> raw.removeSuffix("/chat/completions") + "/embeddings"
+            raw.endsWith("/embeddings") -> raw
+            raw.endsWith("/v1") -> "$raw/embeddings"
+            else -> "$raw/v1/embeddings"
+        }
+    }
+
+    private suspend fun fetchEmbedding(
+        text: String,
+        sharedClient: HttpClient? = null
+    ): FloatArray? = withContext(Dispatchers.IO) {
+        val model = getActiveEmbeddingModel() ?: return@withContext null
+        val isLan = sharedPreferencesHelper.getEmbeddingProvider() == SharedPreferencesHelper.UTILITY_PROVIDER_LAN
+        val url = resolveEmbeddingsUrl(isLan) ?: return@withContext null
+        val apiKey = if (isLan) {
+            sharedPreferencesHelper.getLanApiKey()
+        } else {
+            sharedPreferencesHelper.getApiKeyFromPrefs(SharedPreferencesHelper.ALIAS_OPENROUTER)
+        }
+
+        val ownsClient = sharedClient == null
+        val client = sharedClient ?: if (isLan) createLanHttpClient() else createHttpClient()
+        try {
+            val body = buildJsonObject {
+                put("model", model)
+                put("input", text)
+            }
+            val response = client.post(url) {
+                contentType(ContentType.Application.Json)
+                if (apiKey.isNotBlank()) {
+                    header(HttpHeaders.Authorization, "Bearer $apiKey")
+                }
+                setBody(body.toString())
+            }
+            if (!response.status.isSuccess()) {
+                val errBody = runCatching { response.bodyAsText().take(300) }.getOrDefault("")
+                Log.w("Embeddings", "Embedding HTTP error: ${response.status} body=$errBody")
+                return@withContext null
+            }
+            val responseText = response.bodyAsText()
+            val root = json.parseToJsonElement(responseText).jsonObject
+            val dataArray = root["data"]?.jsonArray ?: return@withContext null
+            val embeddingArray = dataArray.firstOrNull()?.jsonObject?.get("embedding")?.jsonArray
+                ?: return@withContext null
+            FloatArray(embeddingArray.size) { idx ->
+                embeddingArray[idx].jsonPrimitive.doubleOrNull?.toFloat() ?: 0f
+            }
+        } catch (e: Exception) {
+            Log.w("Embeddings", "Failed to fetch embedding (${e::class.simpleName}: ${e.message})", e)
+            null
+        } finally {
+            if (ownsClient) {
+                client.close()
+            }
+        }
+    }
+
+    private fun buildSessionTextForEmbedding(title: String, messages: List<ChatMessage>): String {
+        val sb = StringBuilder()
+        sb.append(title).append("\n\n")
+        for (msg in messages) {
+            val plain = try {
+                getMessageText(json.parseToJsonElement(msg.content))
+            } catch (_: Exception) {
+                msg.content
+            }
+            if (plain.isNotBlank()) {
+                sb.append(msg.role).append(": ").append(plain).append("\n")
+            }
+            if (sb.length >= 16_000) break
+        }
+        return if (sb.length > 16_000) sb.substring(0, 16_000) else sb.toString()
+    }
+
+    suspend fun embedQueryText(query: String): Pair<FloatArray, String>? {
+        val model = getActiveEmbeddingModel() ?: return null
+        val vec = fetchEmbedding(query) ?: return null
+        return Pair(vec, model)
+    }
+
+    suspend fun getMismatchedEmbeddingModels(): List<String> {
+        val activeModel = getActiveEmbeddingModel() ?: return emptyList()
+        return repository.getDistinctEmbeddingModels().filter { it != activeModel }
+    }
+
+    suspend fun deleteAllEmbeddings() {
+        repository.deleteAllEmbeddings()
+    }
+
+    suspend fun embedSingleSession(
+        sessionId: Long,
+        title: String,
+        messages: List<ChatMessage>,
+        sharedClient: HttpClient? = null
+    ): Boolean {
+        val model = getActiveEmbeddingModel() ?: return false
+        val text = buildSessionTextForEmbedding(title, messages)
+        val vec = fetchEmbedding(text, sharedClient) ?: return false
+        repository.insertEmbedding(
+            ChatEmbedding(
+                sessionId = sessionId,
+                embedding = ChatEmbedding.floatsToBytes(vec),
+                embeddingModel = model
+            )
+        )
+        return true
+    }
+
+    fun embedAllSavedChats(
+        forceReembed: Boolean = false,
+        onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
+        onComplete: (embedded: Int, failed: Int, error: String?) -> Unit = { _, _, _ -> }
+    ) {
+        viewModelScope.launch {
+            if (getActiveEmbeddingModel() == null) {
+                onComplete(0, 0, "No embedding model configured for the selected provider.")
+                return@launch
+            }
+            if (forceReembed) {
+                repository.deleteAllEmbeddings()
+            }
+            val targetIds = repository.getUnembeddedSessionIds()
+            if (targetIds.isEmpty()) {
+                onComplete(0, 0, null)
+                return@launch
+            }
+            val isLan = sharedPreferencesHelper.getEmbeddingProvider() == SharedPreferencesHelper.UTILITY_PROVIDER_LAN
+            val batchClient = if (isLan) createLanHttpClient() else createHttpClient()
+            var embedded = 0
+            var failed = 0
+            try {
+                targetIds.forEachIndexed { index, sessionId ->
+                    val session = repository.getSessionById(sessionId)
+                    val messages = repository.getMessagesForSession(sessionId)
+                    val ok = if (session != null) {
+                        embedSingleSession(sessionId, session.title, messages, batchClient)
+                    } else {
+                        false
+                    }
+                    if (ok) embedded++ else failed++
+                    onProgress(index + 1, targetIds.size)
+                }
+            } finally {
+                batchClient.close()
+            }
+            onComplete(embedded, failed, null)
         }
     }
 
@@ -1008,7 +1186,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
         val sb = StringBuilder()
         for (i in indices) {
-            val (role, fullText) = candidates[i]
+            val [role, fullText] = candidates[i]
 
             // Refinement #1: truncate individual messages. 600 chars is far more
             // than a title model ever needs from a single turn.
@@ -2957,13 +3135,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                     val apps = pm.queryIntentActivities(mainIntent, 0)
 
                                     val bestMatch = apps.map { it to it.loadLabel(pm).toString() }
-                                        .filter { (_, label) ->
+                                        .filter { [_, label] ->
                                             label.contains(
                                                 appName,
                                                 ignoreCase = true
                                             )
                                         }
-                                        .minByOrNull { (_, label) ->
+                                        .minByOrNull { [_, label] ->
                                             when {
                                                 label.equals(appName, ignoreCase = true) -> 0
                                                 label.startsWith(appName, ignoreCase = true) -> 1
@@ -3031,7 +3209,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                 val edits = ArrayList<Pair<String, String>>(editsArray.size)
                                 var invalidEditError: String? = null
 
-                                for ((index, item) in editsArray.withIndex()) {
+                                for ([index, item] in editsArray.withIndex()) {
                                     val obj = item as? JsonObject
                                     val oldText = (obj?.get("old_text") as? JsonPrimitive)
                                         ?.takeIf { it.isString }
@@ -3388,7 +3566,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                 val calendar = Calendar.getInstance()
                                 calendar.timeInMillis = startMillis
 
-                                val (dtStart, dtEnd) = if (allDay) {
+                                val [dtStart, dtEnd] = if (allDay) {
                                     // For all-day: Set to start of day, end to end of day (or next day if no end provided)
                                     calendar.set(Calendar.HOUR_OF_DAY, 0)
                                     calendar.set(Calendar.MINUTE, 0)
@@ -3779,40 +3957,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 handleError(e, toolThinkingMessage, gen)
             }
         }
-    }
-
-    private suspend fun continueConversationOLD(messages: List<FlexibleMessage>) { //Gemini fix
-        if (toolRecursionDepth > 8) {
-            return
-        }
-        toolCallsHandledForTurn = false
-
-        // 1. Create a new "working..." message so the user sees the AI is processing the tool data
-        val toolThinkingMessage = FlexibleMessage(
-            role = "assistant",
-            content = JsonPrimitive("working...")
-        )
-
-        // 2. Safely add the new bubble to the UI on the Main thread
-        withContext(Dispatchers.Main) {
-            updateMessages { it.add(toolThinkingMessage) }
-            _scrollToBottomEvent.value = Event(Unit)
-        }
-
-        // 3. Make the next network call within the SAME coroutine.
-        // We pass our new toolThinkingMessage so it gets replaced by the AI's final answer!
-        try {
-            val modelForRequest =
-                _activeChatModel.value ?: throw IllegalStateException("No active chat model")
-            handleNonStreamedResponse(modelForRequest, messages, toolThinkingMessage)
-        } catch (e: Throwable) {
-            withContext(Dispatchers.Main) {
-                handleError(e, toolThinkingMessage)
-            }
-        }
-
-        // Notice we removed the 'networkJob = viewModelScope.launch' wrapper and the 'finally' block!
-        // The original sendUserMessage coroutine's finally block will handle cleanup once the whole chain finishes.
     }
 
     private fun formatCitations(annotations: List<Annotation>?): String {
@@ -4300,7 +4444,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 val context = getApplication<Application>().applicationContext
                 val treeUri = uriString.toUri()
                 val rootDocumentFile =
-                    androidx.documentfile.provider.DocumentFile.fromTreeUri(context, treeUri)
+                    DocumentFile.fromTreeUri(context, treeUri)
                         ?: return@withContext "Error: Could not access workspace."
 
                 // 2. Locate the Existing File
@@ -4366,7 +4510,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 val context = getApplication<Application>().applicationContext
                 val treeUri = uriString.toUri()
                 val rootDocumentFile =
-                    androidx.documentfile.provider.DocumentFile.fromTreeUri(context, treeUri)
+                    DocumentFile.fromTreeUri(context, treeUri)
                         ?: return@withContext "Error: Could not access the workspace folder."
 
                 // 2. Locate Source File
@@ -4461,7 +4605,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      * Example: "notes.txt" -> "notes_20231027_143000.txt"
      */
     private fun generateUniqueFilename(
-        parentDir: androidx.documentfile.provider.DocumentFile,
+        parentDir: DocumentFile,
         desiredName: String
     ): String {
         val baseName = desiredName.substringBeforeLast(".")
@@ -4505,12 +4649,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
                 val urlBuilder =
                     StringBuilder("https://api.search.brave.com/res/v1/local/place_search").apply {
-                        append("?q=").append(java.net.URLEncoder.encode(query, "UTF-8"))
+                        append("?q=").append(URLEncoder.encode(query, "UTF-8"))
 
                         // Branch here: use location name OR coordinates
                         if (!location.isNullOrBlank()) {
                             append("&location=").append(
-                                java.net.URLEncoder.encode(
+                                URLEncoder.encode(
                                     location,
                                     "UTF-8"
                                 )
@@ -4647,7 +4791,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
                 val urlBuilder =
                     StringBuilder("https://api.search.brave.com/res/v1/llm/context").apply {
-                        append("?q=").append(java.net.URLEncoder.encode(query, "UTF-8"))
+                        append("?q=").append(URLEncoder.encode(query, "UTF-8"))
                         append("&count=").append(count.coerceIn(1, 50))
                         append("&maximum_number_of_tokens=").append(maxTokens.coerceIn(1024, 32768))
 
@@ -4764,7 +4908,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
                 val urlBuilder =
                     StringBuilder("https://api.search.brave.com/res/v1/news/search").apply {
-                        append("?q=").append(java.net.URLEncoder.encode(query, "UTF-8"))
+                        append("?q=").append(URLEncoder.encode(query, "UTF-8"))
                         append("&count=").append(count.coerceIn(1, 50))
 
 
@@ -4777,7 +4921,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         append("&safesearch=").append(safe)
                         if (!freshness.isNullOrBlank()) {
                             append("&freshness=").append(
-                                java.net.URLEncoder.encode(
+                                URLEncoder.encode(
                                     freshness,
                                     "UTF-8"
                                 )
@@ -4883,7 +5027,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
                 val urlBuilder =
                     StringBuilder("https://api.search.brave.com/res/v1/web/search").apply {
-                        append("?q=").append(java.net.URLEncoder.encode(query, "UTF-8"))
+                        append("?q=").append(URLEncoder.encode(query, "UTF-8"))
                         append("&count=").append(count.coerceIn(1, 20))
                         val safe = if (safesearch in listOf(
                                 "off",
@@ -4897,7 +5041,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         }
                         if (!freshness.isNullOrBlank()) {
                             append("&freshness=").append(
-                                java.net.URLEncoder.encode(
+                                URLEncoder.encode(
                                     freshness,
                                     "UTF-8"
                                 )
@@ -8162,7 +8306,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 val modelsArray = responseBody["models"] as? JsonArray
                     ?: return@withContext fetchLmStudioModels()
 
-                val skipTypes = setOf("embedding", "embeddings", "reranker", "rerank", "tts")
+                val skipTypes = setOf("reranker", "rerank", "tts")
                 val validEfforts = setOf("none", "minimal", "low", "medium", "high", "xhigh", "max")
 
                 modelsArray.mapNotNull { element ->
@@ -8236,7 +8380,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     // Model IDs can contain "/" (repo paths) — URL-encode the path segment
     private fun encodeModelId(id: String): String =
-        java.net.URLEncoder.encode(id, "UTF-8")
+        URLEncoder.encode(id, "UTF-8")
 
     suspend fun loadOmlxModel(model: LlmModel): Boolean = withContext(Dispatchers.IO) {
         val lanEndpoint = sharedPreferencesHelper.getLanEndpoint()
@@ -8431,7 +8575,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** Applies the user's proxy to a PUBLIC OkHttp client. Never call this on LAN clients. */
-    private fun okhttp3.OkHttpClient.Builder.applyPublicProxy() {
+    private fun OkHttpClient.Builder.applyPublicProxy() {
         val config = sharedPreferencesHelper.getProxyConfig()
         if (config.enabled) {
             proxySelector(AppProxySelector(config))
@@ -8945,7 +9089,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun embedGeneratedImage(imageUriStr: String, resolver: ContentResolver): String? {
         return try {
-            val uri = Uri.parse(imageUriStr)
+            val uri = imageUriStr.toUri()
             resolver.openInputStream(uri)?.use { input ->
                 val bitmap = BitmapFactory.decodeStream(input)
                 bitmap?.let {
@@ -9007,7 +9151,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             val bmpW = (w * scale).toInt().coerceAtLeast(1)
             val bmpH = (h * scale).toInt().coerceAtLeast(1)
 
-            val bmp = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
+            val bmp = createBitmap(bmpW, bmpH)
             val canvas = Canvas(bmp)
             canvas.scale(scale, scale)
             drawable.setBounds(0, 0, w, h)
@@ -9399,7 +9543,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 val context = getApplication<Application>().applicationContext
                 val treeUri = uriString.toUri()
                 var currentDir =
-                    androidx.documentfile.provider.DocumentFile.fromTreeUri(context, treeUri)
+                    DocumentFile.fromTreeUri(context, treeUri)
                         ?: return@withContext "Error: Could not access the workspace folder."
 
                 // Navigate to subfolder if a path was provided
@@ -9460,7 +9604,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 val context = getApplication<Application>().applicationContext
                 val treeUri = uriString.toUri()
                 var currentDir =
-                    androidx.documentfile.provider.DocumentFile.fromTreeUri(context, treeUri)
+                    DocumentFile.fromTreeUri(context, treeUri)
                         ?: return@withContext "Error: Could not access the workspace folder."
 
                 val pathParts = filepath.split("/")
@@ -9520,7 +9664,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 val context = getApplication<Application>().applicationContext
                 val treeUri = uriString.toUri()
                 var currentDir =
-                    androidx.documentfile.provider.DocumentFile.fromTreeUri(context, treeUri)
+                    DocumentFile.fromTreeUri(context, treeUri)
                         ?: return@withContext "Error: Could not access the workspace folder."
 
                 val pathParts = filepath.split("/")
@@ -9977,7 +10121,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             val uri = URI(endpoint)
             val host = uri.host ?: return@withContext false
             val port = if (uri.port > 0) uri.port else if (uri.scheme == "https") 443 else 80
-            java.net.Socket().use { it.connect(java.net.InetSocketAddress(host, port), 1500) }
+            Socket().use { it.connect(java.net.InetSocketAddress(host, port), 1500) }
             true
         } catch (_: Exception) {
             false

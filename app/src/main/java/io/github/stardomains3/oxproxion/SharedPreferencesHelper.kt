@@ -204,6 +204,10 @@ class SharedPreferencesHelper(context: Context) {
         private const val KEY_UTILITY_REASONING_TITLE = "utility_reasoning_title"
         private const val KEY_UTILITY_REASONING_SPELL = "utility_reasoning_spell"
         private const val KEY_UTILITY_REASONING_AI_TOOLS = "utility_reasoning_ai_tools"
+        private const val KEY_EMBEDDING_MODEL_LAN = "embedding_model_lan"
+        private const val KEY_EMBEDDING_MODEL_CLOUD = "embedding_model_cloud"
+        private const val KEY_EMBEDDING_PROVIDER = "embedding_provider"
+        private const val KEY_EMBED_ON_SAVE = "embed_on_save"
         private const val KEY_REASONING_ENABLED = "reasoning_enabled"
         private const val KEY_INFO_BAR_DISMISSED = "info_bar_dismissed"
         private const val KEY_SORT_ORDER = "sort_order"
@@ -399,6 +403,34 @@ class SharedPreferencesHelper(context: Context) {
     fun getUtilityReasoningAiTools(): Boolean = mainPrefs.getBoolean(KEY_UTILITY_REASONING_AI_TOOLS, false)
     fun saveUtilityReasoningAiTools(enabled: Boolean) {
         mainPrefs.edit { putBoolean(KEY_UTILITY_REASONING_AI_TOOLS, enabled) }
+    }
+
+    // --- Chat Embeddings (Semantic Search) ---
+    fun getEmbeddingModelLan(): String =
+        mainPrefs.getString(KEY_EMBEDDING_MODEL_LAN, "")?.trim() ?: ""
+
+    fun saveEmbeddingModelLan(modelId: String) {
+        mainPrefs.edit { putString(KEY_EMBEDDING_MODEL_LAN, modelId.trim()) }
+    }
+
+    fun getEmbeddingModelCloud(): String =
+        mainPrefs.getString(KEY_EMBEDDING_MODEL_CLOUD, "")?.trim() ?: ""
+
+    fun saveEmbeddingModelCloud(modelId: String) {
+        mainPrefs.edit { putString(KEY_EMBEDDING_MODEL_CLOUD, modelId.trim()) }
+    }
+
+    /** Defaults to LAN so saved chats are never silently sent to a cloud provider. */
+    fun getEmbeddingProvider(): String =
+        mainPrefs.getString(KEY_EMBEDDING_PROVIDER, UTILITY_PROVIDER_LAN)
+            ?.takeIf { it == UTILITY_PROVIDER_LAN || it == UTILITY_PROVIDER_CLOUD }
+            ?: UTILITY_PROVIDER_LAN
+
+    fun saveEmbeddingProvider(provider: String) = writeUtilityProvider(KEY_EMBEDDING_PROVIDER, provider)
+
+    fun getEmbedOnSave(): Boolean = mainPrefs.getBoolean(KEY_EMBED_ON_SAVE, false)
+    fun saveEmbedOnSave(enabled: Boolean) {
+        mainPrefs.edit { putBoolean(KEY_EMBED_ON_SAVE, enabled) }
     }
 
     fun getMinimalItemButtons(): Boolean {

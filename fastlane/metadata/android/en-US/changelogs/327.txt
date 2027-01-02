@@ -1,0 +1,4 @@
+- Added option to embed chats.
+- Prompt library added a send prompt button that sends the prompt automatically when tapped.
+
+- https://github.com/stardomains3/oxproxion/releases/tag/v2.4.6

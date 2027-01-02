@@ -11,6 +11,7 @@ import androidx.recyclerview.widget.RecyclerView
 class PromptAdapter(
     private val prompts: MutableList<Prompt>,
     private val onItemClick: (Prompt) -> Unit,
+    private val onSendClick: (Prompt) -> Unit,
     private val onCopyClick: (Prompt) -> Unit,
     private val onMenuClick: (View, Prompt) -> Unit,
     private val onExpandToggle: (Int) -> Unit = {}
@@ -44,6 +45,9 @@ class PromptAdapter(
         holder.title.setOnClickListener { onItemClick(prompt) }
         holder.promptText.setOnClickListener { onItemClick(prompt) }
 
+        // Send button - auto-sends the message
+        holder.sendButton.setOnClickListener { onSendClick(prompt) }
+
         // Copy button - copy to clipboard and dismiss
         holder.copyButton.setOnClickListener { onCopyClick(prompt) }
         holder.cardArea.setOnClickListener { onItemClick(prompt) }
@@ -57,6 +61,7 @@ class PromptAdapter(
     class ViewHolder(view: View) : RecyclerView.ViewHolder(view) {
         val title: TextView = view.findViewById(R.id.prompt_title)
         val promptText: TextView = view.findViewById(R.id.prompt_prompt)
+        val sendButton: ImageView = view.findViewById(R.id.send_button)
         val menuButton: ImageView = view.findViewById(R.id.menu_button)
         val copyButton: ImageView = view.findViewById(R.id.copy_button)
         val expandIcon: ImageView = view.findViewById(R.id.expand_icon)

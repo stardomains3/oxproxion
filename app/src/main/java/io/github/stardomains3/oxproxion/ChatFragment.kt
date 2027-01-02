@@ -1988,11 +1988,18 @@ class ChatFragment : Fragment(R.layout.fragment_chat), OnKeyboardShortcutListene
         parentFragmentManager.setFragmentResultListener("prompt_request", this) { _, bundle ->
             val prompt = bundle.getString("prompt")
             prompt?.let {
-                chatEditText.text.clear()
+               // chatEditText.text.clear()
                 chatEditText.setText(it)
                 /*  chatEditText.postDelayed({
                       sendChatButton.performClick()
                   }, 100)*/
+            }
+        }
+        parentFragmentManager.setFragmentResultListener("prompt_long_press_request", this) { _, bundle ->
+            bundle.getString("prompt")?.let { prompt ->
+                chatEditText.setText(prompt)
+                chatEditText.setSelection(prompt.length)
+                chatEditText.postDelayed({ sendChatButton.performClick() }, 100)
             }
         }
         chatRecyclerView.post { updateScrollProgress() }
