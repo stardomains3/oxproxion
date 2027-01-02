@@ -76,6 +76,12 @@ interface ChatDao {
     @Query("SELECT DISTINCT embeddingModel FROM chat_embeddings")
     suspend fun getDistinctEmbeddingModels(): List<String>
 
+    @Query("SELECT COUNT(*) FROM chat_sessions")
+    suspend fun getSessionCount(): Int
+
+    @Query("SELECT COUNT(*) FROM chat_embeddings")
+    suspend fun getEmbeddingCount(): Int
+
     @Query("DELETE FROM chat_embeddings")
     suspend fun deleteAllEmbeddings()
 

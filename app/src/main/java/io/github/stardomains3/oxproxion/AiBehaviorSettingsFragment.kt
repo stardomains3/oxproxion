@@ -3,6 +3,7 @@ package io.github.stardomains3.oxproxion
 import android.os.Bundle
 import android.view.View
 import android.widget.ImageButton
+import androidx.activity.OnBackPressedCallback
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.activityViewModels
 import androidx.lifecycle.lifecycleScope
@@ -24,6 +25,7 @@ class AiBehaviorSettingsFragment : Fragment(R.layout.fragment_settings_ai_behavi
     private var embeddingModelLanInputRef: TextInputEditText? = null
     private var embeddingModelCloudInputRef: TextInputEditText? = null
     private var prefsRef: SharedPreferencesHelper? = null
+    private var isEmbeddingInProgress = false
 
     override fun onPause() {
         super.onPause()
@@ -39,7 +41,42 @@ class AiBehaviorSettingsFragment : Fragment(R.layout.fragment_settings_ai_behavi
         super.onViewCreated(view, savedInstanceState)
 
         val toolbar = view.findViewById<MaterialToolbar>(R.id.toolbar)
-        toolbar.setNavigationOnClickListener { parentFragmentManager.popBackStack() }
+        fun handleExitRequest() {
+            if (isEmbeddingInProgress) {
+                MaterialAlertDialogBuilder(requireContext())
+                    .setTitle("Embedding in Progress")
+                    .setMessage(
+                        "Avoid making other network calls while embedding is running. " +
+                                "It is best to stay on this screen until it finishes.\n\n" +
+                                "Leave anyway?"
+                    )
+                    .setPositiveButton("Leave") { _, _ ->
+                        parentFragmentManager.popBackStack()
+                    }
+                    .setNegativeButton("Stay", null)
+                    .create()
+                    .also { dialog ->
+                        dialog.show()
+                        dialog.window?.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg)
+                    }
+            } else {
+                parentFragmentManager.popBackStack()
+            }
+        }
+        toolbar.setNavigationOnClickListener { handleExitRequest() }
+        requireActivity().onBackPressedDispatcher.addCallback(
+            viewLifecycleOwner,
+            object : OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() {
+                    if (isEmbeddingInProgress) {
+                        handleExitRequest()
+                    } else {
+                        isEnabled = false
+                        requireActivity().onBackPressedDispatcher.onBackPressed()
+                    }
+                }
+            }
+        )
 
         val prefs = SharedPreferencesHelper(requireContext())
         prefsRef = prefs
@@ -238,14 +275,17 @@ class AiBehaviorSettingsFragment : Fragment(R.layout.fragment_settings_ai_behavi
                     "Chat embeddings enable meaning-based (semantic) search across your saved chats. " +
                             "Instead of only matching exact words, you can search by topic or idea.\n\n" +
                             "• LAN (Local): Sends your chats only to your local LAN server.\n" +
-                            "• Cloud: Sends your chats to the configured cloud provider's embedding model.\n\n" +
+                            "• Cloud($$$): Sends your chats to the configured cloud provider's embedding model.\n\n" +
                             "Embed on each save:\n" +
                             "Automatically embeds a chat whenever you save it. Turn this off if your local server " +
                             "cannot keep both a chat model and an embedding model loaded at the same time—you can " +
                             "use \"Embed Saved Chats\" instead to batch-embed them all at once.\n\n" +
+                            "Tip:\n" +
+                            "Avoid making other network calls while batch embedding is running. It is best to stay " +
+                            "on this screen until the process finishes(Can take awhile if there are lots of saved chats.)\n\n" +
                             "Privacy Warning:\n" +
                             "If set to Cloud, ALL of your saved chats that you embed will be sent to a cloud provider " +
-                            "AI model and can be seen by that provider."
+                            "AI model and can be seen by that provider. Be mindful of costs."
                 )
                 .setPositiveButton("Got it", null)
                 .create()
@@ -254,6 +294,16 @@ class AiBehaviorSettingsFragment : Fragment(R.layout.fragment_settings_ai_behavi
                     dialog.window?.setBackgroundDrawableResource(R.drawable.rounded_dialog_bg)
                 }
         }
+
+        fun refreshEmbedButtonLabel() {
+            viewLifecycleOwner.lifecycleScope.launch {
+                val (embeddedCount, totalCount) = viewModel.getEmbeddingStatus()
+                if (isAdded && !isEmbeddingInProgress) {
+                    embedSavedChatsButton.text = "Embed Saved Chats ($embeddedCount/$totalCount)"
+                }
+            }
+        }
+        refreshEmbedButtonLabel()
 
         embedSavedChatsButton.setOnClickListener {
             prefs.saveEmbeddingModelLan(embeddingModelLanInput.text?.toString() ?: "")
@@ -270,7 +320,10 @@ class AiBehaviorSettingsFragment : Fragment(R.layout.fragment_settings_ai_behavi
             }
 
             fun runBatchEmbed(forceReembed: Boolean) {
+                isEmbeddingInProgress = true
                 embedSavedChatsButton.isEnabled = false
+                redoEmbeddingsButton.isEnabled = false
+                deleteEmbeddingsButton.isEnabled = false
                 embedSavedChatsButton.text = "Embedding chats..."
                 viewModel.embedAllSavedChats(
                     forceReembed = forceReembed,
@@ -280,9 +333,12 @@ class AiBehaviorSettingsFragment : Fragment(R.layout.fragment_settings_ai_behavi
                         }
                     },
                     onComplete = { embedded, failed, error ->
+                        isEmbeddingInProgress = false
                         if (!isAdded) return@embedAllSavedChats
                         embedSavedChatsButton.isEnabled = true
-                        embedSavedChatsButton.text = "Embed Saved Chats"
+                        redoEmbeddingsButton.isEnabled = true
+                        deleteEmbeddingsButton.isEnabled = true
+                        refreshEmbedButtonLabel()
                         val msg = when {
                             error != null -> error
                             embedded == 0 && failed == 0 -> "All saved chats are already embedded."
@@ -335,6 +391,7 @@ class AiBehaviorSettingsFragment : Fragment(R.layout.fragment_settings_ai_behavi
                 .setTitle("Redo All Embeddings")
                 .setMessage("This will delete all existing chat embeddings and re-embed every saved chat using \"$activeModel\".")
                 .setPositiveButton("Redo All") { _, _ ->
+                    isEmbeddingInProgress = true
                     embedSavedChatsButton.isEnabled = false
                     redoEmbeddingsButton.isEnabled = false
                     deleteEmbeddingsButton.isEnabled = false
@@ -345,11 +402,13 @@ class AiBehaviorSettingsFragment : Fragment(R.layout.fragment_settings_ai_behavi
                             if (isAdded) redoEmbeddingsButton.text = "$done/$total"
                         },
                         onComplete = { embedded, failed, error ->
+                            isEmbeddingInProgress = false
                             if (!isAdded) return@embedAllSavedChats
                             embedSavedChatsButton.isEnabled = true
                             redoEmbeddingsButton.isEnabled = true
                             deleteEmbeddingsButton.isEnabled = true
                             redoEmbeddingsButton.text = "Redo Embeddings"
+                            refreshEmbedButtonLabel()
                             val msg = when {
                                 error != null -> error
                                 failed == 0 -> "Re-embedded $embedded chat(s)."
@@ -374,6 +433,7 @@ class AiBehaviorSettingsFragment : Fragment(R.layout.fragment_settings_ai_behavi
                 .setPositiveButton("Delete") { _, _ ->
                     viewLifecycleOwner.lifecycleScope.launch {
                         viewModel.deleteAllEmbeddings()
+                        refreshEmbedButtonLabel()
                         if (isAdded) {
                             android.widget.Toast.makeText(
                                 requireContext(),

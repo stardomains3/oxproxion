@@ -987,6 +987,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         repository.deleteAllEmbeddings()
     }
 
+    /** Returns Pair(embeddedCount, totalSavedChatsCount). */
+    suspend fun getEmbeddingStatus(): Pair<Int, Int> {
+        return Pair(repository.getEmbeddingCount(), repository.getSessionCount())
+    }
+
     fun deleteAllSessions(onComplete: () -> Unit = {}) = viewModelScope.launch {
         repository.deleteAllSessions()
         currentSessionId = null
@@ -8312,7 +8317,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 val modelsArray = responseBody["models"] as? JsonArray
                     ?: return@withContext fetchLmStudioModels()
 
-                val skipTypes = setOf("embedding", "embeddings", "reranker", "rerank", "tts")
+                val skipTypes = setOf("reranker", "rerank", "tts")
                 val validEfforts = setOf("none", "minimal", "low", "medium", "high", "xhigh", "max")
 
                 modelsArray.mapNotNull { element ->

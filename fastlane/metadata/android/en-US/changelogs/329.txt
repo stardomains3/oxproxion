@@ -1,0 +1,2 @@
+- For the local oMLX models fetch, embedding models will be shown in list.
+- Optimizations to embedding, and more info not to leave screen/do other network calls while embedding is going on.

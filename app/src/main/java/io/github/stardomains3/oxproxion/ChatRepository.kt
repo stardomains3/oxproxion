@@ -57,6 +57,10 @@ class ChatRepository(private val chatDao: ChatDao) {
         return chatDao.getDistinctEmbeddingModels()
     }
 
+    suspend fun getSessionCount(): Int = chatDao.getSessionCount()
+
+    suspend fun getEmbeddingCount(): Int = chatDao.getEmbeddingCount()
+
     suspend fun deleteAllEmbeddings() {
         chatDao.deleteAllEmbeddings()
     }
