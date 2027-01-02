@@ -164,6 +164,7 @@ class SavedChatsFragment : Fragment() {
         // UPDATED: Observe allSessions and apply current search filter
         savedChatsViewModel.allSessions.observe(viewLifecycleOwner) { sessions ->
             allSessions = sessions ?: emptyList()  // NEW: Store full list
+            toolbar.title = "Saved Chats (${allSessions.size})"
             filterSessions(searchView.query.toString())  // NEW: Apply current search
         }
     }

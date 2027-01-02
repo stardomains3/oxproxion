@@ -78,4 +78,7 @@ interface ChatDao {
 
     @Query("DELETE FROM chat_embeddings")
     suspend fun deleteAllEmbeddings()
+
+    @Query("DELETE FROM chat_sessions")
+    suspend fun deleteAllSessions()
 }

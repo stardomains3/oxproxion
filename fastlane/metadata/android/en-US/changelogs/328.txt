@@ -1,0 +1,2 @@
+- Added an option in Settings -> Security to delete all chats.
+- Saved Chats screen title now shows how many you have.

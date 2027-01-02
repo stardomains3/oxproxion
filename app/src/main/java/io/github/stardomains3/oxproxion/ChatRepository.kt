@@ -61,6 +61,11 @@ class ChatRepository(private val chatDao: ChatDao) {
         chatDao.deleteAllEmbeddings()
     }
 
+    suspend fun deleteAllSessions() {
+        chatDao.deleteAllSessions()
+        chatDao.deleteAllEmbeddings()
+    }
+
     /**
      * Hybrid search combining semantic cosine similarity (for chats embedded with the
      * current model) and keyword LIKE matching (for unembedded chats and exact-match boosts).
